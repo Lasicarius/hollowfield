@@ -57,7 +57,7 @@ The version travels as the first two bytes of the Join packet and in the JSON of
 A byte of 11 or more makes `Packets[type]` undefined and the decoder throws a `TypeError`.
 
 - **Who handles what.** `Game.onMessage` acts on Join, Input, Spectate and Debug (Debug only when `NODE_ENV === "development"`); it decodes and drops any other type. The client's `onPacket` acts on Joined, Map, Update, GameOver, Kill, Report and Pickup and drops the rest.
-- **What a decoder must do, because there are no lengths.** It must know the exact size of every field of every packet, including fields whose presence depends on flags, on definition properties (see "Hazards") and on list lengths. A packet type it does not understand cannot be skipped: the rest of the message is lost. One wrong size misaligns every later packet in the same message, and the next misread type byte usually throws (see Hazard 1 and its worked example). The server wraps `onMessage` in try/catch (the `message` handler in `server/src/gameManager.ts`), so a bad client message is logged and dropped; packets decoded before the error have already been applied. The client's `onmessage` has no try/catch.
+- **What a decoder must do, because there are no lengths.** It must know the exact size of every field of every packet, including fields whose presence depends on flags, on definition properties (see "Hazards") and on list lengths. A packet type it does not understand cannot be skipped: the rest of the message is lost. One wrong size misaligns every later packet in the same message, and the next misread type byte usually throws (see Hazard 1 and its worked example). On the server a frame `Game.onMessage` cannot decode closes the socket with 4020 (see "Disconnect reasons"); packets decoded and handled before the bad one have already been applied. An error thrown while handling a decoded packet is caught by the `message` handler in `server/src/gameManager.ts`: the first is logged, the rest counted, and the fifth closes the socket with 4020. The client's `onmessage` has no try/catch.
 - **Buffer limits.** The server serializes each player's message into a fixed 65,536-byte buffer (`Player._packetStream`), and the map packet into another 65,536-byte buffer (`GameMap` constructor, `server/src/map.ts`); `DataView` throws `RangeError` past the end. The client serializes outgoing packets into a 1,024-byte buffer (`Game._packetStream`).
 - **Message composition.** See "Cadence".
 
@@ -111,7 +111,7 @@ Refusal:
 | --- | --- |
 | `update_required` | The stated `protocol` or `build` is not acceptable. `mismatch` is `"protocol"` or `"build"`, and `protocolVersion` and `clientBuildId` say what the server accepts. The client must show its update screen and must not open a socket. |
 | `no_game_available` | Every game slot is busy, or the party with that `teamID` has no game that takes joins. Try again later. |
-| `rate_limited` | HTTP 429: too many unknown lobby codes from this address (only with `teamID`). Try again in a minute. |
+| `rate_limited` | HTTP 429: too many unknown lobby codes from this address (only with `teamID`). The body also carries `protocolVersion`, `clientBuildId` and `enforceClientBuild`. Try again in a minute. |
 
 Both sides decide with the same function, `checkVersion` in `common/src/handshake.ts`: the protocol versions must be equal, and if `enforceClientBuild` is true the build ids must be equal.
 
@@ -125,12 +125,13 @@ This exists so progression and cross-device linking can be added without another
 
 ### `POST /api/session`
 
-One per page load, for first-party analytics (`server/src/server.ts`, `server/src/analytics.ts`). Body, JSON, at most 1,024 bytes: `{ "token"?: string, "platform": string, "build"?: string, "invited"?: boolean }`. `platform` is a platform tag (see "Platform tags"); `build` the client's build id (printable ASCII, at most 64 characters); `invited` true when the page was opened from an invite link; `token` the anonymous player token, if the client has one. A missing, forged or malformed token is no reason to refuse: the session is counted without an id.
+One per page load, for first-party analytics (`server/src/server.ts`, `server/src/analytics.ts`). Body, JSON, at most 1,024 bytes: `{ "token"?: string, "platform": string, "build"?: string, "invited"?: boolean }`. `platform` is a platform tag (see "Platform tags"); `build` the client's build id (at most 32 characters from `A-Z a-z 0-9 . _ -`, otherwise 400 `bad_build`); `invited` true when the page was opened from an invite link; `token` the anonymous player token, if the client has one. A missing, forged or malformed token is no reason to refuse: the session is counted without an id.
 
 | Status | Body | When |
 | --- | --- | --- |
 | 200 | `{ "success": true }` | Counted (or nothing recorded, when the server has analytics off). |
 | 400 | `{ "success": false, "reason": "not_json" \| "not_an_object" \| "bad_token" \| "bad_platform" \| "bad_build" \| "bad_invited" }` | A field of the wrong type or form. |
+| 403 | `origin_not_allowed` | The `Origin` is not on the allow-list (as on every route behind the `api` wrapper: `serverInfo`, `getGame`, `identity`, `session`). |
 | 405 | `method_not_allowed` | Anything but POST. |
 | 413 | `too_large` | A body over 1,024 bytes. |
 | 429 | `rate_limited` | Over 30 a minute from one address, or over the limit of all addresses together (a burst of 1,200, then 20 a second). |
@@ -139,17 +140,17 @@ Nothing about the request other than the body is stored: no address, no header.
 
 ### `GET /api/health`
 
-Liveness for a watchdog or an uptime check. 200 while matchmaking can hand out or create a game, 503 when it cannot. Any origin, `Cache-Control: no-store`. Body: `{ "ok", "reason"?, "build", "protocol", "uptime", "games": { "max", "running", "joinable", "creating" }, "unhandledRejections" }`, where `reason` is `full` (every slot holds a live game nobody can join) or `stalled` (a game process is silent, being killed or overdue), `build` the client build the server expects (or `null`), `protocol` its `protocolVersion` and `uptime` seconds since the main server started. Counts only, never player data. See `docs/DEPLOY.md`.
+Liveness for a watchdog or an uptime check. 200 while matchmaking can hand out or create a game, 503 when it cannot. No origin check and no CORS header, so any client may call it but a page on another origin cannot read the answer; `Cache-Control: no-store`, `X-Robots-Tag: noindex`. Body: `{ "ok", "reason"?, "build", "protocol", "uptime", "games": { "max", "running", "joinable", "creating" }, "unhandledRejections" }`, where `reason` is `full` (every slot holds a live game nobody can join) or `stalled` (a game process is silent, being killed or overdue), or `error` (the check itself failed; the body is then only `{ "ok": false, "reason": "error" }`), `build` the client build the server expects (or `null`), `protocol` its `protocolVersion` and `uptime` seconds since the main server started. Counts only, never player data. See `docs/DEPLOY.md`.
 
 ### `GET /api/stats`, `GET /api/stats.json`
 
-The operator's analytics report, as an HTML page or as JSON, behind HTTP Basic authentication with the server's stats password (any user name). The route exists only when the server has a stats password of at least 20 characters; otherwise it answers 404. Query: `days`, a whole number from 1 to 90 (default 14). Answers carry `Cache-Control: no-store`, `X-Robots-Tag: noindex`, a `Content-Security-Policy` of `default-src 'none'` and no CORS header. A wrong password gets 401 with `WWW-Authenticate: Basic`; after ten wrong ones in a minute an address gets 429 for every request until the minute is over, and once a hundred wrong ones an hour over all addresses are spent (the budget refills over the hour) further wrong ones get 429; a right password from an address under its own limit is always answered. Only GET and HEAD (405 with `Allow` otherwise). Not meant for clients.
+The operator's analytics report, as an HTML page or as JSON, behind HTTP Basic authentication with the server's stats password (any user name). The route exists only when the server has a stats password of at least 20 characters; otherwise it answers 404. Query: `days`, a whole number from 1 to 90 (default 14). Answers carry `Cache-Control: no-store`, `X-Robots-Tag: noindex, nofollow, noarchive`, `Referrer-Policy: no-referrer`, `X-Content-Type-Options: nosniff`, `X-Frame-Options: DENY`, a `Content-Security-Policy` of `default-src 'none'; style-src 'unsafe-inline'; base-uri 'none'; form-action 'none'; frame-ancestors 'none'`, and no CORS header; there is no origin check. A wrong password gets 401 with `WWW-Authenticate: Basic`; after ten wrong ones in a minute an address gets 429 for every request until the minute is over, and once a hundred wrong ones an hour over all addresses are spent (the budget refills over the hour) further wrong ones get 429; a right password from an address under its own limit is always answered. Only GET and HEAD (405 with `Allow` otherwise). Not meant for clients.
 
 ### `GET /team` (WebSocket)
 
 The party lobby: friends gather in it, and its leader starts a game of the party's own, in which the party plays as one team. Present when the server config has `parties: { teamMode, maxSize }`; `serverInfo.parties` says so. It does not depend on the matchmaking mode, which stays as it is (solo on the shipped server).
 
-Query, all optional: `teamID` (the code of a lobby to join; without it a new lobby is opened), `name`, `skin`, `badge`, `token` (the anonymous player token; a missing or bad one is accepted and the member has no id), `role`, `password` and `nameColor` (as on `/play`), and `rejoin=1`, sent by a page that rejoins its own lobby after a reload: such a join is not counted as an invite joined. Codes are 6 characters from `a-z0-9`, never two open at once; clients accept 4 to 8 characters in a link.
+Query, all optional: `teamID` (the code of a lobby to join; without it a new lobby is opened), `name`, `skin`, `badge`, `token` (the anonymous player token; a missing or bad one is accepted and the member has no id), `role`, `password` and `nameColor` (as on `/play`), and `rejoin=1`, sent by a page that rejoins its own lobby after a reload. The server does not read `rejoin`: every join by code is counted as an invite joined, a rejoin included. Only the client's `invited` flag on `/api/session` leaves rejoins out. Codes are 6 characters from `a-z0-9`, never two open at once; clients accept 4 to 8 characters in a link.
 
 Before the upgrade the request can be refused with a real HTTP status and a plain-text reason. A browser's WebSocket cannot read it; a client can send a plain GET to the same address to read it. Every refusal to an allowed origin carries that origin's CORS headers, so a page served from another allowed origin can read it too.
 
@@ -161,7 +162,7 @@ Before the upgrade the request can be refused with a real HTTP status and a plai
 | 426 | Not a WebSocket upgrade. |
 | 429 | Too many lobbies open from this address (`maxCustomTeams`), too many lobby sockets opened from it in the window (`maxLobbyRequests`), or too many unknown codes asked for (the same limit as on `/api/getGame` with a `teamID`). Addresses count as for every per-address limit: IPv4 whole, IPv6 by its /64. |
 
-After the upgrade, messages are JSON text frames of at most 1,024 bytes; a socket that sends more than 10 in a second is closed with 1008, and one whose lobby filled or closed between the request and the upgrade with 1008 "Lobby is full or closed". The message types are `CustomTeamMessages` (`common/src/typings.ts`), appended to and never renumbered:
+After the upgrade, messages are JSON text frames of at most 1,024 bytes; a larger frame makes the WebSocket layer close the socket at once, without a 1008 code (a browser reports 1006). A socket that sends more than 10 in a second is closed with 1008, and one whose lobby filled or closed between the request and the upgrade with 1008 "Lobby is full or closed". The message types are `CustomTeamMessages` (`common/src/typings.ts`), appended to and never renumbered:
 
 | Type | Name | Direction | Body |
 | --- | --- | --- | --- |
@@ -894,7 +895,7 @@ The game server ends a connection by closing the WebSocket with one of these cod
 | 4004 | `Rejected` | A server plugin refused the join. | Shows the reason. |
 | 4010 | `GameEnded` | The match finished; sent to everyone still connected one second after the winner is decided. | Normal end of match. |
 | 4011 | `GameKilled` | The server shut the match down (map switch, restart). | Shows the reason; back to the menu. |
-| 4020 | `TooMuchTraffic` | The socket sent more than the limits allow: a frame over 1,024 bytes (`maxFrameBytes`), a text frame, more than 4 packets in one frame (`maxPacketsPerFrame`), or more frames than a budget that refills at 80 a second (`framesPerSecond`) up to 4,800 (`frameBurst`, a 120-second stall at 40 inputs a second); or a frame the server cannot decode. Limits in `server/src/gameManager.ts` and `Game.onMessage`. A frame over 16 KiB is closed by the WebSocket layer itself, without this code. | Shows the reason; back to the menu. It is not an update code. |
+| 4020 | `TooMuchTraffic` | The socket sent more than the limits allow: a frame over 1,024 bytes (`maxFrameBytes`), a text frame, more than 4 packets in one frame (`maxPacketsPerFrame`), or more frames than a budget that refills at 80 a second (`framesPerSecond`) up to 4,800 (`frameBurst`, a 120-second stall at 40 inputs a second); or a frame the server cannot decode, or 5 frames it could decode but failed to handle (`maxMessageErrors`). A new socket's frame budget starts at 160 (`frameStartBudget`), not at the full 4,800. Limits in `server/src/gameManager.ts` and `Game.onMessage`. A frame over 16 KiB is closed by the WebSocket layer itself, without this code. | Shows the reason; back to the menu. It is not an update code. |
 | 1000 with no reason, or 1006 | | The transport closed: the network dropped, the tab was suspended, or the server process died. | "Connection lost". |
 
 There is no in-band disconnect packet: `PacketType.Disconnect` is never serialized.
