@@ -72,6 +72,9 @@ export const maxPacketsPerFrame = 4;
 /** Text a player sees when the game closes their connection for sending too much */
 export const tooMuchTrafficReason = "Disconnected: your game sent more data than the server accepts.";
 
+/** Text a player sees when the game closes their connection for sending something it cannot read */
+export const unreadableReason = "Disconnected: your game sent data the server cannot read.";
+
 export class Game implements GameData {
     public readonly id: number;
 
@@ -543,7 +546,16 @@ export class Game implements GameData {
 
         const packetStream = new PacketStream(new SuroiByteStream(message));
         for (let count = 1; ; count++) {
-            const packet = packetStream.deserialize();
+            let packet: ReturnType<typeof packetStream.deserialize>;
+            try {
+                packet = packetStream.deserialize();
+            } catch (e) {
+                // Not a packet this server knows: an outdated or a hostile client.
+                // One short line, not a stack trace for every such frame.
+                this.warn(`"${player.name}" sent a frame the game cannot read (${e instanceof Error ? e.name : typeof e}); closing the connection`);
+                player.disconnect(unreadableReason, DisconnectCode.TooMuchTraffic);
+                return;
+            }
             if (packet === undefined) break;
 
             if (count > maxPacketsPerFrame) {

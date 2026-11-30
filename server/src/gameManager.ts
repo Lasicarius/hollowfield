@@ -4,7 +4,7 @@ import { ModeName } from "@common/definitions/modes";
 import { pickRandomInArray } from "@common/utils/random";
 import Cluster, { type Worker } from "node:cluster";
 import type { AnalyticsEvent } from "./analytics";
-import { Game, tooMuchTrafficReason } from "./game";
+import { Game, tooMuchTrafficReason, unreadableReason } from "./game";
 import { PlayerSocketData } from "./objects/player";
 import { resetTeams } from "./server";
 import { Config } from "./utils/config";
@@ -136,11 +136,21 @@ const hardMaxFrameBytes = 16 * 1024;
  */
 export const framesPerSecond = 80;
 
+/** Frames a game socket may send at once when it has just opened */
+export const frameStartBudget = 160;
+
 /**
- * Frames a game socket may send at once above the average: room for a client
- * that catches up after its connection stalled (four seconds of inputs).
+ * Most frames a game socket can save up while it sends nothing, and then send
+ * at once. A client answers every update with an input, so one whose
+ * connection stalled works through the updates that piled up and sends one
+ * input for each, all at once: 40 a second of stall. Saving at
+ * `framesPerSecond` for 60 s covers a stall of 120 s, the time after which
+ * the transport gives up on a silent connection anyway.
  */
-export const frameBurst = 160;
+export const frameBurst = framesPerSecond * 60;
+
+/** Messages whose handling fails on one socket before it is closed */
+const maxMessageErrors = 5;
 
 export class GameContainer {
     readonly worker: Worker;
@@ -619,21 +629,23 @@ if (!Cluster.isPrimary) {
     interface GameSocketData extends PlayerSocketData {
         frameBudget: number
         frameBudgetAt: number
+        /** Messages whose handling threw */
+        errors: number
         closing: boolean
     }
 
     /** Closes a game socket that sent more than the limits allow, with a reason a player can read. */
-    const closeForTraffic = (socket: Bun.ServerWebSocket<GameSocketData>, what: string): void => {
+    const closeForTraffic = (socket: Bun.ServerWebSocket<GameSocketData>, what: string, reason = tooMuchTrafficReason): void => {
         const data = socket.data;
         if (data.closing) return;
         data.closing = true;
         const { player } = data;
         game.warn(`${player ? `"${player.name}"` : "A connection"} ${what}; closing the connection`);
         if (player) {
-            player.disconnect(tooMuchTrafficReason, DisconnectCode.TooMuchTraffic);
+            player.disconnect(reason, DisconnectCode.TooMuchTraffic);
         } else {
             try {
-                socket.close(DisconnectCode.TooMuchTraffic, tooMuchTrafficReason);
+                socket.close(DisconnectCode.TooMuchTraffic, reason);
             } catch { /* already closed */ }
         }
     };
@@ -722,8 +734,9 @@ if (!Cluster.isPrimary) {
                     nameColor,
                     lobbyClearing: searchParams.get("lobbyClearing") === "true",
                     weaponPreset: searchParams.get("weaponPreset") ?? "",
-                    frameBudget: frameBurst,
+                    frameBudget: frameStartBudget,
                     frameBudgetAt: Date.now(),
+                    errors: 0,
                     closing: false
                 };
                 if (places) placeTaken.set(socketData, places);
@@ -764,6 +777,7 @@ if (!Cluster.isPrimary) {
                 }
 
                 // A budget of frames that refills at `framesPerSecond`, up to `frameBurst`
+                // (it starts at `frameStartBudget`)
                 const now = Date.now();
                 data.frameBudget = Math.min(frameBurst, data.frameBudget + (now - data.frameBudgetAt) * framesPerSecond / 1000);
                 data.frameBudgetAt = now;
@@ -780,7 +794,14 @@ if (!Cluster.isPrimary) {
                         : message.buffer.slice(message.byteOffset, message.byteOffset + message.byteLength) as ArrayBuffer;
                     game.onMessage(data.player, buffer);
                 } catch (e) {
-                    game.warn("Error parsing message:", e);
+                    // A message the game read but could not handle: the first one
+                    // is logged in full, the rest of that socket's only counted,
+                    // and a socket that keeps doing it is closed
+                    data.errors++;
+                    if (data.errors === 1) game.warn("Error handling a message:", e);
+                    if (data.errors >= maxMessageErrors) {
+                        closeForTraffic(socket, `sent ${data.errors} messages the game could not handle`, unreadableReason);
+                    }
                 }
             },
 

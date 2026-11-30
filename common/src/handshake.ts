@@ -66,7 +66,8 @@ export enum DisconnectCode {
     GameKilled = 4011,
     /**
      * The client sent more than the server accepts on the game socket: a frame
-     * too large, too many packets in one frame, or too many frames a second.
+     * too large, too many packets in one frame, too many frames a second, or a
+     * frame the server cannot read.
      */
     TooMuchTraffic = 4020
 }
