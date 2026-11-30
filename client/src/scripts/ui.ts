@@ -31,9 +31,11 @@ import { UIManager } from "./managers/uiManager";
 import { body, createDropdown } from "./uiHelpers";
 import { EMOTE_SLOTS, UI_DEBUG_MODE } from "./utils/constants";
 import { Crosshairs, getCrosshair } from "./utils/crosshairs";
+import { copyText } from "./utils/clipboard";
 import { Identity } from "./utils/identity";
 import { html, requestFullscreen } from "./utils/misc";
 import { setUpMobile } from "./utils/mobile";
+import { addressWithParty, deferred, inviteLink, lobbyRefusal, MATCHMAKING_RETRY_DELAYS, matchmakingRetryDelay, partyCodeFromHash, partyCodeFromText, type Deferred } from "./utils/partyLink";
 import { spritesheetLoadPromise } from "./utils/pixi";
 import { Store, StoreKeys } from "./utils/storage";
 import { mustUpdate, ownVersion } from "./utils/updateScreen";
@@ -55,6 +57,9 @@ interface RegionInfo extends Region {
 
     readonly ping?: number
     readonly retrievedTime?: number
+
+    /** Present when the region's server runs party lobbies. */
+    readonly parties?: ServerInfo["parties"]
 }
 
 enum hideUnlessPresent {
@@ -69,12 +74,40 @@ const regionInfo: Record<string, RegionInfo> = {};
 /** The region of the API server the client started from; the fallback choice. */
 let defaultRegionID = "";
 
+/** The party lobby socket, while the player is in a party (or one is being opened). */
 export let teamSocket: WebSocket | undefined;
-let teamID: string | undefined | null;
+/** The party code, once the lobby has been joined. */
+let teamID: string | undefined;
 let joinedTeam = false;
-let autoFill = false;
 let globalIsLeader = false;
-let globalReady = false;
+/** The invite link of the party, once the server has given its code. */
+let inviteUrl: string | undefined;
+/** A lobby is being opened (waiting for the token); a second one is not started. */
+let lobbyOpening = false;
+/** The player closed the lobby while it was still being opened. */
+let lobbyCancelled = false;
+/** The leader pressed Start and the answer has not come yet. */
+let lobbyStarting = false;
+/**
+ * Set when the party started a match while this player was still alive in another.
+ * They join the party's match when they press Play again (or Join in the lobby).
+ */
+let pendingPartyStart: number | undefined;
+/** Joins the lobby named in the address fragment, if any (set up in `setUpUI`). */
+let joinPartyFromAddress = (): void => { /* replaced in setUpUI */ };
+
+/**
+ * Writes the party code into the address fragment, or removes it, without a reload,
+ * a `hashchange` event or a new history entry. The `region` parameter of an invite
+ * link has been read by then and is dropped.
+ */
+function setAddressParty(code: string | undefined): void {
+    try {
+        history.replaceState(history.state, "", addressWithParty(window.location.href, code, ["region"]));
+    } catch (e) {
+        console.warn("Could not update the address. Details:", e);
+    }
+}
 
 export let autoPickup = true;
 
@@ -132,6 +165,37 @@ export function reloadPage(): void {
     location.reload();
 }
 
+let sessionReported = false;
+
+/**
+ * Tells the server a page load happened (anonymous: the player token, the platform,
+ * the build and whether the page came from an invite link). Once per page load, in
+ * the background, after waiting briefly for the token; a failure is ignored.
+ */
+async function reportSession(invited: boolean): Promise<void> {
+    if (sessionReported || !ClientConfig.apiUrl) return;
+    sessionReported = true;
+
+    const token = await Identity.ready(3000);
+    try {
+        await fetch(`${ClientConfig.apiUrl}/api/session`, {
+            method: "POST",
+            credentials: "omit",
+            keepalive: true,
+            headers: { "Content-Type": "application/json" },
+            body: JSON.stringify({
+                token,
+                platform: platformTag(ClientConfig.platform),
+                build: ClientConfig.buildId,
+                invited
+            }),
+            signal: AbortSignal.timeout(10000)
+        });
+    } catch {
+        // analytics only: never in the player's way
+    }
+}
+
 export async function fetchServerData(): Promise<void> {
     const ui = UIManager.ui;
     const serverList = $<HTMLUListElement>("#server-list");
@@ -176,8 +240,10 @@ export async function fetchServerData(): Promise<void> {
     // First version check: a stale cached client finds out here, before it can try to join
     if (mustUpdate(bootstrap)) return;
 
-    // Ask for an anonymous identity in the background; joining does not wait for it
+    // Ask for an anonymous identity in the background. Joining a match or a lobby
+    // waits for it briefly (Identity.ready); the session report waits for it too.
     void Identity.ensure(ClientConfig.apiUrl);
+    void reportSession(partyCodeFromHash(window.location.hash) !== undefined);
 
     defaultRegionID = bootstrap.region;
     for (const region of bootstrap.regions ?? []) {
@@ -298,6 +364,11 @@ export async function fetchServerData(): Promise<void> {
         Game.modeName = selectedRegion.mode ?? GameConstants.defaultMode;
 
         serverName.text(`${selectedRegion.flag ?? ""}${selectedRegion.name}`);
+
+        // A choice of one is no choice: the selector shows only with several regions
+        ui.serverSelect.toggle(Object.keys(regionInfo).length > 1);
+        // Play with friends: only where the server runs party lobbies
+        ui.playFriendsBtns.toggle(Boolean(selectedRegion.parties));
         playerCount.text(selectedRegion.playerCount ?? "-");
         // $("#server-ping").text(selectedRegion.ping && selectedRegion.ping > 0 ? selectedRegion.ping : "-");
         updateSwitchTime();
@@ -324,14 +395,10 @@ export async function fetchServerData(): Promise<void> {
         updateServerSelectors();
     });
 
-    const joinTeam = (): void => {
-        if (window.location.hash) {
-            teamID = window.location.hash.slice(1);
-            $("#btn-join-team").trigger("click");
-        }
-    };
-    joinTeam();
-    window.addEventListener("hashchange", joinTeam);
+    // An invite link (`/?region=<id>#<code>`) drops the visitor into that party's lobby.
+    // Anything else in the fragment (an anchor, a host app's launch data) is ignored.
+    joinPartyFromAddress();
+    window.addEventListener("hashchange", () => joinPartyFromAddress());
 }
 
 // Take the stuff that needs fetchServerData out of setUpUI and put it here
@@ -351,7 +418,7 @@ export async function finalizeUI(): Promise<void> {
         for (let buttonIndex = 0, len = playButtons.length; buttonIndex < len; buttonIndex++) {
             playButtons[buttonIndex]
                 .addClass(`event-${_modeName}`)
-                .html(`<img class="btn-icon" src=${playButtonImage}><span>${translate(`play_${["solo", "duo", "squad"][buttonIndex]}` as TranslationKeys)}</span>`);
+                .html(`<img class="btn-icon" src=${playButtonImage}><span>${translate((["play_button", "play_duo", "play_squad"] as const)[buttonIndex])}</span>`);
         }
     }
 
@@ -501,18 +568,92 @@ export async function setUpUI(): Promise<void> {
         wiki: "fa-solid fa-book",
         donate: "fa-solid fa-heart"
     };
+    // The community link can also be set at deploy time (config.js `discordUrl`), which wins.
+    // The labels are names, not translations: the build keeps such names out of the strings.
+    const socialLabels: Record<BrandLinkName, string> = {
+        discord: "Discord",
+        telegram: "Telegram",
+        youtube: "YouTube",
+        wiki: "Wiki",
+        donate: "Donate"
+    };
     const socials = $("#splash-socials");
-    for (const [name, url] of Object.entries(Brand.links) as [BrandLinkName, string][]) {
+    const links: Record<BrandLinkName, string> = { ...Brand.links, discord: ClientConfig.discordUrl };
+    for (const [name, url] of Object.entries(links) as [BrandLinkName, string][]) {
         if (url === "") continue;
         socials.append(
             $<HTMLAnchorElement>("<a class=\"btn btn-darken brand-social\" target=\"_blank\" rel=\"noopener noreferrer\"></a>")
-                .attr({ href: url, title: name })
-                .append($("<i></i>").addClass(socialIcons[name]))
+                .attr({ href: url, title: socialLabels[name], "aria-label": socialLabels[name] })
+                .append($("<i aria-hidden=\"true\"></i>").addClass(socialIcons[name]))
         );
     }
     socials.toggle(socials.children().length > 0);
 
     ui.lockedInfo.on("click", () => ui.lockedTooltip.fadeToggle(250));
+
+    const createTeamMenu = ui.createTeamMenu;
+    const lobbyStatus = $<HTMLDivElement>("#create-team-status");
+    const lobbyWaiting = $<HTMLDivElement>("#create-team-waiting");
+    const copyUrl = $<HTMLButtonElement>("#btn-copy-team-url");
+    const shareUrl = $<HTMLButtonElement>("#btn-share-team-url");
+
+    /** The lobby's status line: what just happened, where the player is looking. */
+    const setLobbyStatus = (key?: TranslationKeys, isError = false): void => {
+        lobbyStatus
+            .text(key === undefined ? "" : translate(key))
+            .toggleClass("error", isError)
+            .toggle(key !== undefined);
+    };
+
+    /** Shows or hides the controls that depend on the player's place in the lobby. */
+    const updateLobbyControls = (): void => {
+        const canJoinStarted = !globalIsLeader && pendingPartyStart !== undefined;
+        ui.btnStartGame
+            .toggle(joinedTeam && (globalIsLeader || canJoinStarted))
+            .toggleClass("btn-disabled", lobbyStarting)
+            .text(translate(globalIsLeader ? "party_start" : "party_join_match"));
+        lobbyWaiting.toggle(joinedTeam && !globalIsLeader && !canJoinStarted);
+        copyUrl.toggleClass("btn-disabled", inviteUrl === undefined);
+        shareUrl.toggle(inviteUrl !== undefined && typeof navigator.share === "function");
+    };
+
+    const showLobby = (): void => {
+        createTeamMenu.fadeIn(250);
+        // Dimmed menu behind the lobby
+        ui.splashUi.css({ filter: "brightness(0.6)", pointerEvents: "none" });
+    };
+
+    /**
+     * Back to a usable menu, with a message when there is one. While the first load is
+     * still running the Play buttons stay locked; the end of the load unlocks them.
+     */
+    const backToMenu = (message?: TranslationKeys): void => {
+        Game.connecting = false;
+        resetPlayButtons();
+        if (buttonsLocked) ui.loaderText.text(translate("msg_loading"));
+
+        // Still in a party: its lobby is the menu, and the message goes there
+        if (teamSocket !== undefined && joinedTeam) {
+            showLobby();
+            if (message !== undefined) setLobbyStatus(message, true);
+            updateLobbyControls();
+            return;
+        }
+
+        if (message !== undefined) {
+            ui.splashMsgText.html(translate(message));
+            ui.splashMsg.show();
+        }
+        createTeamMenu.fadeOut(250);
+        ui.splashUi.css({ filter: "", pointerEvents: "" });
+    };
+
+    /** The party's match could not be joined (it filled, closed or is gone). */
+    const partyJoinFailed = (): void => {
+        pendingPartyStart = undefined;
+        ui.splashMsg.hide();
+        backToMenu("party_join_failed");
+    };
 
     const joinGame = async(): Promise<void> => {
         if (
@@ -520,6 +661,10 @@ export async function setUpUI(): Promise<void> {
             || Game.connecting
             || selectedRegion === undefined // shouldn't happen
         ) return;
+
+        const region = selectedRegion;
+        // Inside a party the party's own match is joined, never one from matchmaking
+        const partyCode = joinedTeam && teamID ? teamID : undefined;
 
         Game.connecting = true;
         ui.splashOptions.addClass("loading");
@@ -535,17 +680,33 @@ export async function setUpUI(): Promise<void> {
             build: ownVersion.buildId,
             platform: platformTag(ClientConfig.platform)
         });
-        if (teamID) query.set("teamID", teamID);
+        if (partyCode) query.set("teamID", partyCode);
 
         let response: GetGameResponse | undefined;
-        try {
-            const [res] = await Promise.all([
-                fetch(`${selectedRegion.apiUrl}/api/getGame?${query.toString()}`, { credentials: "omit", cache: "no-store" }),
-                spritesheetLoadPromise()
-            ]);
-            response = await res.json() as GetGameResponse;
-        } catch (e) {
-            console.error("Error finding game. Details:", e);
+        for (let attempt = 0; ; attempt++) {
+            response = undefined;
+            try {
+                const [res] = await Promise.all([
+                    fetch(`${region.apiUrl}/api/getGame?${query.toString()}`, { credentials: "omit", cache: "no-store" }),
+                    spritesheetLoadPromise(),
+                    // The join packet carries the anonymous token: give a first visit's request a moment
+                    Identity.ready(1500)
+                ]);
+                response = await res.json() as GetGameResponse;
+            } catch (e) {
+                console.error("Error finding game. Details:", e);
+            }
+
+            // Every match is full or every game slot is busy: wait a little and ask again.
+            // A party's match is not retried: it either takes the party or it is gone.
+            const noGame = response?.success === false && response.reason === "no_game_available";
+            const delay = noGame && partyCode === undefined ? matchmakingRetryDelay(attempt) : undefined;
+            if (delay === undefined) break;
+            ui.loaderText.text(translate("servers_busy_retry", {
+                attempt: String(attempt + 1),
+                total: String(MATCHMAKING_RETRY_DELAYS.length)
+            }));
+            await new Promise(resolve => setTimeout(resolve, delay));
         }
 
         if (mustUpdate(response)) {
@@ -554,10 +715,11 @@ export async function setUpUI(): Promise<void> {
         }
 
         if (!response?.success) {
-            Game.connecting = false;
-            ui.splashMsgText.html(translate("msg_err_finding"));
-            ui.splashMsg.show();
-            resetPlayButtons();
+            if (partyCode !== undefined) {
+                partyJoinFailed();
+                return;
+            }
+            backToMenu(response?.reason === "no_game_available" ? "servers_busy" : "msg_err_finding");
             return;
         }
 
@@ -569,8 +731,7 @@ export async function setUpUI(): Promise<void> {
 
         const params = new URLSearchParams();
 
-        if (teamID) params.set("teamID", teamID);
-        if (autoFill) params.set("autoFill", String(autoFill));
+        if (partyCode) params.set("teamID", partyCode);
 
         const devPass = GameConsole.getBuiltInCVar("dv_password");
         if (devPass) params.set("password", devPass);
@@ -595,7 +756,12 @@ export async function setUpUI(): Promise<void> {
         }
 
         // The game's address comes from the API. The client never builds it.
-        Game.connect(`${response.address.replace(/\/+$/, "")}/play?${params.toString()}`);
+        // A game that refuses a party member (its places are taken, or the party is
+        // unknown to it) is treated like a party match that is no longer there.
+        Game.connect(
+            `${response.address.replace(/\/+$/, "")}/play?${params.toString()}`,
+            partyCode === undefined ? undefined : partyJoinFailed
+        );
         ui.splashMsg.hide();
 
         // Check again because there is a small chance that the create-team-menu element won't hide.
@@ -612,46 +778,162 @@ export async function setUpUI(): Promise<void> {
         void joinGame();
     });
 
-    const createTeamMenu = $("#create-team-menu");
-    $<HTMLButtonElement>("#btn-create-team, #btn-join-team").on("click", function() {
-        const now = Date.now();
-        if (now - lastPlayButtonClickTime < 1500 || teamSocket || selectedRegion === undefined) return;
-        lastPlayButtonClickTime = now;
+    /** Sends a message on the lobby socket, if it is open. */
+    const sendLobby = (message: CustomTeamMessage): void => {
+        if (teamSocket?.readyState === WebSocket.OPEN) teamSocket.send(JSON.stringify(message));
+    };
 
-        ui.splashOptions.addClass("loading");
-        ui.loaderText.text(translate("loading_connecting"));
+    /** The party started a match. */
+    const onPartyStarted = async(): Promise<void> => {
+        lobbyStarting = false;
 
-        const params = new URLSearchParams();
-
-        if (this.id === "btn-join-team") {
-            // also rejects the empty string, but like who cares
-            while (!teamID) {
-                teamID = prompt(translate("msg_enter_team_code"));
-                if (!teamID) {
-                    resetPlayButtons();
-                    return;
-                }
-
-                /*
-                    Allows people to paste links into the text field and still have the game parse
-                    them correctly (as opposed to simply doing `teamID = teamID.slice(1)`)
-                */
-                if (teamID.includes("#")) {
-                    teamID = teamID.split("#")[1];
-                }
-
-                if (/^[a-zA-Z0-9]{4}$/.test(teamID)) {
-                    break;
-                }
-
-                alert("Invalid team code.");
-            }
-
-            params.set("teamID", teamID);
+        // Still alive in the previous match: not pulled out of a fight. They are told,
+        // and join when they press Play again (or Join in the lobby).
+        if (Game.gameStarted && !Game.gameOver && !Game.leaving) {
+            pendingPartyStart = Date.now();
+            UIManager.showNotice(translate("party_started_notice"));
+            updateLobbyControls();
+            return;
         }
 
+        // Dead, watching, on the end screen or on the menu: leave the old match and join
+        pendingPartyStart = undefined;
+        if (Game.gameStarted || Game.leaving) await Game.endGame();
+        if (teamSocket === undefined || !joinedTeam) return; // left the party meanwhile
+        createTeamMenu.hide();
+        await joinGame();
+    };
+
+    /** Shows how copying the invite link went. `automatic` is the copy made by Play with friends itself. */
+    const showCopyResult = (copied: boolean, automatic: boolean): void => {
+        if (inviteUrl === undefined) return; // the lobby did not open; its own message says why
+        if (copied) {
+            setLobbyStatus("party_link_copied");
+            copyUrl
+                .addClass("btn-success")
+                .html(`<i class="fa-solid fa-check" id="copy-team-btn-icon"></i> ${translate("copied")}`);
+            window.setTimeout(() => {
+                copyUrl
+                    .removeClass("btn-success")
+                    .html(`<i class="fa-solid fa-clipboard" id="copy-team-btn-icon"></i> ${translate("copy")}`);
+            }, 2000);
+            return;
+        }
+        setLobbyStatus(automatic ? "party_copy_tap" : "party_copy_by_hand");
+        if (!automatic) ui.createTeamUrl.trigger("select");
+    };
+
+    /** Why the lobby refused, asked again over plain HTTP: a WebSocket never sees the status. */
+    const lobbyRefusalMessage = async(apiUrl: string, code: string | undefined, closeReason: string): Promise<TranslationKeys> => {
+        let status: number | undefined;
+        try {
+            const probe = await fetch(
+                `${apiUrl}/team${code === undefined ? "" : `?teamID=${encodeURIComponent(code)}`}`,
+                { credentials: "omit", cache: "no-store", signal: AbortSignal.timeout(5000) }
+            );
+            status = probe.status;
+        } catch {
+            // unreachable, or another origin without CORS on this route: the reason text is all there is
+        }
+
+        // Opening a new lobby: 404 means the server has no party lobbies
+        if (code === undefined) {
+            if (status === 404) return "party_err_off";
+            if (status === 429) return "party_err_busy";
+            return lobbyRefusal(undefined, closeReason) === "off" ? "party_err_off" : "party_err_open";
+        }
+
+        switch (lobbyRefusal(status, closeReason)) {
+            case "full": return "party_err_full";
+            case "gone": return "party_err_gone";
+            case "locked": return "party_err_locked";
+            case "off": return "party_err_off";
+            case "busy": return "party_err_busy";
+            default: return "party_err_join";
+        }
+    };
+
+    const renderLobbyPlayers = (players: readonly CustomTeamPlayerInfo[], viewerIsLeader: boolean): void => {
+        const list = ui.createTeamPlayers.empty();
+        for (const { id, isLeader, name, skin, badge, nameColor } of players) {
+            const card = $<HTMLDivElement>("<div class=\"create-team-player-container\"></div>").attr("data-id", id);
+
+            if (isLeader) {
+                card.append($("<i class=\"fa-solid fa-crown\" aria-hidden=\"true\"></i>"));
+            } else if (viewerIsLeader) {
+                card.append(
+                    $<HTMLButtonElement>("<button type=\"button\" class=\"create-team-kick fa-solid fa-xmark\"></button>")
+                        .attr("aria-label", translate("party_remove_player"))
+                        .on("click", () => sendLobby({ type: CustomTeamMessages.KickPlayer, playerId: id }))
+                );
+            }
+
+            // The skin markup is built from the client's own definitions, never from the server's text
+            card.append(renderSkin(Skins.fromStringSafe(skin) ?? Skins.fromString(GameConstants.player.defaultSkin)));
+
+            // Names come from other players: always text, never markup
+            const nameLine = $("<div class=\"create-team-player-name-container\"></div>");
+            const nameText = $("<span class=\"create-team-player-name\"></span>").text(name);
+            if (typeof nameColor === "number") nameText.css("color", new Color(nameColor).toHex());
+            nameLine.append(nameText);
+
+            const badgeDef = badge ? Badges.fromStringSafe(badge) : undefined;
+            if (badgeDef) {
+                nameLine.append(
+                    $("<img class=\"create-team-player-badge\" draggable=\"false\" alt=\"\">")
+                        .attr("src", `./img/game/${isEmoteBadge(badgeDef) ? "emotes" : "badges"}/${getBadgeIdString(badgeDef)}.svg`)
+                );
+            }
+            card.append(nameLine);
+            list.append(card);
+        }
+    };
+
+    /**
+     * Opens the party lobby: a new one, or the one with `code`. The lobby appears at
+     * once; the socket opens when the anonymous token is there (waiting at most 2 s).
+     * `link` receives the invite link when the server has given the code, and is
+     * rejected when the lobby does not open, so a copy never gets a wrong link.
+     */
+    const openLobby = async(code: string | undefined, link?: Deferred<string>): Promise<void> => {
+        const region = selectedRegion;
+        if (teamSocket !== undefined || lobbyOpening || region === undefined) {
+            link?.reject();
+            return;
+        }
+        if (!region.parties) {
+            link?.reject();
+            setAddressParty(undefined);
+            backToMenu("party_err_off");
+            return;
+        }
+
+        lobbyOpening = true;
+        lobbyCancelled = false;
+        joinedTeam = false;
+        globalIsLeader = false;
+        lobbyStarting = false;
+        inviteUrl = undefined;
+        pendingPartyStart = undefined;
+        ui.createTeamUrl.val("");
+        ui.createTeamPlayers.empty();
+        ui.splashMsg.hide();
+        setLobbyStatus("party_connecting");
+        updateLobbyControls();
+        showLobby();
+
+        const token = await Identity.ready(2000);
+        lobbyOpening = false;
+        if (lobbyCancelled) {
+            link?.reject();
+            return;
+        }
+
+        const params = new URLSearchParams();
+        if (code !== undefined) params.set("teamID", code);
         params.set("name", GameConsole.getBuiltInCVar("cv_player_name"));
         params.set("skin", GameConsole.getBuiltInCVar("cv_loadout_skin"));
+        if (token !== undefined) params.set("token", token);
 
         const badge = GameConsole.getBuiltInCVar("cv_loadout_badge");
         if (badge) params.set("badge", badge);
@@ -672,233 +954,214 @@ export async function setUpUI(): Promise<void> {
             }
         }
 
-        teamSocket = new WebSocket(`${selectedRegion.apiUrl.replace(/^http/, "ws")}/team?${params.toString()}`);
+        const socket = teamSocket = new WebSocket(`${region.apiUrl.replace(/^http/, "ws")}/team?${params.toString()}`);
 
-        const updateTeamStartButton = (isLeader: boolean, ready: boolean, forceStart: boolean): void => {
-            let str: TranslationKeys;
-            if (isLeader && forceStart) {
-                str = "create_team_play";
-            } else if (ready) {
-                str = "create_team_not_ready";
-            } else {
-                str = "create_team_ready";
+        socket.onmessage = (message: MessageEvent<string>): void => {
+            if (teamSocket !== socket) return;
+
+            let data: CustomTeamMessage;
+            try {
+                data = JSON.parse(message.data) as CustomTeamMessage;
+            } catch {
+                return;
             }
-            ui.btnStartGame.text(translate(str));
-        };
 
-        teamSocket.onmessage = (message: MessageEvent<string>): void => {
-            const data = JSON.parse(message.data) as CustomTeamMessage;
             switch (data.type) {
                 case CustomTeamMessages.Join: {
                     joinedTeam = true;
                     teamID = data.teamID;
-                    globalReady = false;
-                    window.location.hash = `#${teamID}`;
+                    globalIsLeader = data.isLeader;
 
                     // Invite links must open the web game. Inside a native shell the page's own
                     // origin is not a public address, so the configured web address wins.
-                    ui.createTeamUrl.val(`${ClientConfig.webUrl || window.location.origin}/?region=${GameConsole.getBuiltInCVar("cv_region") || defaultRegionID}#${teamID}`);
-
-                    ui.createTeamAutoFill.prop("checked", data.autoFill);
-                    ui.createTeamLock.prop("checked", data.locked);
-                    ui.createTeamForceStart.prop("checked", data.forceStart);
+                    inviteUrl = inviteLink(ClientConfig.webUrl || window.location.origin, region.id, data.teamID);
+                    ui.createTeamUrl.val(inviteUrl);
+                    setAddressParty(data.teamID);
+                    setLobbyStatus(undefined);
+                    updateLobbyControls();
+                    link?.resolve(inviteUrl);
                     break;
                 }
                 case CustomTeamMessages.Update: {
-                    const { players, isLeader: playerIsLeader, ready, forceStart } = data;
-                    ui.createTeamPlayers.html(
-                        players.map(
-                            ({
-                                id,
-                                isLeader,
-                                ready,
-                                name,
-                                skin,
-                                badge,
-                                nameColor
-                            }: CustomTeamPlayerInfo): string => `
-                                <div class="create-team-player-container" data-id="${id}">
-                                    ${ready ? '<i class="fa-regular fa-circle-check"></i>' : ""}
-                                    ${playerIsLeader || isLeader ? `<i class="fa-solid ${isLeader ? "fa-crown" : "fa-xmark"}"></i>` : ""}
-                                    ${renderSkin(skin)}
-                                    <div class="create-team-player-name-container">
-                                        <span class="create-team-player-name"${nameColor ? ` style="color: ${new Color(nameColor).toHex()}"` : ""}>${name}</span>
-                                        ${badge ? `<img class="create-team-player-badge" draggable="false" src="./img/game/${isEmoteBadge(badge) ? "emotes" : "badges"}/${getBadgeIdString(badge)}.svg" />` : ""}
-                                    </div>
-                                </div>
-                                `
-                        ).join("")
-                    );
-                    $("#create-team-players .fa-xmark").off().on("click", function() {
-                        teamSocket?.send(JSON.stringify({
-                            type: CustomTeamMessages.KickPlayer,
-                            playerId: parseInt($(this).parent().attr("data-id") ?? "-1")
-                        }));
-                    });
-                    ui.createTeamToggles.toggleClass("disabled", !playerIsLeader);
-                    updateTeamStartButton(playerIsLeader, ready, forceStart);
-                    globalIsLeader = playerIsLeader;
-                    globalReady = ready;
-                    break;
-                }
-                case CustomTeamMessages.Settings: {
-                    const { autoFill, locked, forceStart } = data;
-                    ui.createTeamAutoFill.prop("checked", autoFill);
-                    ui.createTeamLock.prop("checked", locked);
-                    ui.createTeamForceStart.prop("checked", forceStart);
-                    updateTeamStartButton(globalIsLeader, globalReady, !!forceStart);
+                    const { players, isLeader } = data;
+                    globalIsLeader = isLeader;
+                    lobbyStarting = false;
+                    renderLobbyPlayers(players, isLeader);
+                    updateLobbyControls();
                     break;
                 }
                 case CustomTeamMessages.Started: {
-                    createTeamMenu.hide();
-                    void joinGame();
+                    void onPartyStarted();
                     break;
                 }
+                case CustomTeamMessages.NoGame: {
+                    // Every game slot is busy. The lobby stays; the leader may start again.
+                    lobbyStarting = false;
+                    if (!Game.gameStarted) {
+                        Game.connecting = false;
+                        resetPlayButtons();
+                        showLobby();
+                    }
+                    setLobbyStatus(globalIsLeader ? "party_no_game" : "party_no_game_wait", true);
+                    updateLobbyControls();
+                    break;
+                }
+                // Settings: auto fill, lock and force start are not offered (force start is
+                // the server's default, so the leader's Start starts). KeepAlive: nothing to do.
             }
         };
 
-        teamSocket.onerror = (): void => {
-            ui.splashMsgText.html(translate("msg_error_joining_team"));
-            ui.splashMsg.show();
-            resetPlayButtons();
-            createTeamMenu.fadeOut(250);
+        socket.onclose = (e: CloseEvent): void => {
+            // A newer lobby has replaced this one: leave its state alone
+            if (teamSocket !== socket && teamSocket !== undefined) return;
 
-            // Dimmed backdrop on team menu. (Probably not needed here)
-            ui.splashUi.css({ filter: "", pointerEvents: "" });
-        };
+            const closedByPlayer = teamSocket === undefined;
+            const hadJoined = joinedTeam;
 
-        teamSocket.onclose = (e): void => {
-            // The socket is set to undefined in the close button listener
-            // If it's not undefined, the socket was closed by other means, so show an error message
-            if (teamSocket) {
-                ui.splashMsgText.html(translate(
-                    joinedTeam
-                        ? e.reason === "kicked"
-                            ? "msg_error_kicked_team"
-                            : "msg_lost_team_connection"
-                        : "msg_error_joining_team"
-                ));
-                ui.splashMsg.show();
-            }
-            resetPlayButtons();
             teamSocket = undefined;
             teamID = undefined;
             joinedTeam = false;
-            window.location.hash = "";
+            globalIsLeader = false;
+            lobbyStarting = false;
+            inviteUrl = undefined;
+            pendingPartyStart = undefined;
+            link?.reject();
+
+            setAddressParty(undefined);
             createTeamMenu.fadeOut(250);
-
-            // Dimmed backdrop on team menu.
+            // The menu is never left dimmed, even when this happens during a match
             ui.splashUi.css({ filter: "", pointerEvents: "" });
+            resetPlayButtons();
+
+            if (closedByPlayer) return;
+
+            if (hadJoined) {
+                ui.splashMsgText.html(translate(e.reason === "kicked" ? "msg_error_kicked_team" : "msg_lost_team_connection"));
+                ui.splashMsg.show();
+                return;
+            }
+
+            // Refused before it opened
+            void lobbyRefusalMessage(region.apiUrl, code, e.reason).then(message => {
+                if (teamSocket === undefined && !lobbyOpening) backToMenu(message);
+            });
         };
+    };
 
-        createTeamMenu.fadeIn(250);
-
-        // Dimmed backdrop on team menu.
-        ui.splashUi.css({
-            filter: "brightness(0.6)",
-            pointerEvents: "none"
-        });
-    });
-
-    ui.closeCreateTeam.on("click", () => {
+    /** Leaves the lobby (its close button). */
+    const leaveLobby = (): void => {
+        lobbyCancelled = true;
         const socket = teamSocket;
         teamSocket = undefined;
-        socket?.close();
+        if (socket !== undefined) {
+            socket.close(); // its close handler tidies up
+            return;
+        }
+        // Still waiting for the token: nothing is open yet
+        lobbyOpening = false;
+        backToMenu();
+    };
+
+    /**
+     * Play with friends, from the menu or the end screen. The copy is started here,
+     * inside the tap, with the link still to come: that is what Safari requires.
+     */
+    const playWithFriends = (fromEndScreen: boolean): void => {
+        // Already in a party: the link is known, copy it now
+        if (teamSocket !== undefined && joinedTeam && inviteUrl !== undefined) {
+            const url = inviteUrl;
+            void copyText(url).then(copied => {
+                if (fromEndScreen) UIManager.showGameOverNotice(translate(copied ? "party_link_copied" : "party_copy_from_lobby"));
+                else showCopyResult(copied, false);
+            });
+            if (!fromEndScreen) showLobby();
+            return;
+        }
+
+        if (teamSocket !== undefined || lobbyOpening || !selectedRegion?.parties) return;
+        const now = Date.now();
+        if (now - lastPlayButtonClickTime < 1500) return;
+        lastPlayButtonClickTime = now;
+
+        const link = deferred<string>();
+        void copyText(link.promise).then(copied => showCopyResult(copied, true));
+
+        void (async() => {
+            if (fromEndScreen) await Game.endGame();
+            await openLobby(undefined, link);
+        })();
+    };
+
+    $<HTMLButtonElement>("#btn-play-friends").on("click", () => playWithFriends(false));
+    $<HTMLButtonElement>("#btn-play-friends-end").on("click", () => playWithFriends(true));
+
+    // Join Team (hidden, kept for anything that still clicks it): asks for a code or a link
+    $<HTMLButtonElement>("#btn-join-team").on("click", () => {
+        const now = Date.now();
+        if (now - lastPlayButtonClickTime < 1500 || teamSocket || lobbyOpening || selectedRegion === undefined) return;
+        lastPlayButtonClickTime = now;
+
+        let code: string | undefined;
+        while (code === undefined) {
+            const typed = prompt(translate("msg_enter_team_code"));
+            if (!typed) return;
+            code = partyCodeFromText(typed);
+            if (code === undefined) alert(translate("party_code_invalid"));
+        }
+        void openLobby(code);
     });
+
+    // Create Team (hidden, kept for anything that still clicks it): a lobby without the copy
+    $<HTMLButtonElement>("#btn-create-team").on("click", () => {
+        const now = Date.now();
+        if (now - lastPlayButtonClickTime < 1500) return;
+        lastPlayButtonClickTime = now;
+        void openLobby(undefined);
+    });
+
+    // Opening an invite link joins its lobby as soon as the region list is known (fetchServerData)
+    joinPartyFromAddress = (): void => {
+        const code = partyCodeFromHash(window.location.hash);
+        if (code === undefined || code === teamID) return;
+        // Once: not while a lobby is open or opening, and never out of a running match
+        if (teamSocket !== undefined || lobbyOpening || Game.gameStarted || Game.connecting) return;
+        void openLobby(code);
+    };
+
+    ui.closeCreateTeam.on("click", leaveLobby);
 
     // TODO
     /* ui.cancelFindingGame.on("click", () => {
          game.disconnect();
      }); */
 
-    const copyUrl = $<HTMLButtonElement>("#btn-copy-team-url");
-    const hideUrl = $<HTMLButtonElement>("#btn-hide-team-url");
-
     copyUrl.on("click", () => {
-        const url = ui.createTeamUrl.val();
-        if (!url) {
-            alert("Unable to copy link to clipboard.");
-            return;
-        }
-        void navigator.clipboard
-            .writeText(url)
-            .then(() => {
-                copyUrl
-                    .addClass("btn-success")
-                    .css("pointer-events", "none")
-                    .html(`
-                        <i class="fa-solid fa-check" id="copy-team-btn-icon"></i>
-                        ${translate("copied")}`
-                    );
-
-                // After some seconds, reset the copy button's css
-                window.setTimeout(() => {
-                    copyUrl
-                        .removeClass("btn-success")
-                        .css("pointer-events", "")
-                        .html(`
-                            <i class="fa-solid fa-clipboard" id="copy-team-btn-icon"></i>
-                            ${translate("copy")}`
-                        );
-                }, 2000); // 2 sec
-            })
-            .catch(() => {
-                alert("Unable to copy link to clipboard.");
-            });
+        if (inviteUrl === undefined) return;
+        void copyText(inviteUrl).then(copied => showCopyResult(copied, false));
     });
 
-    const icon = hideUrl.children("i");
-
-    hideUrl.on("click", () => {
-        const urlField = ui.createTeamUrl;
-
-        if (urlField.hasClass("hidden")) {
-            icon.removeClass("fa-eye")
-                .addClass("fa-eye-slash");
-
-            urlField.removeClass("hidden")
-                .css({
-                    color: "",
-                    textShadow: ""
-                });
-
-            return;
-        }
-
-        icon.removeClass("fa-eye-slash")
-            .addClass("fa-eye");
-
-        urlField.addClass("hidden")
-            .css({
-                color: "transparent",
-                textShadow: "0 0 8px rgba(0, 0, 0, 0.5)"
-            });
-    });
-
-    $<HTMLInputElement>("#create-team-toggle-auto-fill").on("click", function() {
-        autoFill = this.checked;
-        teamSocket?.send(JSON.stringify({
-            type: CustomTeamMessages.Settings,
-            autoFill
-        }));
-    });
-
-    $<HTMLInputElement>("#create-team-toggle-lock").on("click", function() {
-        teamSocket?.send(JSON.stringify({
-            type: CustomTeamMessages.Settings,
-            locked: this.checked
-        }));
-    });
-
-    $<HTMLInputElement>("#create-team-toggle-force-start").on("click", function() {
-        teamSocket?.send(JSON.stringify({
-            type: CustomTeamMessages.Settings,
-            forceStart: this.checked
-        }));
+    shareUrl.on("click", () => {
+        if (inviteUrl === undefined || typeof navigator.share !== "function") return;
+        navigator.share({ title: Brand.name, url: inviteUrl }).catch(() => { /* closed by the player, or not allowed */ });
     });
 
     ui.btnStartGame.on("click", () => {
-        teamSocket?.send(JSON.stringify({ type: CustomTeamMessages.Start }));
+        if (teamSocket === undefined || !joinedTeam) return;
+
+        // A member whose party started while they were still playing joins that match
+        if (!globalIsLeader) {
+            if (pendingPartyStart === undefined) return;
+            pendingPartyStart = undefined;
+            createTeamMenu.hide();
+            void joinGame();
+            return;
+        }
+
+        if (lobbyStarting) return;
+        lobbyStarting = true;
+        setLobbyStatus(undefined);
+        updateLobbyControls();
+        sendLobby({ type: CustomTeamMessages.Start });
     });
 
     const nameColor = params.get("nameColor");
@@ -911,16 +1174,27 @@ export async function setUpUI(): Promise<void> {
         GameConsole.setBuiltInCVar("dv_lobby_clearing", lobbyClearing === "true");
     }
 
+    // Developer parameters are stored, then taken out of the address (without a reload,
+    // so an invite fragment in the same address still works)
     const devPassword = params.get("password");
     if (devPassword) {
         GameConsole.setBuiltInCVar("dv_password", devPassword);
-        location.search = "";
     }
 
     const roleParam = params.get("role");
     if (roleParam) {
         GameConsole.setBuiltInCVar("dv_role", roleParam);
-        location.search = "";
+    }
+
+    if (devPassword || roleParam) {
+        try {
+            const url = new URL(window.location.href);
+            url.searchParams.delete("password");
+            url.searchParams.delete("role");
+            history.replaceState(history.state, "", url.href);
+        } catch (e) {
+            console.warn("Could not update the address. Details:", e);
+        }
     }
 
     const usernameField = $<HTMLInputElement>("#username-input");
@@ -973,10 +1247,7 @@ export async function setUpUI(): Promise<void> {
 
     const rulesBtn = $<HTMLButtonElement>("#btn-rules");
 
-    // Highlight rules & tutorial button for new players
-    if (!GameConsole.getBuiltInCVar("cv_rules_acknowledged")) {
-        rulesBtn.removeClass("btn-secondary").addClass("highlighted");
-    }
+    // The rules button is not highlighted for new players: Play is the one bright button
 
     // Event listener for rules button
     rulesBtn.on("click", () => {
@@ -990,8 +1261,23 @@ export async function setUpUI(): Promise<void> {
 
     $("#btn-play-again, #btn-spectate-replay").on("click", async() => {
         await Game.endGame();
-        if (teamSocket) teamSocket.send(JSON.stringify({ type: CustomTeamMessages.Start })); // TODO Check if player is team leader
-        else await joinGame();
+
+        if (teamSocket === undefined || !joinedTeam) {
+            await joinGame();
+            return;
+        }
+
+        // In a party: the leader starts the next match for everyone; a member whose
+        // party already started one joins it; any other member waits in the lobby
+        if (pendingPartyStart !== undefined && !globalIsLeader) {
+            pendingPartyStart = undefined;
+            createTeamMenu.hide();
+            await joinGame();
+        } else if (globalIsLeader && !lobbyStarting) {
+            lobbyStarting = true;
+            updateLobbyControls();
+            sendLobby({ type: CustomTeamMessages.Start });
+        }
     });
 
     const sendSpectatePacket = (action: Exclude<SpectateActions, SpectateActions.SpectateSpecific>): void => {
@@ -2483,5 +2769,5 @@ export async function setUpUI(): Promise<void> {
         }
     });
 
-    $("#username-input").attr("placeholder", translate("username_placeholder"));
+    $("#username-input").attr("placeholder", translate("nickname_optional"));
 }

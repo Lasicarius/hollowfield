@@ -2334,6 +2334,26 @@
         width: 150px;
     }
 
+    #btn-play-friends-end {
+        min-width: 150px;
+        display: flex;
+        align-items: center;
+        justify-content: center;
+        gap: 8px;
+        white-space: nowrap;
+    }
+
+    // Shows "Link copied" and the like under the buttons, where the player just tapped
+    #game-over-notice {
+        margin-top: 8px;
+        padding: 4px 12px;
+        border-radius: 8px;
+        background: palette.$transparent_bg;
+        font-size: 18px;
+        font-weight: bold;
+        text-align: center;
+    }
+
     background: rgba(0, 0, 0, 0.4);
     @include variables.text-shadow;
 
@@ -2407,6 +2427,14 @@
     display: flex;
     gap: 8px;
     margin-top: 10px;
+
+    // Play again and Play with friends, then Spectate and Menu: side by side when there
+    // is room, two rows when the holder wraps (phones)
+    .game-over-buttons-row {
+        display: flex;
+        gap: 8px;
+        justify-content: center;
+    }
 
     @media screen and (max-width: variables.$screen_large) {
         transform: scale(0.6);

@@ -169,15 +169,25 @@
                 type="text"
                 name="username-input"
                 id="username-input"
-                placeholder="Enter a nickname"
+                placeholder="Nickname (optional)"
                 autocomplete="off"
                 maxlength="16"
               />
               <!-- Dummy input to make password managers ignore the nickname field -->
               <input type="password" style="width:0;height:0;background:transparent;border:none;padding:0;margin:0;display:block">
 
-              <!-- Server selector -->
-              <div id="server-select" class="dropdown">
+              <!-- Play buttons -->
+              <button class="btn btn-lg btn-darken btn-primary" id="btn-play-solo">
+                <span translation="play_button"></span>
+              </button>
+              <!-- Shown only when the server runs party lobbies -->
+              <button class="btn btn-lg btn-darken btn-purple" id="btn-play-friends" style="display: none">
+                <i class="fa-solid fa-user-group" aria-hidden="true"></i>
+                <span translation="play_with_friends"></span>
+              </button>
+
+              <!-- Server selector: shown only when there is more than one region -->
+              <div id="server-select" class="dropdown" style="display: none">
                 <button id="btn-server-select">
                   <span id="server-name">-</span>
                   <span style="margin-left: auto">
@@ -189,11 +199,8 @@
                 <ul class="dropdown-content" id="server-list"></ul>
               </div>
 
-              <!-- Play buttons -->
-              <button class="btn btn-lg btn-darken btn-primary" id="btn-play-solo">
-                <span translation="play_solo"></span>
-              </button>
-              <div class="team-btns-container">
+              <!-- Per-size play buttons and the old team buttons: not offered, kept for the code that refers to them -->
+              <div class="team-btns-container launch-hidden">
                 <button class="btn btn-lg btn-darken btn-primary" id="btn-play-duo">
                   <span translation="play_duo"></span>
                 </button>
@@ -201,7 +208,7 @@
                   <span translation="play_squad"></span>
                 </button>
               </div>
-              <div id="team-option-btns" class="team-btns-container">
+              <div id="team-option-btns" class="team-btns-container launch-hidden">
                 <button class="btn btn-lg btn-darken btn-purple" id="btn-join-team" translation="join_team"></button>
                 <button class="btn btn-lg btn-darken btn-purple" id="btn-create-team" translation="create_team"></button>
               </div>
@@ -331,7 +338,7 @@
             <button id="btn-spectate-previous" class="btn btn-lg btn-primary">
               <i class="fa-solid fa-arrow-left"></i>
             </button>
-            <button id="btn-report" class="btn btn-lg btn-danger" translation="btn_report">
+            <button id="btn-report" class="btn btn-lg btn-danger launch-hidden" translation="btn_report">
             </button>
             <button id="btn-spectate-next" class="btn btn-lg btn-primary">
               <i class="fa-solid fa-arrow-right"></i>
@@ -590,12 +597,20 @@
 
           <!-- Buttons -->
           <div class="modal-item" id="game-over-buttons-holder">
-            <button class="btn btn-lg btn-darken btn-primary" id="btn-play-again" translation="btn_play_again"></button>
-            <div style="display: flex; gap: 8px">
+            <div class="game-over-buttons-row">
+              <button class="btn btn-lg btn-darken btn-primary" id="btn-play-again" translation="btn_play_again"></button>
+              <!-- Shown only when the server runs party lobbies -->
+              <button class="btn btn-lg btn-darken btn-purple" id="btn-play-friends-end" style="display: none">
+                <i class="fa-solid fa-user-group" aria-hidden="true"></i>
+                <span translation="play_with_friends"></span>
+              </button>
+            </div>
+            <div class="game-over-buttons-row">
               <button class="btn btn-lg btn-darken btn-primary" id="btn-spectate" translation="btn_spectate"></button>
               <button class="btn btn-lg btn-darken btn-secondary" id="btn-menu" translation="btn_menu"></button>
             </div>
           </div>
+          <div id="game-over-notice" role="status" style="display: none"></div>
         </div>
       </div>
 
@@ -1262,13 +1277,14 @@
     <!-- Team menu -->
     <div class="modal dialog persistent-scrollbar" id="create-team-menu" style="display: none">
       <div class="dialog-header">
-        <h3 translation="create_team"></h3>
+        <h3 translation="party_title"></h3>
         <span class="dialog-close-btn fa-solid fa-xmark" id="close-create-team"></span>
       </div>
       <div id="create-team-container">
         <div id="create-team-players"></div>
+        <div id="create-team-status" role="status" style="display: none"></div>
         <div id="create-team-url">
-          <button class="btn btn-lg btn-danger btn-darken" id="btn-hide-team-url">
+          <button class="btn btn-lg btn-danger btn-darken launch-hidden" id="btn-hide-team-url">
             <i class="fa-solid fa-eye-slash"></i>
           </button>
           <input
@@ -1280,9 +1296,15 @@
             <i class="fa-solid fa-clipboard"></i>
             <span translation="copy"></span>
           </button>
+          <!-- Shown where the browser has a share sheet -->
+          <button class="btn btn-lg btn-darken btn-secondary" id="btn-share-team-url" style="display: none">
+            <i class="fa-solid fa-share-nodes" aria-hidden="true"></i>
+            <span translation="party_share"></span>
+          </button>
         </div>
         <div id="create-team-options">
-          <div id="create-team-toggles">
+          <!-- Auto fill, lock and force start do not apply to a party -->
+          <div id="create-team-toggles" class="launch-hidden">
             <label>
               <span class="setting-title" translation="create_team_autofill"></span>
               <input type="checkbox" id="create-team-toggle-auto-fill">
@@ -1296,8 +1318,9 @@
               <input type="checkbox" id="create-team-toggle-force-start">
             </label>
           </div>
-          <button class="btn btn-lg btn-darken btn-primary" id="btn-start-game">
-            <span translation="create_team_play"></span>
+          <div id="create-team-waiting" translation="party_waiting_for_leader" style="display: none"></div>
+          <button class="btn btn-lg btn-darken btn-primary" id="btn-start-game" style="display: none">
+            <span translation="party_start"></span>
           </button>
         </div>
       </div>

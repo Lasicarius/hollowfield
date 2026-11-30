@@ -2,6 +2,12 @@
 @use "../../variables.scss";
 @use "../../utils/dropdown.scss";
 
+// Upstream controls a launch build does not offer. They stay in the page because code
+// still refers to them; `!important` beats the display rules of their own classes.
+.launch-hidden {
+    display: none !important;
+}
+
 #splash-ui {
     display: block;
 
@@ -607,7 +613,20 @@
         width: 100%;
     }
 
-    #btn-play-solo, #btn-play-duo {
+    #btn-play-solo, #btn-play-duo, #btn-play-friends {
+        margin-bottom: 5px;
+    }
+
+    #btn-play-friends {
+        display: flex;
+        align-items: center;
+        justify-content: center;
+        gap: 10px;
+    }
+
+    // The region selector sits under the Play buttons when there is a choice
+    #server-select #btn-server-select {
+        margin-top: 5px;
         margin-bottom: 5px;
     }
 

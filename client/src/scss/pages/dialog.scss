@@ -879,3 +879,169 @@
   border: none;
   border-radius: 8px;
 }
+
+// ---- The party lobby, reduced to what a party needs ----
+// Fits a phone held either way (667 x 375 landscape, 360 to 390 px wide portrait) and a laptop:
+// the cards shrink and wrap, the link row wraps, and the dialog scrolls if it still does not fit.
+#create-team-menu {
+    width: min(644px, calc(100vw - 24px));
+    max-height: calc(100vh - 24px);
+    max-height: calc(100dvh - 24px);
+    overflow-y: auto;
+
+    #create-team-container {
+        min-width: 0;
+        width: 100%;
+        gap: 10px;
+
+        #create-team-players {
+            flex-wrap: wrap;
+            justify-content: center;
+
+            .create-team-player-container {
+                min-width: 0;
+                width: 140px;
+                height: 140px;
+                padding: 4px;
+
+                .create-team-player-name-container {
+                    max-width: 100%;
+                    margin-top: 6px;
+
+                    .create-team-player-name {
+                        font-size: 18px;
+                        overflow: hidden;
+                        text-overflow: ellipsis;
+                        white-space: nowrap;
+                    }
+                }
+            }
+
+            // Leader's control to remove a member: a real button, thumb-sized
+            .create-team-kick {
+                position: absolute;
+                top: 0;
+                right: 0;
+                width: 44px;
+                height: 44px;
+                padding: 0;
+                border: none;
+                background: none;
+                color: palette.$light;
+                font-size: 22px;
+                cursor: pointer;
+            }
+        }
+
+        #create-team-url {
+            padding-top: 0;
+            gap: 0;
+
+            #create-team-url-field {
+                min-width: 0;
+                font-size: 16px;
+            }
+
+            #btn-copy-team-url,
+            #btn-share-team-url {
+                display: flex;
+                align-items: center;
+                gap: 6px;
+                white-space: nowrap;
+            }
+
+            #btn-share-team-url {
+                border-radius: 0 10px 10px 0;
+                margin-left: 4px;
+            }
+        }
+
+        #create-team-options {
+            justify-content: center;
+            align-items: center;
+            padding-top: 0;
+        }
+    }
+
+    #create-team-status {
+        text-align: center;
+        font-size: 16px;
+        font-weight: bold;
+        @include variables.text-shadow;
+
+        &.error {
+            color: palette.$yellow;
+        }
+    }
+
+    #create-team-waiting {
+        flex-grow: 1;
+        text-align: center;
+        font-size: 18px;
+        padding: 10px;
+        @include variables.text-shadow;
+    }
+
+    #btn-start-game {
+        flex-grow: 1;
+        max-width: 320px;
+    }
+
+    // Landscape phones: one row of smaller cards
+    @media screen and (max-height: 500px) {
+        #create-team-container {
+            gap: 6px;
+            padding: 6px 10px;
+
+            #create-team-players .create-team-player-container {
+                width: 110px;
+                height: 92px;
+
+                .skin {
+                    transform: scale(0.55);
+                    margin: -22px -23px -24px;
+                }
+
+                .create-team-player-name-container {
+                    margin-top: 2px;
+
+                    .create-team-player-name {
+                        font-size: 15px;
+                    }
+                }
+            }
+        }
+    }
+
+    // Portrait phones: two cards a row, the link on a line of its own
+    @media screen and (max-width: 500px) {
+        #create-team-container {
+            #create-team-players .create-team-player-container {
+                width: calc(50% - 4px);
+                height: 120px;
+
+                .skin {
+                    transform: scale(0.75);
+                    margin: -12px -13px -13px;
+                }
+            }
+
+            #create-team-url {
+                flex-wrap: wrap;
+
+                #create-team-url-field {
+                    flex-basis: 100%;
+                    height: 44px;
+                    margin-bottom: 6px;
+                }
+
+                #btn-copy-team-url,
+                #btn-share-team-url {
+                    flex: 1 1 0;
+                    justify-content: center;
+                    border-radius: 10px;
+                }
+            }
+        }
+    }
+}

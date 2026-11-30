@@ -279,6 +279,9 @@ class UIManagerClass {
         playSquadBtn: $<HTMLDivElement>("#btn-play-squad"),
 
         teamOptionBtns: $<HTMLDivElement>("#team-option-btns"),
+        playFriendsBtns: $<HTMLButtonElement>("#btn-play-friends, #btn-play-friends-end"),
+        serverSelect: $<HTMLDivElement>("#server-select"),
+        gameOverNotice: $<HTMLDivElement>("#game-over-notice"),
 
         switchMessages: $<HTMLDivElement>("#next-switch-messages"),
         nextTeamModeMsg: $<HTMLDivElement>("#next-team-size-msg"),
@@ -408,6 +411,30 @@ class UIManagerClass {
     }
 
     gameOverScreenTimeout: number | undefined;
+
+    private _noticeTimeout: number | undefined;
+
+    /**
+     * A short message over the HUD during a match (it uses the pickup message line),
+     * for things such as "your party started the next match".
+     */
+    showNotice(text: string, durationMs = 5000): void {
+        const { inventoryMsg } = this.ui;
+        clearTimeout(Game.inventoryMsgTimeout);
+        clearTimeout(this._noticeTimeout);
+        inventoryMsg.text(text).stop(true, true).fadeIn(250);
+        this._noticeTimeout = window.setTimeout(() => inventoryMsg.fadeOut(250), durationMs);
+    }
+
+    private _gameOverNoticeTimeout: number | undefined;
+
+    /** A short message under the end screen's buttons, where the player just tapped. */
+    showGameOverNotice(text: string): void {
+        const notice = this.ui.gameOverNotice;
+        clearTimeout(this._gameOverNoticeTimeout);
+        notice.text(text).stop(true, true).fadeIn(200);
+        this._gameOverNoticeTimeout = window.setTimeout(() => notice.fadeOut(400), 4000);
+    }
 
     private _frameStats: JQuery<HTMLDivElement> | undefined;
 
@@ -696,6 +723,14 @@ class UIManagerClass {
             const spectating = id.spectating;
             Game.spectating = spectating;
 
+            // The watched player changed (for example the server moved this watcher on
+            // after the bot it watched died): a card still waiting to fade in belongs to
+            // the old target and would cover the spectate bar, so it is dropped
+            if (spectating && oldID !== id.id) {
+                clearTimeout(this.gameOverScreenTimeout);
+                this.ui.gameOverOverlay.stop(true, true).hide();
+            }
+
             if (spectating) {
                 const playerName = this.getPlayerData(id.id).name;
                 const badge = this.getPlayerData(id.id).badge;
@@ -779,6 +814,8 @@ class UIManagerClass {
 
         if (teammates && Game.isTeamMode) {
             this.teammates = teammates;
+            // A team of one (a party of one, or a lone player in a team game) has no team panel
+            if (!UI_DEBUG_MODE) this.ui.teamContainer.toggle(teammates.length > 0);
 
             const _teammateDataCache = this._teammateDataCache;
             const notVisited = new Set(_teammateDataCache.keys());
@@ -1886,6 +1923,7 @@ class UIManagerClass {
         this.ui.teamContainer.html("");
         this.ui.actionContainer.hide();
         this.ui.gameOverOverlay.hide();
+        this.ui.gameOverNotice.hide();
         this.ui.canvas.removeClass("active");
         this.ui.killLeaderLeader.text(translate("msg_waiting_for_leader"));
         this.ui.killLeaderCount.text("0");

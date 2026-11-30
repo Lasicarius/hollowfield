@@ -62,6 +62,7 @@ import { DebugRenderer } from "./utils/debugRenderer";
 import { FrameGate, FrameRecorder, formatFrameSummary, gateTicker } from "./utils/frameStats";
 import { setUpNetGraph } from "./utils/graph/netGraph";
 import { Identity } from "./utils/identity";
+import { guardBackDuringMatch, releaseBackGuard } from "./utils/backGuard";
 import { setInPlay } from "./utils/mobile";
 import { loadSpritesheets, SuroiSprite } from "./utils/pixi";
 import { showUpdateScreenForClose } from "./utils/updateScreen";
@@ -857,15 +858,22 @@ export const Game = new (class Game {
         this.riverAmbience.volume = riverWeight;
     }
 
-    connect(address: string): void {
+    /**
+     * Opens the game socket. `onRefused` runs when the socket closes without ever
+     * opening (the game refused the join, or could not be reached); a party member's
+     * join uses it to go back to the lobby with a message.
+     */
+    connect(address: string, onRefused?: () => void): void {
         this.error = false;
 
         if (this.gameStarted) return;
 
         this._socket = new WebSocket(address);
         this._socket.binaryType = "arraybuffer";
+        let opened = false;
 
         this._socket.onopen = (): void => {
+            opened = true;
             this.pixi.start();
             this.music?.stop();
             this.connecting = false;
@@ -986,6 +994,11 @@ export const Game = new (class Game {
             this.connecting = false;
             this.socketCloseCallback?.(undefined);
             resetPlayButtons();
+
+            if (!opened && onRefused !== undefined) {
+                onRefused();
+                return;
+            }
 
             const reason = e.reason || "Connection lost";
 
@@ -1133,6 +1146,8 @@ export const Game = new (class Game {
         ui.canvas.addClass("active");
         ui.splashUi.fadeOut(400, () => resetPlayButtons());
         setInPlay(true);
+        // A back gesture during the match must not leave the page
+        guardBackDuringMatch();
 
         this.frameRecorder.reset();
         this._recordFrames = this.frameStatsFromUrl || GameConsole.getBuiltInCVar("pf_frame_stats");
@@ -1142,13 +1157,28 @@ export const Game = new (class Game {
         ui.killLeaderCount.text("0");
         ui.spectateKillLeader.addClass("btn-disabled");
 
-        if (!UI_DEBUG_MODE) ui.teamContainer.toggle(this.isTeamMode);
+        // In a team match the panel appears once the server lists a teammate (see UIManager.updateUI)
+        if (!UI_DEBUG_MODE) ui.teamContainer.hide();
 
         // send the packet to sync our local configs when joining
         this.debugMenu?.sendPacket();
     }
 
-    async endGame(): Promise<void> {
+    private _leaving: Promise<void> | undefined;
+
+    /** True while `endGame` is taking the player out of a match. */
+    get leaving(): boolean { return this._leaving !== undefined; }
+
+    /**
+     * Leaves the match and returns to the menu (or to the party lobby). Safe to call
+     * twice: a call while one is running returns the same promise, so two buttons
+     * pressed together, or a button and the party starting, never leave twice.
+     */
+    endGame(): Promise<void> {
+        return this._leaving ??= this._endGame().finally(() => { this._leaving = undefined; });
+    }
+
+    private async _endGame(): Promise<void> {
         return await new Promise(resolve => {
             const ui = UIManager.ui;
 
@@ -1160,6 +1190,7 @@ export const Game = new (class Game {
             if (!this.gameOver) this.reportFrameStats(false);
             this._recordFrames = false;
             setInPlay(false);
+            releaseBackGuard();
 
             SoundManager.stopAll();
             this.gameOver = true;
