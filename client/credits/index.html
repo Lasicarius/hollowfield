@@ -1,0 +1,85 @@
+<!--suppress HtmlUnknownTarget -->
+<!DOCTYPE html>
+<html lang="en">
+  <head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+
+    <!-- Description and share-preview tags are added by the brand plugin -->
+    <title>%BRAND_NAME% - Credits</title>
+    <meta name="theme-color" content="%BRAND_THEME_COLOR%">
+
+    <link rel="icon" type="image/svg+xml" sizes="any" href="../img/brand/emblem.svg">
+    <link rel="icon" type="image/png" sizes="192x192" href="../img/brand/icon-192.png">
+  </head>
+  <body>
+    <div id="splash-logo">
+      <a href="../" title="Play Game (Return Home)">
+        <span class="brand-wordmark">%BRAND_NAME%</span>
+      </a>
+    </div>
+    <div id="news-page-wrapper">
+      <div id="news-page">
+        <h1 style="margin-bottom: 0">
+          <i class="fa-solid fa-heart"></i>
+          Credits
+        </h1>
+        <div id="news-articles">
+          <article class="splash-news-entry" style="line-height: 1.5">
+            <h2 id="about">About</h2>
+            %BRAND_POSITIONING_PARAGRAPH%
+            <p>%BRAND_NAME% is a free 2D battle royale in the style of classic .io shooters. It runs in the browser on a computer or a phone, with no account and nothing to install. Every match takes place in one abandoned village: scavenge weapons and supplies, keep out of the closing gas and be the last one standing. Bots fill each match so that there is always someone to fight, and zombies roam the village and attack everyone.</p>
+
+            <h2 id="suroi">Based on %UPSTREAM_NAME%</h2>
+            <p>%BRAND_NAME% is a modified version of <a href="%UPSTREAM_REPO_URL%" target="_blank" rel="noopener noreferrer">%UPSTREAM_NAME%</a>, an open-source 2D battle royale made by the %UPSTREAM_NAME% contributors. The engine, most of the art and sound and much of the game are their work, and we are grateful for it.</p>
+
+            <h2 id="licence">Licence</h2>
+            <p>Copyright the %UPSTREAM_NAME% contributors and the %BRAND_NAME% contributors.</p>
+            <p>%BRAND_NAME% is free software: you can redistribute it and modify it under the terms of the <a href="../LICENSE.txt" target="_blank" rel="noopener noreferrer">GNU General Public License, version 3</a> (%UPSTREAM_LICENSE%), as published by the Free Software Foundation (<a href="%UPSTREAM_LICENSE_URL%" target="_blank" rel="noopener noreferrer">about the licence</a>). This program comes with ABSOLUTELY NO WARRANTY, to the extent permitted by law.</p>
+
+            <h2 id="source">Source code</h2>
+            <p>The source code of %BRAND_NAME% is at <a href="%BRAND_REPO_URL%" target="_blank" rel="noopener noreferrer">%BRAND_REPO_URL%</a>. %BUILD_SOURCE_SENTENCE%</p>
+            <p>The hosted game draws a few wrecked vehicles with pictures that are not part of the public repository; the repository has plain stand-ins of the same size in their place, and the game runs the same with them.</p>
+
+            <h2 id="art-and-sound">Art and sound</h2>
+            <p>Most of the art and sound comes from %UPSTREAM_NAME%. Two files list who made it, as the %UPSTREAM_NAME% contributors wrote them:</p>
+            <ul>
+              <li><a href="../img/game/credits.txt" target="_blank" rel="noopener noreferrer">Art credits</a>: the artists of the skins, loot, guns, melee weapons, obstacles, buildings, emotes, perk icons and other images.</li>
+              <li><a href="../audio/credits.txt" target="_blank" rel="noopener noreferrer">Sound credits</a>: the menu music, and for most sounds the person who made or edited it or the free sound library it comes from (such as Pixabay, Freesound, SoundBible and Fesliyan Studios), with links.</li>
+            </ul>
+            <p>The colours of the art were moved to this game's muted palette, and some images were detailed by hand, by the %BRAND_NAME% contributors. The game's name, wordmark and emblem, the church roof and the zombie-kill icon are their own work; the logo credit in the art file refers to the %UPSTREAM_NAME% logo.</p>
+
+            <h2 id="fonts-and-libraries">Fonts and libraries</h2>
+            <ul>
+              <li>Fonts: Inter, by Rasmus Andersson, and JetBrains Mono, by JetBrains, both under the <a href="https://openfontlicense.org" target="_blank" rel="noopener noreferrer">SIL Open Font License 1.1</a>.</li>
+              <li>Icons: <a href="https://fontawesome.com" target="_blank" rel="noopener noreferrer">Font Awesome Free</a>, by Fonticons, Inc. (icons under CC BY 4.0, font files under the SIL Open Font License 1.1, code under the MIT licence).</li>
+              <li>Graphics and sound in the browser: PixiJS, PixiJS Sound and PixiJS Filters (MIT).</li>
+              <li>Page and controls: jQuery (MIT), nipplejs for the touch joysticks (MIT), Svelte for the news page (MIT), colord (MIT) and Font Face Observer (BSD 2-Clause).</li>
+              <li>The server runs on <a href="https://bun.sh" target="_blank" rel="noopener noreferrer">Bun</a> (MIT).</li>
+            </ul>
+          </article>
+        </div>
+      </div>
+    </div>
+    <div id="splash-more" class="dropdown">
+      <button class="btn btn-darken btn-primary btn-dropdown" id="btn-dropdown-more">
+        More
+        <i class="fa-solid fa-caret-down"></i>
+      </button>
+      <div class="dropdown-content">
+        <a href="../" rel="noopener noreferrer">
+          Play Game
+          <i class="fa-solid fa-arrow-up-right-from-square"></i>
+        </a>
+        <a href="../privacy/">Privacy</a>
+        <a href="../terms/">Terms</a>
+        <a href="../rules/">Rules</a>
+        <a href="%BRAND_REPO_URL%" target="_blank" rel="noopener noreferrer">
+          Source Code
+          <i class="fa-solid fa-arrow-up-right-from-square"></i>
+        </a>
+      </div>
+    </div>
+    <script src="../src/dropdown.ts" type="module"></script>
+  </body>
+</html>

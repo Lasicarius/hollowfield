@@ -30,7 +30,9 @@ const commonConfig: UserConfig = {
                 main: resolve(__dirname, "../index.html"),
                 news: resolve(__dirname, "../news/index.html"),
                 rules: resolve(__dirname, "../rules/index.html"),
-                privacy: resolve(__dirname, "../privacy/index.html")
+                privacy: resolve(__dirname, "../privacy/index.html"),
+                terms: resolve(__dirname, "../terms/index.html"),
+                credits: resolve(__dirname, "../credits/index.html")
             },
             output: {
                 assetFileNames(assetInfo) {

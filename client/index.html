@@ -8,23 +8,14 @@
       content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no, viewport-fit=cover"
     />
 
+    <!-- Description and share-preview tags are added by the brand plugin -->
     <title>%BRAND_NAME% - %BRAND_TAGLINE%</title>
-    <meta name="title" content="%BRAND_NAME% - %BRAND_TAGLINE%" />
-    <meta name="description" content="%BRAND_DESCRIPTION%" />
     <meta name="keywords" content="battle royale, io game, browser game, open source" />
     <meta name="theme-color" content="%BRAND_THEME_COLOR%" />
     <meta name="mobile-web-app-capable" content="yes" />
     <meta name="apple-mobile-web-app-capable" content="yes" />
     <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent" />
     <meta name="apple-mobile-web-app-title" content="%BRAND_SHORT_NAME%" />
-
-    <meta property="og:type" content="website" />
-    <meta property="og:title" content="%BRAND_NAME% - %BRAND_TAGLINE%" />
-    <meta property="og:description" content="%BRAND_DESCRIPTION%" />
-    <meta property="og:site_name" content="%BRAND_NAME%" />
-    <meta name="twitter:card" content="summary" />
-    <meta name="twitter:title" content="%BRAND_NAME% - %BRAND_TAGLINE%" />
-    <meta name="twitter:description" content="%BRAND_DESCRIPTION%" />
 
     <link rel="icon" type="image/svg+xml" sizes="any" href="./img/brand/emblem.svg" />
     <link rel="icon" type="image/png" sizes="192x192" href="./img/brand/icon-192.png" />
@@ -78,7 +69,7 @@
         text-shadow: 1px 1px 4px rgba(0, 0, 0, 0.6);
       }
 
-      #privacy-policy-link {
+      #splash-partners a {
         color: white;
       }
 
@@ -281,8 +272,10 @@
         <span id="splash-version-text"></span>
       </div>
       <div id="splash-partners">
-        <a id="credits-link" href="#">Credits</a> |
-        <a id="privacy-policy-link" href="./privacy/" target="_blank" rel="noopener noreferrer" translation="privacy"></a>
+        <a id="credits-link" href="./credits/" translation="credits">Credits</a> |
+        <a id="privacy-policy-link" href="./privacy/" target="_blank" rel="noopener noreferrer" translation="privacy"></a> |
+        <a id="terms-link" href="./terms/" target="_blank" rel="noopener noreferrer" translation="terms">Terms</a> |
+        <a id="source-link" href="%BRAND_REPO_URL%" target="_blank" rel="noopener noreferrer" translation="source_code">Source</a>
         <button class="btn btn-lg btn-darken btn-danger" id="btn-quit" style="margin-left: 8px; display: none">
           <i class="fa-solid fa-arrow-right-from-bracket"></i>
           <span translation="quit">Quit</span>
@@ -1310,7 +1303,7 @@
       </div>
     </div>
 
-    <!-- Credits modal. The only place in the client that names the upstream project. -->
+    <!-- Credits modal, opened by the footer's Credits link. The full credits are the /credits/ page. -->
     <div class="modal dialog" id="credits-modal" style="display: none">
       <div class="dialog-header">
         <h3>Credits</h3>
@@ -1336,6 +1329,10 @@
           Artists and sound sources:
           <a href="./img/game/credits.txt" target="_blank" rel="noopener noreferrer">art credits</a> ·
           <a href="./audio/credits.txt" target="_blank" rel="noopener noreferrer">audio credits</a>
+        </p>
+        <p>
+          <a href="./credits/" target="_blank" rel="noopener noreferrer">Full credits</a>: about the game,
+          fonts, libraries and the commit this copy was built from.
         </p>
       </div>
     </div>

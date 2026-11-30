@@ -1,0 +1,79 @@
+<!--suppress HtmlUnknownTarget -->
+<!DOCTYPE html>
+<html lang="en">
+  <head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+
+    <!-- Description and share-preview tags are added by the brand plugin -->
+    <title>%BRAND_NAME% - Terms</title>
+    <meta name="theme-color" content="%BRAND_THEME_COLOR%">
+
+    <link rel="icon" type="image/svg+xml" sizes="any" href="../img/brand/emblem.svg">
+    <link rel="icon" type="image/png" sizes="192x192" href="../img/brand/icon-192.png">
+  </head>
+  <body>
+    <div id="splash-logo">
+      <a href="../" title="Play Game (Return Home)">
+        <span class="brand-wordmark">%BRAND_NAME%</span>
+      </a>
+    </div>
+    <div id="news-page-wrapper">
+      <div id="news-page">
+        <h1 style="margin-bottom: 0">
+          <i class="fa-solid fa-scale-balanced"></i>
+          Terms
+        </h1>
+        <div id="news-articles">
+          <article class="splash-news-entry" style="line-height: 1.5">
+            <p style="margin-top: 0">These terms apply when you play %BRAND_NAME% on this website. By playing, you accept them. Last changed on 30 November 2026.</p>
+
+            <h2>A free game, as it is</h2>
+            <p>%BRAND_NAME% is free to play, with no account and nothing to buy. It is offered as it is, without any warranty: it may have bugs, and it may change, stop for a while or close at any time without notice.</p>
+
+            <h2>Play fair</h2>
+            <ul>
+              <li>No cheating: no modified clients, scripts, aim or vision aids, and no exploiting bugs for an advantage. If you find a bug or a security problem, report it privately through the <a href="%BRAND_REPO_URL%" target="_blank" rel="noopener noreferrer">source repository</a> instead of using it.</li>
+              <li>No attacks on the service: do not flood, overload or try to break into the servers, and do not try to spoil other people's games. The servers close connections that send more than a player can.</li>
+              <li>No offensive names. Names are filtered, and a name with a slur is replaced with the default name.</li>
+              <li>In a solo match everyone plays for themselves. To play together with friends, play a party match as one team.</li>
+            </ul>
+            <p>The <a href="../rules/">rules</a> explain these in more detail.</p>
+
+            <h2>Matches and statistics</h2>
+            <p>The game keeps no progress for you beyond your browser's own storage. Matches in progress may end when the servers restart, and match results and statistics may be reset or deleted at any time. What the game records, and for how long, is on the <a href="../privacy/">privacy page</a>.</p>
+
+            <h2>The software</h2>
+            <p>The game's software is free software under the GNU General Public License, version 3. Its source code is at <a href="%BRAND_REPO_URL%" target="_blank" rel="noopener noreferrer">%BRAND_REPO_URL%</a>, and the <a href="../credits/">credits</a> say where it comes from. These terms are about playing on this website; they do not limit what that licence lets you do with the software.</p>
+
+            <h2>Changes</h2>
+            <p>These terms may change. The date at the top says when they last did. If you play after a change, the new terms apply.</p>
+
+            <h2>Who runs the game</h2>
+            <p>%BRAND_CONTACT_SENTENCE% The name and address of the people who run the game, and the law that applies to these terms, will be published together with the contact address.</p>
+          </article>
+        </div>
+      </div>
+    </div>
+    <div id="splash-more" class="dropdown">
+      <button class="btn btn-darken btn-primary btn-dropdown" id="btn-dropdown-more">
+        More
+        <i class="fa-solid fa-caret-down"></i>
+      </button>
+      <div class="dropdown-content">
+        <a href="../" rel="noopener noreferrer">
+          Play Game
+          <i class="fa-solid fa-arrow-up-right-from-square"></i>
+        </a>
+        <a href="../credits/">Credits</a>
+        <a href="../privacy/">Privacy</a>
+        <a href="../rules/">Rules</a>
+        <a href="%BRAND_REPO_URL%" target="_blank" rel="noopener noreferrer">
+          Source Code
+          <i class="fa-solid fa-arrow-up-right-from-square"></i>
+        </a>
+      </div>
+    </div>
+    <script src="../src/dropdown.ts" type="module"></script>
+  </body>
+</html>
