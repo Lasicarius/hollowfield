@@ -39,6 +39,22 @@ public/img/game/buildings/carport
 public/img/game/buildings/medical_camp/medical_camp_office_floor.svg
 public/img/game/buildings/medical_camp/medical_camp_office_ceiling.svg
 public/img/game/buildings/village_church
+public/img/game/buildings/village_house
+
+# Buildings for the places around the village: the log cabin with its outhouse, the hunting
+# stand, and the small and large tents
+public/img/game/buildings/cabin
+public/img/game/buildings/outhouse
+public/img/game/buildings/hunting_stand
+public/img/game/buildings/tent/tent_ceiling.svg
+public/img/game/buildings/tent/tent_ceiling_big.svg
+public/img/game/buildings/tent/tent_ceiling_particle_1.svg
+public/img/game/buildings/tent/tent_ceiling_particle_2.svg
+public/img/game/buildings/tent/tent_ceiling_particle_3.svg
+public/img/game/buildings/tent/tent_floor.svg
+public/img/game/buildings/tent/tent_floor_big.svg
+public/img/game/buildings/tent/tent_residue.svg
+public/img/game/buildings/tent/tent_residue_big.svg
 
 public/img/game/decals/floor_oil
 public/img/game/decals/vaccine_syringe_residue.svg
@@ -199,5 +215,34 @@ public/img/game/obstacles/wreck_car_2
 public/img/game/obstacles/wreck_car_burnt
 public/img/game/obstacles/wreck_helicopter
 public/img/game/obstacles/wreck_van
+public/img/game/obstacles/wreck_tractor
+public/img/game/obstacles/wreck_bus
+public/img/game/obstacles/wreck_rotor
+public/img/game/obstacles/wreck_tail
+public/img/game/obstacles/water_tower
+public/img/game/obstacles/grave_cross
+
+# Props for the places around the village: the cabin's insides, camps, woods, a graveyard, an army truck
+public/img/game/obstacles/cabin_secret_wall
+public/img/game/obstacles/outhouse_door
+public/img/game/obstacles/outhouse_toilet_paper_wall
+public/img/game/obstacles/fireplace
+public/img/game/obstacles/tent_wall
+public/img/game/obstacles/tent_wall_big
+public/img/game/obstacles/fire_pit
+public/img/game/obstacles/small_logs_pile
+public/img/game/obstacles/large_logs_pile
+public/img/game/obstacles/log
+public/img/game/obstacles/stump
+public/img/game/obstacles/hatchet_stump
+public/img/game/obstacles/clearing_boulder
+public/img/game/obstacles/dead_pine_tree
+public/img/game/obstacles/dormant_oak_tree
+public/img/game/obstacles/gravestone
+public/img/game/obstacles/urn
+public/img/game/obstacles/large_coffin
+public/img/game/obstacles/small_coffin
+public/img/game/obstacles/humvee
+public/img/game/obstacles/cobweb
 
 public/img/game/player/shield.svg

@@ -1013,6 +1013,26 @@ type RawObstacleDefinition = CommonObstacleDefinition & {
 
 export type ObstacleDefinition = CommonObstacleDefinition & VariationMixin;
 
+/**
+ * A wrecked vehicle for the village: cover that bullets stop (they do not bounce off it), broken by
+ * gunfire or by hand after `health` damage, when it drops loot from `lootTable` and leaves its
+ * `<id>_residue` frame on the ground.
+ */
+const villageWreck = (idString: string, name: string, health: number, lootTable: string, hitbox: Hitbox): RawObstacleDefinition => ({
+    idString,
+    name,
+    defType: DefinitionType.Obstacle,
+    rotationMode: RotationMode.Limited,
+    health,
+    material: "metal_heavy",
+    hitbox,
+    hasLoot: true,
+    lootTable,
+    frames: {
+        particle: "metal_particle"
+    }
+});
+
 export const Obstacles = new ObjectDefinitions<ObstacleDefinition>(([
     {
         idString: "oak_tree",
@@ -7754,31 +7774,98 @@ export const Obstacles = new ObjectDefinitions<ObstacleDefinition>(([
         allowFlyover: FlyoverPref.Always,
         lootTable: "river_chest"
     },
-    // Abandoned vehicles for the village streets: solid cover that cannot be destroyed.
-    // Each hitbox is the body without the wheels, so the sprite overhangs it slightly.
+    /*
+        Abandoned vehicles for the village: cover until they are shot or beaten apart, then a
+        flattened burnt frame on the ground and a little loot. Each hitbox is the body without the
+        wheels, so the sprite overhangs it slightly. The strength of each is its health below (the
+        definitions are shared with the client, so these numbers cannot live in the server's tuning
+        file). A wreck rolls its own loot table, named after its kind, in server/src/data/lootTables.ts.
+        Ids and hitboxes of the first five are fixed; new wrecks go at the end.
+    */
     ...([
-        ["wreck_car_1", "Wrecked Car", RectangleHitbox.fromRect(25.4, 10.1)],
-        ["wreck_car_2", "Wrecked Car", RectangleHitbox.fromRect(25.4, 10.1)],
-        ["wreck_car_burnt", "Burnt-out Car", RectangleHitbox.fromRect(25.4, 10.1)],
-        ["wreck_van", "Wrecked Van", RectangleHitbox.fromRect(29.4, 11.7)],
-        ["wreck_helicopter", "Crashed Helicopter", new GroupHitbox(
+        ["wreck_car_1", "Wrecked Car", 350, "village_wreck_car", RectangleHitbox.fromRect(25.4, 10.1)],
+        ["wreck_car_2", "Wrecked Car", 350, "village_wreck_car", RectangleHitbox.fromRect(25.4, 10.1)],
+        ["wreck_car_burnt", "Burnt-out Car", 250, "village_wreck_car", RectangleHitbox.fromRect(25.4, 10.1)],
+        ["wreck_van", "Wrecked Van", 450, "village_wreck_van", RectangleHitbox.fromRect(29.4, 11.7)],
+        ["wreck_helicopter", "Crashed Helicopter", 900, "village_wreck_helicopter", new GroupHitbox(
             RectangleHitbox.fromRect(22.2, 9.8, Vec(2.46, 0.19)), // fuselage
             RectangleHitbox.fromRect(13.6, 4, Vec(-14.4, -1.5)) // tail boom
         )]
+    ] as const).map(([idString, name, health, lootTable, hitbox]) => villageWreck(idString, name, health, lootTable, hitbox)),
+
+    // The village's newer pieces. Appended here, after the wrecks above, so no existing id moves.
+
+    // A tractor that broke down on the farm track: 22 x 13 units drawn, the big rear wheels overhang the body
+    villageWreck("wreck_tractor", "Broken-down Tractor", 350, "village_wreck_tractor", RectangleHitbox.fromRect(20.6, 10.4)),
+    // A country bus: 45 x 14.5 units drawn
+    villageWreck("wreck_bus", "Wrecked Bus", 600, "village_wreck_bus", RectangleHitbox.fromRect(44, 12.9)),
+
+    // Pieces of the crashed helicopter thrown clear of it. They lie flat on the ground under
+    // everyone's feet: nothing collides with them and they cannot be destroyed.
+    ...([
+        ["wreck_rotor", "Helicopter Rotor", RectangleHitbox.fromRect(22, 3.5)],
+        ["wreck_tail", "Helicopter Tail", RectangleHitbox.fromRect(18, 7.5)]
     ] as const).map(([idString, name, hitbox]) => ({
         idString,
         name,
         defType: DefinitionType.Obstacle,
-        rotationMode: RotationMode.Limited,
+        material: "metal_heavy",
         health: 1000,
         indestructible: true,
-        reflectBullets: true,
-        material: "metal_heavy",
+        noCollisions: true,
+        noBulletCollision: true,
+        noMeleeCollision: true,
+        rotationMode: RotationMode.Limited,
+        allowFlyover: FlyoverPref.Always,
+        zIndex: ZIndexes.DeadObstacles,
         hitbox,
         frames: {
             particle: "metal_particle"
         }
-    } as const))
+    } as const)),
+
+    // A water tower: a round tank on a frame, seen from above. The tank is solid and stands
+    // above the players like a tree crown; the legs at its corners are not solid.
+    {
+        idString: "water_tower",
+        name: "Water Tower",
+        defType: DefinitionType.Obstacle,
+        material: "metal_heavy",
+        health: 1000,
+        indestructible: true,
+        reflectBullets: true,
+        hitbox: new CircleHitbox(9.5),
+        spawnHitbox: RectangleHitbox.fromRect(24, 24),
+        rotationMode: RotationMode.Limited,
+        allowFlyover: FlyoverPref.Never,
+        zIndex: ZIndexes.ObstaclesLayer4,
+        frames: {
+            particle: "metal_particle"
+        }
+    },
+
+    // A wooden cross on a grave mound. It breaks like a fence and leaves nothing behind.
+    {
+        idString: "grave_cross",
+        name: "Grave Cross",
+        defType: DefinitionType.Obstacle,
+        material: "fence",
+        health: 40,
+        hideOnMap: true,
+        noResidue: true,
+        scale: {
+            spawnMin: 1,
+            spawnMax: 1,
+            destroy: 0.8
+        },
+        hitbox: RectangleHitbox.fromRect(1.5, 4.6, Vec(0, -1.1)),
+        spawnHitbox: RectangleHitbox.fromRect(5, 7),
+        rotationMode: RotationMode.Limited,
+        allowFlyover: FlyoverPref.Always,
+        frames: {
+            particle: "fence_particle"
+        }
+    }
 ] satisfies readonly RawObstacleDefinition[] as readonly RawObstacleDefinition[]).flatMap((def: Mutable<RawObstacleDefinition>) => {
     if (def.variations !== undefined) (def as Mutable<ObstacleDefinition>).variationBits = Math.ceil(Math.log2(def.variations));
     if (def.allowFlyover === undefined) def.allowFlyover = FlyoverPref.Sometimes;

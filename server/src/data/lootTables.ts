@@ -1308,6 +1308,155 @@ export const LootTables: Record<ModeName, Record<string, LootTable>> = {
             { item: "gauze", count: 2, weight: 0.6 },
             { item: "cola", weight: 0.3 },
             { item: NullString, weight: 2.5 }
+        ],
+
+        /*
+            Wrecked vehicles drop these when they are broken open. Cars and vans hold one or two
+            ordinary finds, the tractor farm scraps, the bus two or three ordinary finds, and the
+            crashed helicopter always a good gun and a piece of armour.
+        */
+        village_wreck_car: {
+            min: 1,
+            max: 2,
+            loot: [
+                { table: "ammo", weight: 3 },
+                { item: "gauze", count: 2, weight: 2 },
+                { item: "cola", weight: 0.6 },
+                { item: "g19", weight: 0.35 },
+                { item: "cz75a", weight: 0.25 },
+                { item: "m1895", weight: 0.2 }
+            ]
+        },
+        village_wreck_van: {
+            min: 1,
+            max: 2,
+            loot: [
+                { table: "ammo", weight: 3 },
+                { item: "gauze", count: 2, weight: 2 },
+                { item: "cola", weight: 0.6 },
+                { item: "g19", weight: 0.35 },
+                { item: "cz75a", weight: 0.25 },
+                { item: "basic_vest", weight: 0.3 },
+                { item: "basic_pack", weight: 0.2 }
+            ]
+        },
+        village_wreck_tractor: {
+            min: 1,
+            max: 2,
+            loot: [
+                { table: "ammo", weight: 1.5 },
+                { item: "gauze", count: 2, weight: 1 },
+                { item: "cola", weight: 0.5 },
+                { item: "pipe_wrench", weight: 0.4 },
+                { item: "crowbar", weight: 0.3 },
+                { item: "hatchet", weight: 0.3 },
+                { item: "sickle", weight: 0.3 },
+                { item: "model_37", weight: 0.15 }
+            ]
+        },
+        village_wreck_bus: {
+            min: 2,
+            max: 3,
+            loot: [
+                { table: "ammo", weight: 3 },
+                { item: "gauze", count: 2, weight: 2 },
+                { item: "cola", weight: 0.8 },
+                { item: "g19", weight: 0.35 },
+                { item: "cz75a", weight: 0.25 },
+                { item: "basic_pack", weight: 0.3 },
+                { item: "basic_helmet", weight: 0.3 }
+            ]
+        },
+        village_wreck_helicopter: [
+            [{ table: "village_wreck_helicopter_guns", weight: 1 }],
+            [{ table: "village_wreck_helicopter_armour", weight: 1 }],
+            [
+                { table: "ammo", weight: 1 },
+                { item: "medikit", weight: 0.5 },
+                { item: "frag_grenade", count: 2, weight: 0.4 },
+                { item: "4x_scope", weight: 0.2 }
+            ]
+        ],
+        // Good guns, but not the station's best
+        village_wreck_helicopter_guns: [
+            { item: "an94", weight: 1 },
+            { item: "m16a2", weight: 1 },
+            { item: "ak47", weight: 1 },
+            { item: "sr25", weight: 0.8 },
+            { item: "mini14", weight: 0.8 },
+            { item: "vss", weight: 0.6 },
+            { item: "mg36", weight: 0.6 }
+        ],
+        village_wreck_helicopter_armour: [
+            { item: "regular_vest", weight: 1 },
+            { item: "regular_helmet", weight: 1 },
+            { item: "tactical_vest", weight: 0.25 },
+            { item: "tactical_helmet", weight: 0.25 }
+        ],
+
+        /*
+            Roles for the places outside the village core (see VillageRoleTables in
+            data/villageMap.ts): early-match loot, so a place is quick to clear.
+        */
+        // A hunter's cabin or a lookout: hunting guns, their ammunition and tools
+        village_cabin: [
+            { item: "model_37", weight: 0.6 },
+            { item: "stevens_555", weight: 0.5 },
+            { item: "badlander", weight: 0.4 },
+            { item: "model_89", weight: 0.35 },
+            { item: "blr", weight: 0.25 },
+            { item: "cz600", weight: 0.15 },
+            { table: "ammo", weight: 1.2 },
+            { item: "hatchet", weight: 0.4 },
+            { item: "hand_saw", weight: 0.2 },
+            { item: "crowbar", weight: 0.3 },
+            { item: "gauze", count: 2, weight: 0.4 },
+            { item: NullString, weight: 1.5 }
+        ],
+        // A camp in the woods: bandages, ammunition and a blade
+        village_camp: [
+            { item: "gauze", count: 3, weight: 1.2 },
+            { item: "cola", weight: 0.4 },
+            { table: "ammo", weight: 1 },
+            { item: "kukri", weight: 0.25 },
+            { item: "seax", weight: 0.25 },
+            { item: "hatchet", weight: 0.3 },
+            { item: "basic_pack", weight: 0.2 },
+            { item: "g19", weight: 0.15 },
+            { item: NullString, weight: 1.5 }
+        ],
+        // A checkpoint or a crash site: armour, ammunition, grenades, now and then a good gun
+        village_military: [
+            { item: "basic_helmet", weight: 0.6 },
+            { item: "regular_helmet", weight: 0.4 },
+            { item: "basic_vest", weight: 0.6 },
+            { item: "regular_vest", weight: 0.4 },
+            { table: "ammo", weight: 1.2 },
+            { item: "frag_grenade", count: 2, weight: 0.5 },
+            { item: "smoke_grenade", weight: 0.3 },
+            { table: "village_wreck_helicopter_guns", weight: 0.25 },
+            { item: "medikit", weight: 0.15 },
+            { item: NullString, weight: 1 }
+        ],
+        // A storage yard: ordinary finds and ammunition
+        village_yard: [
+            { table: "ammo", weight: 1.5 },
+            { item: "gauze", count: 2, weight: 0.6 },
+            { item: "cola", weight: 0.3 },
+            { item: "pipe_wrench", weight: 0.3 },
+            { item: "crowbar", weight: 0.3 },
+            { item: "basic_vest", weight: 0.2 },
+            { item: "basic_pack", weight: 0.2 },
+            { item: "g19", weight: 0.2 },
+            { item: NullString, weight: 1.5 }
+        ],
+        // A fishing hut or a shack: little, a find or two in the whole hut
+        village_shack: [
+            { table: "ammo", weight: 0.5 },
+            { item: "gauze", count: 2, weight: 0.4 },
+            { item: "cola", weight: 0.2 },
+            { item: "m1895", weight: 0.1 },
+            { item: NullString, weight: 3 }
         ]
     },
 
