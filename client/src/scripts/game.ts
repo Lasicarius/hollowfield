@@ -744,6 +744,7 @@ export const Game = new (class Game {
             servers: translate("boot_reaching_servers"),
             serversAttempt: translate("boot_reaching_servers_attempt"),
             graphics: translate("boot_preparing"),
+            fonts: translate("boot_loading_game"),
             map: translate("boot_loading_map"),
             sounds: translate("boot_loading_sounds")
         });
@@ -829,6 +830,9 @@ export const Game = new (class Game {
                 EmoteWheelManager.init();
                 MapPingWheelManager.init();
                 MapPingWheelManager.setupSlots();
+            }).catch((error: unknown) => {
+                // The menu stays usable; Play says what happened (Boot.failMatch, see ui.ts)
+                console.error("Sprite sheets failed to load. Details:", error);
             });
 
             // HACK: the game ui covers the canvas
@@ -895,7 +899,10 @@ export const Game = new (class Game {
         );
 
         // The sounds load in the background; a match waits for them and for the sprite sheets
-        SoundManager.init().catch(error => console.error("Sounds failed to load. Details:", error));
+        SoundManager.init().catch((error: unknown) => {
+            console.error("Sounds failed to load. Details:", error);
+            Boot.failMatch("the sounds");
+        });
         void Promise.all([spritesheetLoadPromise(), SoundManager.ready()]).then(() => Boot.matchReady());
 
         await Promise.all([
@@ -910,7 +917,11 @@ export const Game = new (class Game {
         void shell.ready();
 
         // The music waits for the files a match needs, so it never slows a first match down
-        await Promise.all([spritesheetLoadPromise(), SoundManager.ready()]);
+        // (and does not wait for ever when they cannot be had)
+        await new Promise<void>(resolve => {
+            void Promise.all([spritesheetLoadPromise(), SoundManager.ready()]).then(() => resolve());
+            Boot.onMatchFailed(() => resolve());
+        });
         if (!this.gameStarted && !this.connecting) void this.music.play();
     }
 

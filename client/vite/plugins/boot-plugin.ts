@@ -28,6 +28,9 @@ const CLIENT_DIR = path.resolve(__dirname, "../..");
 
 const gzipSize = (data: Buffer): number => gzipSync(data, { level: 1 }).byteLength;
 
+/** Font faces the menu does not draw with (see `buildManifest`). */
+export const MENU_SKIPS_FONT = /italic|extrabold|brands/i;
+
 /** Builds the manifest from the written bundle and the main page that references it. */
 export function buildManifest(outDir: string, bundle: OutputBundle, html: string): BootManifest {
     const sizeOnDisk = (file: string): number => statSync(path.join(outDir, file)).size;
@@ -41,6 +44,14 @@ export function buildManifest(outDir: string, bundle: OutputBundle, html: string
     const entry = [...new Set(
         [...html.matchAll(/\s(?:src|href)="(?:\.?\/)?((?:scripts|styles)\/[^"]+\.(?:js|css))"/g)].map(match => match[1])
     )].map(fileOf);
+
+    // Web fonts the entry styles declare and the menu draws with. Italic and extra-bold faces
+    // and the brand icons are only fetched when something on the page uses them, so they
+    // are not counted: a count must never wait for a file that may not come
+    const fonts = [...new Set(
+        entry.filter(file => file.f.endsWith(".css"))
+            .flatMap(file => [...readFileSync(path.join(outDir, file.f), "utf8").matchAll(/url\(["']?(?:\.\.)?\/?(fonts\/[^"')]+\.woff2)["']?\)/g)].map(match => match[1]))
+    )].filter(font => !MENU_SKIPS_FONT.test(font) && existsSync(path.join(outDir, font))).map(font => ({ f: font, b: sizeOnDisk(font) }));
 
     const chunks = Object.values(bundle).filter(item => item.type === "chunk");
     const chunkFor = (moduleId: string): string | undefined =>
@@ -80,7 +91,7 @@ export function buildManifest(outDir: string, bundle: OutputBundle, html: string
         if (match !== null) music[match[1]] = item.fileName;
     }
 
-    return { v: 1, entry, text, sheets, sounds, music };
+    return { v: 1, entry, text, fonts, sheets, sounds, music };
 }
 
 export function bootLoader(): Plugin[] {

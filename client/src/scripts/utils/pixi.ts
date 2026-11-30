@@ -3,7 +3,7 @@ import { type Hitbox, HitboxType } from "@common/utils/hitbox";
 import { Vec, type Vector } from "@common/utils/vector";
 import { Assets, type ColorSource, getResolutionOfUrl, Graphics, type Renderer, RendererType, Sprite, Spritesheet, type SpritesheetData, Texture, type WebGLRenderer } from "pixi.js";
 import type { ImageSpritesheetImporter } from "../../../vite/plugins/image-spritesheet-plugin";
-import { Boot, sheetFiles } from "./boot";
+import { Boot, DownloadFailed, sheetFiles, withRetries } from "./boot";
 import { PIXI_SCALE } from "./constants";
 
 export let spritesheetsLoaded = false;
@@ -19,12 +19,15 @@ export async function spritesheetLoadPromise(): Promise<void> {
 }
 
 const importSheets = async(modeName: ModeName, highResolution: boolean): Promise<readonly SpritesheetData[]> => {
-    const { importSpritesheet } = (
-        highResolution
-            ? await import("virtual:image-spritesheets-importer-high-res")
-            : await import("virtual:image-spritesheets-importer-low-res")
-    ) as ImageSpritesheetImporter;
-    const { spritesheets } = await importSpritesheet(modeName);
+    // A failed module is asked for again a few times before a match is given up on
+    const { spritesheets } = await withRetries(async() => {
+        const { importSpritesheet } = (
+            highResolution
+                ? await import("virtual:image-spritesheets-importer-high-res")
+                : await import("virtual:image-spritesheets-importer-low-res")
+        ) as ImageSpritesheetImporter;
+        return await importSpritesheet(modeName);
+    });
     const data = sheetFiles(Boot.manifest, { mode: modeName, soundSet: "", highRes: highResolution })?.data;
     if (data !== undefined) Boot.fileArrived(data.f, "map");
     return spritesheets;
@@ -68,6 +71,11 @@ export function maxTextureSize(): number | undefined {
     }
 }
 
+/**
+ * Loads the sprite sheets of a mode into textures. When a sheet's data or image cannot be
+ * had in this page (missing on the server, a module the browser will not fetch again), a
+ * match cannot start: `Boot.failMatch` is told and the promise rejects.
+ */
 export async function loadSpritesheets(modeName: ModeName, renderer: Renderer, highResolution: boolean): Promise<void> {
     // If device doesn't support 4096x4096 textures, force low resolution textures since they are 2048x2048
     if (renderer.type as RendererType === RendererType.WEBGL) {
@@ -77,7 +85,13 @@ export async function loadSpritesheets(modeName: ModeName, renderer: Renderer, h
         }
     }
 
-    const spritesheets = await importSheets(modeName, highResolution);
+    let spritesheets: readonly SpritesheetData[];
+    try {
+        spritesheets = await importSheets(modeName, highResolution);
+    } catch (error) {
+        Boot.failMatch("the sprite sheet data");
+        throw error;
+    }
 
     // Downloads started for another mode or resolution are not needed
     if (prefetched !== undefined && (prefetched.mode !== modeName || prefetched.highRes !== highResolution)) {
@@ -90,6 +104,7 @@ export async function loadSpritesheets(modeName: ModeName, renderer: Renderer, h
     }
 
     let resolved = 0;
+    let missing: string | undefined;
     const count = spritesheets.length;
 
     await Promise.all(spritesheets.map(async spritesheet => {
@@ -99,7 +114,14 @@ export async function loadSpritesheets(modeName: ModeName, renderer: Renderer, h
         try {
             // Fetched by the boot module (bytes counted as they arrive), then handed to the
             // texture loader as a local object address with the resolution of the real path
-            const bytes = await Boot.download(image, "map", { priority: "low" });
+            let bytes: ArrayBuffer;
+            try {
+                // Taken, not kept: once a texture, the file is not held by the boot module
+                bytes = await Boot.take(image, "map", { priority: "low" });
+            } catch (error) {
+                if (error instanceof DownloadFailed) missing = image;
+                throw error;
+            }
             const url = URL.createObjectURL(new Blob([bytes], { type: image.endsWith(".png") ? "image/png" : "image/webp" }));
             let sheetTexture: Texture;
             try {
@@ -121,6 +143,12 @@ export async function loadSpritesheets(modeName: ModeName, renderer: Renderer, h
             console.error(`Atlas ${image} failed to load. Details:`, e);
         }
     }));
+
+    // A sheet missing on the server: the map would be drawn without it
+    if (missing !== undefined) {
+        Boot.failMatch(missing);
+        throw new Error(`Sprite sheet ${missing} is missing`);
+    }
 
     spritesheetsLoaded = true;
     for (const resolve of spritesheetCallbacks) resolve();

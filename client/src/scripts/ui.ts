@@ -90,6 +90,10 @@ let inviteUrl: string | undefined;
 const lobbyAttempts = new LobbyAttempts();
 /** The leader pressed Start and the answer has not come yet. */
 let lobbyStarting = false;
+
+/** A wait for the files a match needs says "slow connection" after this long without progress (ms). */
+const MATCH_FILES_STALL = 20_000;
+
 /**
  * Set when the party started a match while this player was still alive in another.
  * They join the party's match when they press Play again (or Join in the lobby).
@@ -632,14 +636,21 @@ export async function setUpUI(): Promise<void> {
             .toggle(key !== undefined);
     };
 
+    /** The button showing "Getting ready N%" while the files a match needs arrive, if any. */
+    let waitingButton: JQuery<HTMLElement> | undefined;
+    /** Ends that wait without a join (the player opened a party, or left one). */
+    let cancelMatchWait: (() => void) | undefined;
+
     /** Shows or hides the controls that depend on the player's place in the lobby. */
     const updateLobbyControls = (): void => {
         const canJoinStarted = !globalIsLeader && pendingPartyStart !== undefined;
+        // The lobby's button may be showing how far this player's own files are
+        const startWaiting = waitingButton === ui.btnStartGame;
         ui.btnStartGame
-            .toggle(joinedTeam && (globalIsLeader || canJoinStarted))
-            .toggleClass("btn-disabled", lobbyStarting)
-            .text(translate(globalIsLeader ? "party_start" : "party_join_match"));
-        lobbyWaiting.toggle(joinedTeam && !globalIsLeader && !canJoinStarted);
+            .toggle(joinedTeam && (globalIsLeader || canJoinStarted || startWaiting))
+            .toggleClass("btn-disabled", lobbyStarting || startWaiting);
+        if (!startWaiting) ui.btnStartGame.text(translate(globalIsLeader ? "party_start" : "party_join_match"));
+        lobbyWaiting.toggle(joinedTeam && !globalIsLeader && !canJoinStarted && !startWaiting);
         copyUrl.toggleClass("btn-disabled", inviteUrl === undefined);
         shareUrl.toggle(inviteUrl !== undefined && typeof navigator.share === "function");
     };
@@ -682,22 +693,84 @@ export async function setUpUI(): Promise<void> {
         backToMenu(globalIsLeader ? "party_join_failed_leader" : "party_join_failed");
     };
 
-    /** Shows "Getting ready 62%" on the Play button until everything a match needs is in. */
-    const waitForMatchFiles = async(button: JQuery<HTMLElement> = ui.playSoloBtn): Promise<void> => {
-        const original = button.html();
-        const show = (fraction: number): void => {
-            button.text(translate("boot_getting_ready", { percent: String(Math.floor(fraction * 100)) }));
-        };
-        button.addClass("getting-ready");
-        show(Boot.matchFraction());
-        const stop = Boot.onMatchProgress(show);
-        try {
-            await Promise.all([spritesheetLoadPromise(), SoundManager.ready()]);
-        } finally {
-            stop();
-            button.removeClass("getting-ready").html(original);
+    const matchFilesReady = (): boolean => spritesheetsLoaded && Boot.progress.isComplete("match");
+
+    /**
+     * Shows "Getting ready 62%" on `button` until everything a match needs is in. Says so
+     * on the button when the connection is gone or nothing has moved for a while. Ends
+     * with "failed" when the files cannot be had in this page (the menu then offers a
+     * reload, see `showMatchFailed`) and with "cancelled" when `cancelMatchWait` is called.
+     */
+    const waitForMatchFiles = (button: JQuery<HTMLElement> = ui.playSoloBtn): Promise<"ready" | "failed" | "cancelled"> => {
+        if (Boot.matchFailed) return Promise.resolve("failed");
+        return new Promise(resolve => {
+            const original = button.html();
+            let lastFraction = -1;
+            let movedAt = Date.now();
+            const show = (): void => {
+                const fraction = Boot.matchFraction();
+                if (fraction > lastFraction) {
+                    lastFraction = fraction;
+                    movedAt = Date.now();
+                }
+                const percent = String(Math.floor(fraction * 100));
+                const key: TranslationKeys = navigator.onLine === false
+                    ? "boot_getting_ready_offline"
+                    : Date.now() - movedAt > MATCH_FILES_STALL ? "boot_getting_ready_slow" : "boot_getting_ready";
+                button.text(translate(key, { percent }));
+            };
+            waitingButton = button;
+            button.addClass("getting-ready");
+            show();
+            const stopProgress = Boot.onMatchProgress(show);
+            const timer = window.setInterval(show, 1000);
+            window.addEventListener("online", show);
+            window.addEventListener("offline", show);
+            let ended = false;
+            const end = (outcome: "ready" | "failed" | "cancelled"): void => {
+                if (ended) return;
+                ended = true;
+                stopProgress();
+                stopFailure();
+                window.clearInterval(timer);
+                window.removeEventListener("online", show);
+                window.removeEventListener("offline", show);
+                if (cancelMatchWait === cancel) cancelMatchWait = undefined;
+                if (waitingButton === button) waitingButton = undefined;
+                button.removeClass("getting-ready").html(original);
+                resolve(outcome);
+            };
+            const cancel = (): void => end("cancelled");
+            cancelMatchWait = cancel;
+            const stopFailure = Boot.onMatchFailed(() => end("failed"));
+            void Promise.all([spritesheetLoadPromise(), SoundManager.ready()]).then(() => end("ready"));
+        });
+    };
+
+    /** Stops a join that is still waiting for its files (the player chose a party instead). */
+    const cancelPendingJoin = (): void => {
+        if (cancelMatchWait === undefined) return;
+        cancelMatchWait();
+        Game.connecting = false;
+        resetPlayButtons();
+    };
+
+    /** The files a match needs cannot be had in this page: say so, and Play becomes a reload. */
+    const showMatchFailed = (): void => {
+        Game.connecting = false;
+        resetPlayButtons();
+        if (teamSocket !== undefined && joinedTeam) {
+            setLobbyStatus("boot_match_failed", true);
+            updateLobbyControls();
+        }
+        ui.splashMsgText.html(translate("boot_match_failed"));
+        ui.splashMsg.show();
+        for (const button of [ui.playSoloBtn, ui.playDuoBtn, ui.playSquadBtn]) {
+            button.addClass("needs-reload").text(translate("boot_reload"));
         }
     };
+    // After the waits have given their buttons back (they listen too)
+    Boot.onMatchFailed(() => window.setTimeout(showMatchFailed, 0));
 
     const joinGame = async(): Promise<void> => {
         if (
@@ -714,8 +787,20 @@ export async function setUpUI(): Promise<void> {
 
         // Tapped while the sprite sheets or the sounds are still arriving: the tap counts,
         // the button shows how far they are, and the join goes on by itself when they are in
-        if (!spritesheetsLoaded || !Boot.progress.isComplete("match")) {
-            await waitForMatchFiles();
+        if (!matchFilesReady()) {
+            const outcome = await waitForMatchFiles();
+            // Cancelled: the player opened a party meanwhile, which now owns the state
+            if (outcome === "cancelled") return;
+            if (outcome === "failed") {
+                Game.connecting = false;
+                return;
+            }
+            // In a party now, or no longer: this join was for something else
+            if (partyCode !== (joinedTeam && teamID ? teamID : undefined)) {
+                Game.connecting = false;
+                resetPlayButtons();
+                return;
+            }
         }
 
         ui.splashOptions.addClass("loading");
@@ -830,6 +915,11 @@ export async function setUpUI(): Promise<void> {
 
     // Join server when play buttons are clicked
     $("#btn-play-solo, #btn-play-duo, #btn-play-squad").on("click", () => {
+        // The files a match needs could not be loaded: Play reloads the page
+        if (Boot.matchFailed) {
+            location.reload();
+            return;
+        }
         const now = Date.now();
         if (now - lastPlayButtonClickTime < 1500) return; // Play button rate limit
         lastPlayButtonClickTime = now;
@@ -858,6 +948,21 @@ export async function setUpUI(): Promise<void> {
         pendingPartyStart = undefined;
         if (Game.gameStarted || Game.leaving) await Game.endGame();
         if (teamSocket === undefined || !joinedTeam) return; // left the party meanwhile
+
+        // This player's own files are still arriving: the lobby stays open, its button shows
+        // how far they are and Leave still works; the join follows when they are in
+        if (!matchFilesReady()) {
+            if (Game.connecting) return; // already waiting for them
+            Game.connecting = true;
+            showLobby();
+            const outcome = waitForMatchFiles(ui.btnStartGame);
+            updateLobbyControls();
+            const result = await outcome;
+            updateLobbyControls();
+            if (result === "cancelled") return;
+            Game.connecting = false;
+            if (result === "failed" || teamSocket === undefined || !joinedTeam) return;
+        }
         createTeamMenu.hide();
         await joinGame();
     };
@@ -966,6 +1071,8 @@ export async function setUpUI(): Promise<void> {
             link?.reject();
             return;
         }
+        // A Play tap still waiting for its files: the party wins, that solo join is dropped
+        cancelPendingJoin();
         if (!region.parties) {
             link?.reject();
             setAddressParty(undefined);
@@ -1092,6 +1199,8 @@ export async function setUpUI(): Promise<void> {
             inviteUrl = undefined;
             pendingPartyStart = undefined;
             link?.reject();
+            // A party join still waiting for its files is not wanted any more
+            cancelPendingJoin();
 
             setAddressParty(undefined);
             createTeamMenu.fadeOut(250);
@@ -1201,6 +1310,8 @@ export async function setUpUI(): Promise<void> {
     joinPartyFromAddress = (): void => {
         const party = addressParty(window.location.hash, tabStore());
         if (party === undefined || party.code === teamID) return;
+        // A Play tap still waiting for its files gives way to the invite
+        if (teamSocket === undefined && !lobbyAttempts.opening && !Game.gameStarted) cancelPendingJoin();
         // Once: not while a lobby is open or opening, and never out of a running match
         if (teamSocket !== undefined || lobbyAttempts.opening || Game.gameStarted || Game.connecting) return;
         void openLobby(party.code, undefined, party.rejoin);
@@ -1241,16 +1352,17 @@ export async function setUpUI(): Promise<void> {
         updateLobbyControls();
         // The leader's own files still arriving: the party's match accepts players only for
         // a short while after it starts, so the start waits until the leader can join it
-        if (!spritesheetsLoaded || !Boot.progress.isComplete("match")) {
-            void waitForMatchFiles(ui.btnStartGame).then(() => {
-                updateLobbyControls();
-                if (teamSocket === undefined || !joinedTeam || !globalIsLeader) {
+        if (!matchFilesReady()) {
+            void waitForMatchFiles(ui.btnStartGame).then(outcome => {
+                if (outcome !== "ready" || teamSocket === undefined || !joinedTeam || !globalIsLeader) {
                     lobbyStarting = false;
                     updateLobbyControls();
                     return;
                 }
+                updateLobbyControls();
                 sendLobby({ type: CustomTeamMessages.Start });
             });
+            updateLobbyControls();
             return;
         }
         sendLobby({ type: CustomTeamMessages.Start });

@@ -9,7 +9,7 @@ import type { AudioSpritesheetImporter } from "../../../vite/plugins/audio-sprit
 import { GameConsole } from "../console/gameConsole";
 import type { Tween } from "../utils/tween";
 import { Modes, type ModeName } from "@common/definitions/modes";
-import { Boot } from "../utils/boot";
+import { Boot, withRetries } from "../utils/boot";
 
 export interface SoundOptions {
     position?: Vector
@@ -200,13 +200,19 @@ class SoundManagerClass {
         this.prefetched = { set, filename };
     }
 
-    private async importSheet(set: string): Promise<{ readonly filename: string, readonly spritesheet: Record<string, number> }> {
-        const { importSpritesheet } = await import("virtual:audio-spritesheet-importer") as AudioSpritesheetImporter;
-        return importSpritesheet(set);
+    /** The sound file's name and the sounds in it; a failed module is asked for again a few times. */
+    private importSheet(set: string): Promise<{ readonly filename: string, readonly spritesheet: Record<string, number> }> {
+        return withRetries(async() => {
+            const { importSpritesheet } = await import("virtual:audio-spritesheet-importer") as AudioSpritesheetImporter;
+            return importSpritesheet(set);
+        });
     }
 
     private _initialized = false;
-    /** Loads the sounds of the mode the server runs. A match waits for it (`ready`); the menu does not. */
+    /**
+     * Loads the sounds of the mode the server runs. A match waits for it (`ready`); the menu
+     * does not. When it throws, a match cannot start in this page (`Boot.failMatch`).
+     */
     async init(): Promise<void> {
         if (this._initialized) {
             throw new Error("SoundManager has already been initialized");
@@ -224,14 +230,15 @@ class SoundManagerClass {
         }
 
         const { filename, spritesheet } = await this.importSheet(set);
-        const audio = await Boot.download(filename, "sounds", { priority: "low" });
+        // Taken, not kept: once cut into sounds the file is not held by the boot module
+        const audio = await Boot.take(filename, "sounds", { priority: "low" });
         let offset = 0;
         for (const [id, length] of Object.entries(spritesheet)) {
             this.addSound(id, { source: audio.slice(offset, offset + length) });
             offset += length;
         }
 
-        const { noPreloadSounds } = await import("virtual:audio-spritesheet-no-preload") as { noPreloadSounds: string[] };
+        const { noPreloadSounds } = await withRetries(async() => await import("virtual:audio-spritesheet-no-preload") as { noPreloadSounds: string[] });
         for (const id of noPreloadSounds) {
             this.addSound(id, { url: `./audio/game/no-preload/${id}.mp3`, preload: false });
         }

@@ -3,17 +3,22 @@
 // (client/src/scripts/utils/nativeShell.ts). Run with `bun test src/boot.test.ts` from tests/.
 import { describe, expect, test } from "@jest/globals";
 import {
+    Boot,
     type BootManifest,
     BootProgress,
+    DownloadFailed,
     formatMegabytes,
+    isPermanentStatus,
     NOMINAL_BYTES,
     parseManifest,
+    PERMANENT_ATTEMPTS,
     retryDelay,
     sheetFiles,
-    totals
+    totals,
+    withRetries
 } from "../../client/src/scripts/utils/boot";
 import { deferStylesheets, fillLoader, prepareMark, readTips } from "../../client/vite/plugins/boot-html";
-import { installShellApi, onLifecycle, onOpenInvite, onPower, post, throttle } from "../../client/src/scripts/utils/nativeShell";
+import { installShellApi, onLifecycle, onOpenInvite, onPower, post, startShellBoot, throttle } from "../../client/src/scripts/utils/nativeShell";
 
 const manifest: BootManifest = {
     v: 1,
@@ -60,6 +65,14 @@ describe("manifest", () => {
         expect(phone).toEqual({ menu, match: 20_000 + 2_200_000 + 6_400_000, map: 2_220_000, sounds: 6_400_000 });
         const desktop = totals(manifest, { mode: "normal", soundSet: "normal", highRes: true });
         expect(desktop).toEqual({ menu, match: 21_000 + 4_100_000 + 6_400_000, map: 4_121_000, sounds: 6_400_000 });
+    });
+
+    test("the web fonts the menu draws with count toward the menu", () => {
+        const withFonts: BootManifest = { ...manifest, fonts: [{ f: "fonts/Inter-Regular.woff2", b: 111_000 }] };
+        expect(parseManifest(withFonts)).toBe(withFonts);
+        expect(parseManifest({ ...manifest, fonts: [{ f: "x" }] })).toBeUndefined();
+        const phone = { mode: "normal", soundSet: "normal", highRes: false };
+        expect(totals(withFonts, phone).menu - totals(manifest, phone).menu).toBe(111_000);
     });
 
     test("a mode the build did not pack has no sprite sheet bytes", () => {
@@ -230,5 +243,97 @@ describe("app shell bridge", () => {
 
         shell.lifecycle("foreground");
         expect(states).toEqual(["background", "foreground"]);
+    });
+});
+
+describe("downloads and failures", () => {
+    // The page parts the boot module touches while downloading
+    const page = globalThis as unknown as { window?: unknown, fetch: typeof fetch };
+    page.window ??= globalThis;
+    const realFetch = page.fetch;
+
+    test("a missing file (404) is permanent; timeouts, rate limits and server errors are not", () => {
+        expect([403, 404, 410].every(isPermanentStatus)).toBe(true);
+        expect([200, 408, 429, 500, 503].some(isPermanentStatus)).toBe(false);
+    });
+
+    test("a module that fails is asked for again, and the last error stands", async() => {
+        let calls = 0;
+        const noWait = (): Promise<void> => Promise.resolve();
+        await expect(withRetries(() => (++calls < 2 ? Promise.reject(new Error("once")) : Promise.resolve("ok")), 3, noWait)).resolves.toBe("ok");
+        expect(calls).toBe(2);
+        calls = 0;
+        await expect(withRetries(() => { calls++; return Promise.reject(new Error("always")); }, 3, noWait)).rejects.toThrow("always");
+        expect(calls).toBe(3);
+    });
+
+    test("a file that answers 404 ends the download instead of retrying for ever", async() => {
+        let calls = 0;
+        page.fetch = (() => { calls++; return Promise.resolve(new Response("x", { status: 404 })); }) as unknown as typeof fetch;
+        try {
+            // The pause between attempts ends early when the browser reports it is online
+            const waiting = Boot.take("img/missing.webp", "map");
+            setTimeout(() => (globalThis as unknown as EventTarget).dispatchEvent?.(new Event("online")), 10);
+            const error = await waiting.then(() => undefined, (e: unknown) => e);
+            expect(error).toBeInstanceOf(DownloadFailed);
+            expect(calls).toBe(PERMANENT_ATTEMPTS);
+        } finally {
+            page.fetch = realFetch;
+        }
+    }, 5000);
+
+    test("bytes handed to their consumer are not kept by the boot module", async() => {
+        page.fetch = (() => Promise.resolve(new Response(new Uint8Array(4096)))) as unknown as typeof fetch;
+        try {
+            const held = Boot.heldDownloads();
+            // Started early (no consumer yet): held until someone takes it
+            void Boot.download("img/sheet.webp", "map");
+            expect(Boot.heldDownloads()).toBe(held + 1);
+            const bytes = await Boot.take("img/sheet.webp", "map");
+            expect(bytes.byteLength).toBe(4096);
+            expect(Boot.heldDownloads()).toBe(held);
+        } finally {
+            page.fetch = realFetch;
+        }
+    });
+
+    test("whoever waits for a match hears once that it cannot start, also after the fact", () => {
+        const heard: string[] = [];
+        Boot.onMatchFailed(what => heard.push(`early ${what}`));
+        expect(Boot.matchFailed).toBe(false);
+        Boot.failMatch("the sounds");
+        Boot.failMatch("a sprite sheet");
+        Boot.onMatchFailed(what => heard.push(`late ${what}`));
+        expect(Boot.matchFailed).toBe(true);
+        expect(heard).toEqual(["early the sounds", "late the sounds"]);
+    });
+});
+
+describe("app shell start-up messages", () => {
+    test("when the loading screen reports progress itself, the module sends no second stream", async() => {
+        const page = globalThis as unknown as { window?: unknown, requestAnimationFrame?: (callback: () => void) => number };
+        page.window ??= globalThis;
+        page.requestAnimationFrame ??= callback => setTimeout(callback, 1) as unknown as number;
+        const sent: unknown[] = [];
+        const shellPage = globalThis as unknown as { webkit?: unknown };
+        shellPage.webkit = { messageHandlers: { shell: { postMessage: (message: unknown) => sent.push(message) } } };
+        try {
+            let listener: ((fraction: number, label: string) => void) | undefined;
+            const shell = startShellBoot({
+                painted: () => Promise.resolve(),
+                paintedSent: true,
+                screenPostsBoot: true,
+                onProgress: callback => {
+                    listener = callback;
+                    callback(0.5, "Loading the text");
+                    return () => { listener = undefined; };
+                }
+            });
+            listener?.(0.6, "Reaching the servers");
+            await shell.ready();
+            expect(sent).toEqual([{ type: "ready" }]);
+        } finally {
+            shellPage.webkit = undefined;
+        }
     });
 });

@@ -44,6 +44,8 @@ export interface BootManifest {
     readonly entry: readonly BootFile[]
     /** Translation modules every visitor loads (the language list and English) */
     readonly text: readonly BootFile[]
+    /** Web fonts the entry styles make the menu fetch (requested as soon as the styles apply) */
+    readonly fonts?: readonly BootFile[]
     /** Sprite sheets per mode, low and high resolution */
     readonly sheets: Readonly<Record<string, { readonly low?: BootSheetSet, readonly high?: BootSheetSet }>>
     /** Sound file per sound set */
@@ -69,6 +71,7 @@ export function parseManifest(value: unknown): BootManifest | undefined {
     const m = value as Partial<BootManifest>;
     if (m.v !== 1 || !Array.isArray(m.entry) || !m.entry.every(isFile)) return undefined;
     if (!Array.isArray(m.text) || !m.text.every(isFile)) return undefined;
+    if (m.fonts !== undefined && (!Array.isArray(m.fonts) || !m.fonts.every(isFile))) return undefined;
     if (typeof m.sheets !== "object" || m.sheets === null || typeof m.sounds !== "object" || m.sounds === null) return undefined;
     return m as BootManifest;
 }
@@ -105,7 +108,7 @@ export function totals(manifest: BootManifest, choice: DeviceChoice): BootTotals
     const map = sheets === undefined ? 0 : sheets.data.b + sum(sheets.images);
     const sounds = manifest.sounds[choice.soundSet]?.b ?? 0;
     return {
-        menu: sum(manifest.entry) + sum(manifest.text) + NOMINAL_BYTES.servers + NOMINAL_BYTES.graphics,
+        menu: sum(manifest.entry) + sum(manifest.text) + sum(manifest.fonts ?? []) + NOMINAL_BYTES.servers + NOMINAL_BYTES.graphics,
         match: map + sounds,
         map,
         sounds
@@ -116,10 +119,13 @@ export function totals(manifest: BootManifest, choice: DeviceChoice): BootTotals
 // Progress
 
 export type BootGroup = "menu" | "match";
-export type BootStep = "page" | "styles" | "text" | "servers" | "graphics" | "map" | "sounds";
+export type BootStep = "page" | "styles" | "text" | "servers" | "graphics" | "fonts" | "map" | "sounds";
 
-/** Steps in the order the bar names them. */
-export const STEP_ORDER: readonly BootStep[] = ["page", "styles", "text", "servers", "graphics", "map", "sounds"];
+/**
+ * Steps in the order the bar names them. The web fonts come last of the menu's: they
+ * arrive alongside the rest and are named only when nothing else is left.
+ */
+export const STEP_ORDER: readonly BootStep[] = ["page", "styles", "text", "servers", "graphics", "fonts", "map", "sounds"];
 
 interface Unit {
     readonly group: BootGroup
@@ -278,6 +284,11 @@ export interface InlineBootScreen {
     onRetry?: () => void
     /** True when the screen itself already told an app shell it was painted */
     paintedSent?: boolean
+    /**
+     * True when the screen itself sends an app shell its `boot` messages (the fraction and
+     * label it shows, from the first paint on); the module then sends none of its own
+     */
+    postsBoot?: boolean
     /** Set by this module when it takes over the bar from the screen's own early count */
     taken?: boolean
     /** Replaces the screen's built-in English sentences once translations are in */
@@ -306,6 +317,7 @@ export interface BootLabels {
     text: string
     servers: string
     graphics: string
+    fonts: string
     map: string
     sounds: string
     /** `<attempt>` and `<total>` are filled in */
@@ -318,6 +330,7 @@ const ENGLISH: BootLabels = {
     text: "Loading the text",
     servers: "Reaching the servers",
     graphics: "Getting the graphics ready",
+    fonts: "Loading the game",
     map: "Loading the map",
     sounds: "Loading the sounds",
     serversAttempt: "Reaching the servers (try <attempt> of <total>)"
@@ -327,7 +340,7 @@ type Listener = (fraction: number, label: string) => void;
 
 const now = (): number => (typeof performance === "undefined" ? Date.now() : performance.now());
 
-const BYTE_STEPS = new Set<BootStep>(["page", "styles", "text", "map", "sounds"]);
+const BYTE_STEPS = new Set<BootStep>(["page", "styles", "fonts", "text", "map", "sounds"]);
 
 /** Background downloads (sprite sheets, sounds) that run at the same time. */
 export const BACKGROUND_DOWNLOADS = 2;
@@ -335,6 +348,45 @@ export const BACKGROUND_DOWNLOADS = 2;
 /** How long to wait between attempts of a failed download, by attempt number. */
 export function retryDelay(attempt: number): number {
     return Math.min(1000 * 2 ** attempt, 15_000);
+}
+
+/** Attempts of a script module (frame data, sound list) before a match is given up on. */
+export const IMPORT_ATTEMPTS = 3;
+
+/**
+ * True when an HTTP status means the file is not there and asking again will not help
+ * (404, 403, 410...). Timeouts and rate limits (408, 429) and server errors are worth
+ * another try.
+ */
+export function isPermanentStatus(status: number): boolean {
+    return status >= 400 && status < 500 && status !== 408 && status !== 429;
+}
+
+/** A permanent answer (see `isPermanentStatus`) seen this many times ends a download. */
+export const PERMANENT_ATTEMPTS = 2;
+
+/** A download that will not succeed in this page: the file is missing on the server. */
+export class DownloadFailed extends Error {}
+
+/**
+ * Tries `load` up to `attempts` times with a growing pause in between, and when the
+ * browser comes back online; rethrows the last error. Used for script modules, which a
+ * browser may refuse to fetch again after a failure (then the last error stands).
+ */
+export async function withRetries<T>(
+    load: () => Promise<T>,
+    attempts = IMPORT_ATTEMPTS,
+    wait: (attempt: number) => Promise<void> = attempt => new Promise(resolve => setTimeout(resolve, retryDelay(attempt)))
+): Promise<T> {
+    for (let attempt = 0; ; attempt++) {
+        try {
+            return await load();
+        } catch (error) {
+            if (attempt + 1 >= attempts) throw error;
+            console.warn(`Loading failed (attempt ${attempt + 1} of ${attempts}), trying again.`, error);
+            await wait(attempt);
+        }
+    }
 }
 
 class BootClass {
@@ -347,7 +399,14 @@ class BootClass {
     private readonly matchListeners = new Set<(fraction: number) => void>();
     private readonly times: Record<string, number> = {};
     private readonly stepBytes: Record<string, number> = {};
+    /**
+     * Downloads in flight, and finished ones that nobody has taken yet. `take` hands the
+     * bytes over and forgets them, so no finished file stays in memory for the life of
+     * the page.
+     */
     private readonly downloads = new Map<string, { readonly promise: Promise<ArrayBuffer>, readonly abort: AbortController }>();
+    private matchFailure: string | undefined;
+    private readonly failListeners = new Set<(what: string) => void>();
     private serverAttempt: { attempt: number, total: number } | undefined;
     private retryWaiters: Array<() => void> = [];
     private initialized = false;
@@ -379,6 +438,11 @@ class BootClass {
             this.progress.expect("entry:page", "menu", "page");
             this.progress.finish("entry:page");
         }
+        // The web fonts count with the styles; they arrive whenever the browser asks for them
+        // (the menu does not wait for them: its bar reads 1 when it is usable)
+        const fonts = this.manifest?.fonts ?? [];
+        for (const file of fonts) this.progress.expect(`font:${file.f}`, "menu", "fonts", file.b);
+        if (fonts.length > 0) this.watchFonts(fonts);
         for (const file of this.manifest?.text ?? [{ f: "text", b: 0 }]) {
             this.progress.expect(`text:${file.f}`, "menu", "text", this.manifest === undefined ? undefined : file.b);
         }
@@ -411,7 +475,9 @@ class BootClass {
 
     /** The current loading-screen label. */
     label(): string {
-        const step = this.progress.current("menu") ?? "graphics";
+        // The web fonts are never named: they come with the page's own files
+        const current = this.progress.current("menu");
+        const step = current === undefined || current === "fonts" ? "graphics" : current;
         if (step === "servers" && this.serverAttempt !== undefined && this.serverAttempt.attempt > 1) {
             return this.labels.serversAttempt
                 .replace("<attempt>", String(this.serverAttempt.attempt))
@@ -419,9 +485,10 @@ class BootClass {
         }
         const words = this.labels[step];
         if (this.manifest === undefined || !BYTE_STEPS.has(step)) return words;
-        // The page's own files are counted together
+        // The page's own files (scripts, styles, web fonts) are counted together, as the
+        // loading screen does before this module runs
         const bytes = step === "page" || step === "styles"
-            ? sumBytes(this.progress.bytes("menu", "page"), this.progress.bytes("menu", "styles"))
+            ? sumBytes(sumBytes(this.progress.bytes("menu", "page"), this.progress.bytes("menu", "styles")), this.progress.bytes("menu", "fonts"))
             : this.progress.bytes("menu", step);
         return bytes.total >= 100_000 ? `${words} · ${formatMegabytes(bytes)}` : words;
     }
@@ -513,7 +580,9 @@ class BootClass {
     /**
      * Fetches a file whole, reporting bytes as they stream in. A download started earlier
      * for the same path is reused. Failed attempts are retried with a growing pause, and at
-     * once when the browser comes back online; the promise only rejects when aborted.
+     * once when the browser comes back online. The promise rejects when aborted, and with
+     * `DownloadFailed` when the server keeps saying the file is not there (a 404).
+     * Whoever uses the bytes calls `take` instead, so they are not kept.
      */
     download(path: string, step: "map" | "sounds", options: { readonly priority?: "high" | "low" | "auto" } = {}): Promise<ArrayBuffer> {
         const existing = this.downloads.get(path);
@@ -540,16 +609,62 @@ class BootClass {
                 } catch (error) {
                     release();
                     if (abort.signal.aborted) throw error;
+                    if (error instanceof DownloadFailed && attempt + 1 >= PERMANENT_ATTEMPTS) {
+                        console.error(`Download of ${path} failed for good.`, error);
+                        throw error;
+                    }
                     console.warn(`Download of ${path} failed (attempt ${attempt + 1}), trying again.`, error);
                     this.progress.received(id, 0);
                     await this.pause(retryDelay(attempt), abort.signal);
                 }
             }
         })();
-        // An aborted download is not an error anyone waits for
-        promise.catch(() => { /* aborted */ });
+        // An aborted download is not an error anyone waits for; one that failed for good
+        // is reported by whoever needed it (`take`)
+        promise.catch(() => { /* see above */ });
         this.downloads.set(path, { promise, abort });
         return promise;
+    }
+
+    /**
+     * Like `download`, for the one consumer of the bytes: once they are handed over the
+     * boot module lets go of them (a later `download` of the same path fetches it again).
+     */
+    async take(path: string, step: "map" | "sounds", options: { readonly priority?: "high" | "low" | "auto" } = {}): Promise<ArrayBuffer> {
+        const promise = this.download(path, step, options);
+        try {
+            return await promise;
+        } finally {
+            if (this.downloads.get(path)?.promise === promise) this.downloads.delete(path);
+        }
+    }
+
+    /** Downloads still held (in flight, or finished and not taken). */
+    heldDownloads(): number { return this.downloads.size; }
+
+    /**
+     * A file a match needs cannot be had in this page (missing on the server, or a script
+     * module the browser will not fetch again). Only a reload can help: whoever waits for
+     * a match is told (`onMatchFailed`).
+     */
+    failMatch(what: string): void {
+        if (this.matchFailure !== undefined) return;
+        this.matchFailure = what;
+        this.mark("match-failed");
+        console.error(`A match cannot start: ${what} could not be loaded.`);
+        for (const listener of this.failListeners) listener(what);
+    }
+
+    get matchFailed(): boolean { return this.matchFailure !== undefined; }
+
+    /** Called once if a match cannot start (at once when that is already so). */
+    onMatchFailed(listener: (what: string) => void): () => void {
+        if (this.matchFailure !== undefined) {
+            listener(this.matchFailure);
+            return () => { /* nothing to remove */ };
+        }
+        this.failListeners.add(listener);
+        return () => this.failListeners.delete(listener);
     }
 
     private activeBackground = 0;
@@ -596,7 +711,11 @@ class BootClass {
 
     private async fetchOnce(path: string, id: string, signal: AbortSignal, priority: "high" | "low" | "auto"): Promise<ArrayBuffer> {
         const response = await fetch(path, { signal, priority } as RequestInit);
-        if (!response.ok) throw new Error(`HTTP ${response.status}`);
+        if (!response.ok) {
+            throw isPermanentStatus(response.status)
+                ? new DownloadFailed(`HTTP ${response.status}`)
+                : new Error(`HTTP ${response.status}`);
+        }
         const header = Number(response.headers.get("Content-Length"));
         // A compressed response's length is not the length of the body we read
         const encoded = response.headers.get("Content-Encoding");
@@ -645,6 +764,31 @@ class BootClass {
             window.addEventListener("online", done);
             signal.addEventListener("abort", done);
         });
+    }
+
+    /** Marks each web font of the manifest as arrived when the browser has it. */
+    private watchFonts(fonts: readonly BootFile[]): void {
+        const pending = new Set(fonts.map(file => file.f));
+        const seen = (entries: readonly PerformanceEntry[]): void => {
+            let changed = false;
+            for (const { name } of entries) {
+                for (const file of pending) {
+                    if (!name.endsWith(`/${file}`)) continue;
+                    pending.delete(file);
+                    this.progress.finish(`font:${file}`);
+                    changed = true;
+                }
+            }
+            if (changed) {
+                this.screen?.alive?.();
+                this.publish();
+            }
+        };
+        try {
+            new PerformanceObserver(list => seen(list.getEntries())).observe({ type: "resource", buffered: true });
+        } catch {
+            // No resource timing: the fonts simply do not move the bar
+        }
     }
 
     /** Waits for the stylesheets, which the page loads without blocking the first paint. */
@@ -704,6 +848,9 @@ class BootClass {
 
     /** True when the loading screen already sent `painted` to an app shell itself. */
     get paintedSent(): boolean { return this.screen?.paintedSent === true; }
+
+    /** True when the loading screen sends the app shell's `boot` messages itself. */
+    get screenPostsBoot(): boolean { return this.screen?.postsBoot === true; }
 
     /** The screen has been drawn (two animation frames after it became visible). */
     painted(): Promise<void> {

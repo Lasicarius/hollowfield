@@ -345,6 +345,10 @@
 "boot_offline": "No connection. The game needs the internet to play."
 "boot_no_servers": "Could not reach the servers. Check the connection and try again."
 "boot_failed": "The game could not start. Check the connection and try again."
+"boot_getting_ready_offline": "No connection · <percent>%"
+"boot_getting_ready_slow": "Slow connection · <percent>%"
+"boot_match_failed": "Some of the game's files could not be loaded. Reload the page to play."
+"boot_reload": "Reload"
 
 // Consumables
 "gauze": "Gauze"
