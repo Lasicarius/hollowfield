@@ -9,7 +9,9 @@
     the limits on the lobby socket, starting a party into a squad game of its
     own, and matchmaking by team mode (plain Play only ever gets a solo game, a
     party only ever a squad game, also while a game of the other mode is being
-    built and after a slot is reused).
+    built and after a slot is reused), who may enter a party's game, lobby
+    names that could become markup, an unstarted game nobody uses, and a game
+    worker that dies or hangs while its game is built.
 
     Until squad games have bots, a squad game only starts with two parties, so
     the match checks here use two parties.
@@ -64,7 +66,11 @@ interface TestServer {
     readonly apiUrl: string
     readonly wsUrl: string
     readonly port: number
+    /** Process id of the primary */
+    readonly pid: number
     output(): string
+    /** Process ids of the game workers running now */
+    workerPids(): number[]
     /** Process id of the game worker listening for the given game slot */
     workerPid(gameID: number): number
     stop(): Promise<void>
@@ -135,7 +141,16 @@ async function startServer(name: string, port: number, config: Record<string, un
         apiUrl,
         wsUrl: `ws://127.0.0.1:${port}`,
         port,
+        pid: child.pid,
         output: () => output,
+        workerPids() {
+            try {
+                return execFileSync("pgrep", ["-P", String(child.pid)], { encoding: "utf8" })
+                    .trim().split("\n").map(Number).filter(pid => pid > 0);
+            } catch {
+                return [];
+            }
+        },
         workerPid(gameID) {
             const pids = execFileSync("lsof", ["-nP", `-iTCP:${port + 1 + gameID}`, "-sTCP:LISTEN", "-t"], { encoding: "utf8" })
                 .trim().split("\n").map(Number).filter(pid => pid > 0 && pid !== child.pid);
@@ -344,7 +359,9 @@ function play(address: string, name: string, teamID?: string): Player {
 /** Joins a player and waits for its Joined packet; resolves with the team mode it reports. */
 async function joinedMode(address: string, name: string, teamID?: string): Promise<{ player: Player, teamMode?: number, teamID?: number }> {
     const player = play(address, name, teamID);
-    await until(() => player.joined !== undefined, 8000);
+    let closed = false;
+    void player.closed.then(() => { closed = true; });
+    await until(() => player.joined !== undefined || closed, 8000);
     return { player, teamMode: player.joined?.teamMode, teamID: player.joined?.teamID };
 }
 
@@ -588,6 +605,8 @@ async function noGame(): Promise<void> {
     // One slot, taken by the solo game the server opens at start
     const server = await startServer("nogame", 18444, { parties: { teamMode: "squad", maxSize: 4 }, maxGames: 1 });
     try {
+        // A player in it, so the slot is in use and not merely idle
+        const occupant = await joinedMode((await getGame(server)).address ?? "", "occupant");
         const { leader, code } = await newLobby(server, { name: "leader" });
         const member = await joinLobby(server, code, { name: "member" });
         const result = await startParty(leader);
@@ -606,6 +625,7 @@ async function noGame(): Promise<void> {
             && await startParty(leader) === "nogame");
         const plain = await getGame(server);
         check("plain Play still gets the solo game", plain.success === true && plain.gameID === 0, JSON.stringify(plain));
+        occupant.player.leave();
         for (const l of [leader, member, third]) l.socket.close();
     } finally {
         await server.stop();
@@ -733,6 +753,140 @@ async function lobbyLimit(): Promise<void> {
     }
 }
 
+async function guards(): Promise<void> {
+    console.log("\nWho may enter a party's game, and lobby names");
+    const server = await startServer("guards", 18454, { parties: { teamMode: "squad", maxSize: 3 }, maxGames: 2 });
+    try {
+        // Names that would become markup where the lobby is shown as a page
+        const { leader, code } = await newLobby(server, { name: "<a href=//e.vil" });
+        const friend = await joinLobby(server, code, { name: "<plaintext x" });
+        const victim = await joinLobby(server, code, { name: "a&b\"c'd`e>f" });
+        await until(() => (leader.last(CustomTeamMessages.Update)?.players as unknown[] | undefined)?.length === 3);
+        const names = ((leader.last(CustomTeamMessages.Update)?.players ?? []) as Array<{ name: string }>).map(p => p.name);
+        check("lobby names never carry < > & quotes or backtick, not even from a tag left open",
+            names.length === 3 && names.every(n => !/[<>&"'`]/.test(n)) && names[2] === "abcdef", JSON.stringify(names));
+
+        // The leader kicks a member, locks the lobby and starts
+        leader.send({ type: CustomTeamMessages.KickPlayer, playerId: 2 });
+        const kicked = await Promise.race([victim.closed, sleep(3000).then(() => undefined)]);
+        leader.send({ type: CustomTeamMessages.Settings, locked: true });
+        await until(() => leader.last(CustomTeamMessages.Settings)?.locked === true);
+        const result = await startParty(leader);
+        const g = await getGame(server, code);
+        check("the kicked member is closed and the party starts without them",
+            kicked?.code === 1000 && result === "started" && g.success === true, `${JSON.stringify(kicked)} ${result} ${JSON.stringify(g)}`);
+        const address = g.address ?? "";
+        const a = await joinedMode(address, "leader", code);
+        const b = await joinedMode(address, "friend", code);
+        check("the party's two members join its game as one team",
+            a.teamMode === TeamMode.Squad && b.teamMode === TeamMode.Squad && a.teamID !== undefined && a.teamID === b.teamID,
+            `${JSON.stringify(a.player.joined)} / ${JSON.stringify(b.player.joined)}`);
+        const out = await joinedMode(address, "outcast", code);
+        const stranger = await joinedMode(address, "stranger", code);
+        check("the kicked member and a stranger with the code are refused: the party's places are taken",
+            out.player.joined === undefined && stranger.player.joined === undefined,
+            `${JSON.stringify(out.player.joined)} / ${JSON.stringify(stranger.player.joined)}`);
+        const guess = await joinedMode(address, "guesser", "zzzzzz");
+        check("a code the game was not given is refused in a team game", guess.player.joined === undefined, JSON.stringify(guess.player.joined));
+        b.player.leave();
+        await b.player.closed;
+        await sleep(200);
+        const back = await joinedMode(address, "friend again", code);
+        check("a member whose connection closed gets their place back and rejoins the party's team",
+            back.teamMode === TeamMode.Squad && back.teamID === a.teamID, JSON.stringify(back.player.joined));
+        const plain = await getGame(server);
+        const solo = await joinedMode(plain.address ?? "", "plain", code);
+        check("a code sent to a solo game is ignored: the player joins solo",
+            plain.gameID !== g.gameID && solo.teamMode === TeamMode.Solo, JSON.stringify(solo.player.joined));
+        for (const p of [out, stranger, a, back, guess, solo]) p.player.leave();
+        for (const l of [leader, friend]) l.socket.close();
+    } finally {
+        await server.stop();
+    }
+}
+
+async function idleSlots(): Promise<void> {
+    console.log("\nAn unstarted game nobody uses");
+    const server = await startServer("idle", 18446, { parties: { teamMode: "squad", maxSize: 4 }, maxGames: 2, maxPlayersPerGame: 2 });
+    try {
+        // A lone party gets a squad game and nobody joins it
+        const { leader, code } = await newLobby(server, { name: "lonely" });
+        const startedAt = Date.now();
+        const result = await startParty(leader);
+        const party = await getGame(server, code);
+        check("the party gets a squad game in the second slot", result === "started" && party.gameID === 1, `${result} ${JSON.stringify(party)}`);
+        const p1 = await joinedMode((await getGame(server)).address ?? "", "solo1");
+        const p2 = await joinedMode((await getGame(server)).address ?? "", "solo2");
+        const early = await getGame(server);
+        check("while the party's game was handed out moments ago, it is kept (a full solo game: no game)",
+            p1.teamMode === TeamMode.Solo && p2.teamMode === TeamMode.Solo && early.success === false, JSON.stringify(early));
+        await sleep(Math.max(0, startedAt + 16000 - Date.now()));
+        const later = await getGame(server);
+        const third = later.address === undefined ? undefined : await joinedMode(later.address, "solo3");
+        check("once it has sat empty and unstarted, plain Play gets that slot rebuilt as a solo game",
+            later.success === true && later.gameID === 1 && third?.teamMode === TeamMode.Solo,
+            `${JSON.stringify(later)} ${JSON.stringify(third?.player.joined)}`);
+        check("the party's code no longer gives out the rebuilt game", (await getGame(server, code)).success === false);
+        for (const p of [p1, p2, third]) p?.player.leave();
+        leader.socket.close();
+    } finally {
+        await server.stop();
+    }
+}
+
+async function deadWorkers(): Promise<void> {
+    console.log("\nA game worker that dies or hangs while its game is built");
+    const server = await startServer("dead", 18440, { parties: { teamMode: "squad", maxSize: 4 }, maxGames: 3 });
+    const stopped: number[] = [];
+    try {
+        /** Presses Start and acts on the worker forked for the party's game as soon as it appears. */
+        const startAndHit = async(leader: LobbyClient, signal: "SIGKILL" | "SIGSTOP", timeout: number): Promise<string> => {
+            const before = new Set(server.workerPids());
+            const start = startParty(leader, timeout);
+            await until(() => {
+                const fresh = server.workerPids().filter(pid => !before.has(pid));
+                if (!fresh.length) return false;
+                process.kill(fresh[0], signal);
+                if (signal === "SIGSTOP") stopped.push(fresh[0]);
+                return true;
+            }, 5000);
+            return await start;
+        };
+
+        const c = await newLobby(server, { name: "partyC" });
+        const t0 = Date.now();
+        const hung = await startAndHit(c.leader, "SIGSTOP", 45000);
+        const waited = Date.now() - t0;
+        check(`a worker that never reports its game ready is stopped and the party told NoGame (${Math.round(waited / 1000)} s)`,
+            hung === "nogame" && waited >= 25000, hung);
+        const info = await fetch(`${server.apiUrl}/api/serverInfo`);
+        check("the server keeps answering serverInfo", info.ok);
+
+        const a = await newLobby(server, { name: "partyA" });
+        const killed = await startAndHit(a.leader, "SIGKILL", 8000);
+        check("a worker killed while building the party's game: the party is told NoGame", killed === "nogame", killed);
+        const b = await newLobby(server, { name: "partyB" });
+        const again = await startParty(b.leader, 15000);
+        const g = await getGame(server, b.code);
+        const m = g.address === undefined ? undefined : await joinedMode(g.address, "memberB", b.code);
+        check("the next party then gets a squad game in a fresh worker",
+            again === "started" && g.success === true && m?.teamMode === TeamMode.Squad, `${again} ${JSON.stringify(g)} ${JSON.stringify(m?.player.joined)}`);
+        check("the first lobby can start again", await startParty(a.leader, 15000) === "started");
+        const plain = await getGame(server);
+        check("plain Play still answers", plain.success === true, JSON.stringify(plain));
+
+        m?.player.leave();
+        for (const l of [a.leader, b.leader, c.leader]) l.socket.close();
+    } finally {
+        for (const pid of stopped) {
+            try {
+                process.kill(pid, "SIGCONT");
+            } catch { /* already gone */ }
+        }
+        await server.stop();
+    }
+}
+
 async function main(): Promise<void> {
     const only = process.argv.slice(2);
     const runs: [string, () => Promise<void>][] = [
@@ -740,7 +894,10 @@ async function main(): Promise<void> {
         ["lobbies", lobbies],
         ["nogame", noGame],
         ["reuse", matchesAndReuse],
-        ["limit", lobbyLimit]
+        ["limit", lobbyLimit],
+        ["guards", guards],
+        ["idle", idleSlots],
+        ["dead", deadWorkers]
     ];
     for (const [name, run] of runs) {
         if (only.length && !only.includes(name)) continue;
