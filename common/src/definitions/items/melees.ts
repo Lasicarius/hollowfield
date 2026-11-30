@@ -1273,5 +1273,48 @@ export const Melees = new InventoryItemDefinitions<MeleeDefinition>([
                 }
             }
         ]
+    },
+    // This fork's own melee weapons. Appended so existing indices do not move.
+    {
+        // A zombie's attack: both arms reach forward and both hands strike together.
+        // Only the server gives it, to zombies. The game server replaces `damage` and
+        // `cooldown` with the values in its tuning file; the ones here are the defaults.
+        idString: "zombie_claws",
+        name: "Claws",
+        defType: DefinitionType.Melee,
+        tier: Tier.D,
+        damage: 12,
+        speedMultiplier: 1,
+        obstacleMultiplier: 1,
+        iceMultiplier: 0.01,
+        radius: 1.5,
+        offset: Vec(2.5, 0),
+        cooldown: 700,
+        noDrop: true,
+        noSwap: true,
+        devItem: true,
+        killfeedFrame: "fists",
+        fists: {
+            animationDuration: 150,
+            left: Vec(55, -18),
+            right: Vec(55, 18)
+        },
+        animation: [
+            {
+                duration: 150,
+                fists: {
+                    left: Vec(80, -10),
+                    right: Vec(80, 10)
+                }
+            },
+            {
+                duration: 150,
+                fists: {
+                    left: Vec(55, -18),
+                    right: Vec(55, 18)
+                }
+            }
+        ],
+        image: undefined
     }
 ]);

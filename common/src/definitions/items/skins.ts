@@ -15,6 +15,11 @@ export interface SkinDefinition extends ItemDefinition {
     readonly hideBlood?: boolean
     readonly noSwap?: boolean
     readonly sound?: boolean
+    /**
+     * Worn only by zombies, so a client can tell a zombie by its skin (the player
+     * data has no spare bit for it). Read by no serializer; it changes no layout.
+     */
+    readonly zombie?: boolean
 }
 
 const skin = (
@@ -164,8 +169,13 @@ export const Skins = new ObjectDefinitions<SkinDefinition>([
     // Both use their own survivor_base / survivor_fist and zombie_base / zombie_fist frames.
     skin("Survivor", undefined, undefined, 0x5a5438),
     {
-        // Assigned by the server to AI zombies; players cannot pick it
+        // Assigned by the server to AI zombies; players cannot pick it, find it
+        // on a body or get it from a perk, and zombies carry no gear
         ...skin("Zombie", undefined, undefined, 0x3b3a2c),
-        hideFromLoadout: true
+        hideFromLoadout: true,
+        noDrop: true,
+        noSwap: true,
+        hideEquipment: true,
+        zombie: true
     }
 ]);
