@@ -12,11 +12,19 @@
 # platform or a load balancer). For a server that terminates TLS itself, see the
 # second configuration in docs/DEPLOY.md.
 
-worker_processes auto;
+# Two workers: NGINX only passes bytes between the players and the game
+# processes, and "auto" would start one per core of the host (dozens on a
+# shared platform host, each with its own memory).
+worker_processes 2;
 pid /tmp/nginx.pid;
 error_log /dev/stderr warn;
 
 events {
+    # Per worker. A player holds one proxied WebSocket (two connections: the
+    # player's and the one to its game process), so 2 x 4096 = 8192
+    # connections carry about 4,000 players, far above a full instance
+    # (maxGames x maxPlayersPerGame, 150 in the image), with room for page and
+    # API requests.
     worker_connections 4096;
 }
 
