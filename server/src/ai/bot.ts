@@ -516,7 +516,9 @@ export class BotAgent extends Agent {
         const gas = this.brain.game.gas;
         if (gas.state === GasState.Inactive) return undefined;
         const p = this.player;
-        const r = gas.newRadius;
+        // The last circle closes to nothing: aim for a share of the current one instead, or every
+        // bot would head for the same point and stand there until the gas ends the match
+        const r = Math.max(gas.newRadius, gas.currentRadius * Tuning.bots.zoneFloor);
         const dx = p.position.x - gas.newPosition.x;
         const dy = p.position.y - gas.newPosition.y;
         const d = Math.hypot(dx, dy);

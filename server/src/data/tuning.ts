@@ -171,6 +171,12 @@ export const DefaultTuning = {
         giveUpAfter: 5,
         /** A bot going into the zone heads for a point this fraction of the zone's radius away from its centre. */
         zoneInner: 0.45,
+        /**
+         * A bot treats the next safe zone as at least this fraction of the current circle's radius,
+         * so when the last circle closes to nothing the bots spread over what is left of it instead
+         * of all heading for its centre.
+         */
+        zoneFloor: 0.5,
         /** A bot does not open fire beyond this distance. */
         maxFiringRange: 45,
         /** A bot stops to heal below this health when nobody is shooting at it. */
