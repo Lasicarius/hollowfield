@@ -9,13 +9,14 @@
 
     It covers: a game process killed with players in it, one killed while its
     game is being built, one that stops answering (heartbeat), one that takes
-    too long to build its game, /api/health in normal running, when every slot
+    too long to build its game, the main server itself paused for longer
+    than the silence limit (its game processes must survive), /api/health in normal running, when every slot
     is full and while a game process is stuck, unhandled promise rejections in
     the main server and in a game process, and each capacity setting from the
     environment (a valid value applies, an invalid one is ignored with a
     warning). After each, the main server must still be running.
 
-    Run with: cd tests && bun src/supervisionTest.ts [config|kill|create|silent|health|rejection|limits]
+    Run with: cd tests && bun src/supervisionTest.ts [config|kill|create|silent|pause|health|rejection|limits]
     Exits non-zero if any check fails.
 */
 
@@ -605,6 +606,74 @@ async function silent(): Promise<void> {
     }
 }
 
+async function paused(): Promise<void> {
+    console.log("\nThe main server itself paused for longer than the silence limit (5 s; limit 2 s, creation limit 4 s)");
+    // A game process started while the flag file exists takes 1.5 s to build
+    // its game (it removes the flag), so a pause can fall inside a creation
+    const dir = mkdtempSync(join(tmpdir(), "supervisiontest-pause-"));
+    const flag = join(dir, "slow");
+    const preload = join(dir, "slow.ts");
+    writeFileSync(preload, [
+        "import Cluster from \"node:cluster\";",
+        "import { existsSync, rmSync } from \"node:fs\";",
+        `if (!Cluster.isPrimary && existsSync(${JSON.stringify(flag)})) {`,
+        `    rmSync(${JSON.stringify(flag)});`,
+        "    Bun.sleepSync(1500);",
+        "}",
+        ""
+    ].join("\n"));
+    const server = await startServer("pause", 18570, { maxGames: 1 }, {}, preload);
+    const players: Player[] = [];
+    const pause = async(): Promise<void> => {
+        process.kill(server.pid, "SIGSTOP");
+        await sleep(5000);
+        process.kill(server.pid, "SIGCONT");
+    };
+    try {
+        const a = await joinNewPlayer(server, "alpha");
+        if (a.player) players.push(a.player);
+        const pid = server.workerPid(0);
+        check("a player is in game 0", a.player !== undefined && pid !== undefined);
+        if (pid === undefined) return;
+
+        // The game process keeps sending heartbeats while the main server is
+        // stopped; they wait in the channel until it runs again
+        await pause();
+        await sleep(3000);
+        const kills = (from = 0): string => server.output().slice(from).match(/.*killing its process.*/g)?.join(" | ") ?? "";
+        check("after it resumes, the healthy game process is not killed",
+            kills() === "" && alive(pid) && server.workerPid(0) === pid, kills());
+        check("and its player is still connected", a.player?.closed === false);
+        check("the pause is logged as a warning", /\[WARNING\].*Game supervision ran \d+ s late/.test(server.output()));
+        check("/api/health is 200", (await health(server)).status === 200);
+        a.player?.leave();
+
+        // Paused while a game is being built: the build finishes during the
+        // pause, and its report must not be overtaken by the creation limit
+        for (const worker of server.workerPids()) process.kill(worker, "SIGKILL");
+        await until(() => server.workerPids().length === 0, 3000);
+        const seen = server.output().length;
+        writeFileSync(flag, "");
+        const asked = getGame(server, 20000);
+        // Stop the main server as soon as it has started the new game process
+        await until(() => server.workerPids().length > 0, 3000);
+        await pause();
+        const answer = await asked;
+        check("a game built during the pause is handed out, not killed for slowness",
+            answer.success === true && kills(seen) === "", `${JSON.stringify(answer)} ${kills(seen)}`);
+        const b = answer.success === true ? await joinNewPlayer(server, "bravo") : undefined;
+        if (b?.player) players.push(b.player);
+        check("and can be joined", b?.player !== undefined && !b.player.closed, JSON.stringify(b?.game));
+        check("the main server is still running", await primaryAlive(server));
+    } finally {
+        for (const p of players) p.leave();
+        try {
+            process.kill(server.pid, "SIGCONT");
+        } catch { /* already gone */ }
+        await server.stop();
+    }
+}
+
 async function healthStates(): Promise<void> {
     console.log("\n/api/health when every slot is taken");
     // One slot of one place: a single player fills the server
@@ -673,6 +742,7 @@ async function main(): Promise<void> {
         ["kill", killed],
         ["create", creation],
         ["silent", silent],
+        ["pause", paused],
         ["health", healthStates],
         ["rejection", rejections]
     ];

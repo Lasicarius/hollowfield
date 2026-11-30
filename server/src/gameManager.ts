@@ -130,6 +130,14 @@ const creationTimeoutMs = Supervision.creationTimeoutMs;
 const staleAfterMs = Math.min(Supervision.silenceMs, Supervision.heartbeatMs * 3);
 
 /**
+ * How late a supervision timer may fire before the main server is taken to
+ * have been paused (a frozen host, a long synchronous block), in milliseconds.
+ * After such a pause the game processes' messages are still waiting in their
+ * channels, and a timer that runs first would judge healthy games silent.
+ */
+const pausedAfterMs = 1000;
+
+/**
  * How long an unstarted game must have had no player, and not been handed to
  * anyone, before its slot may be rebuilt in another team mode, in milliseconds.
  * Long enough for a player who was just given the game to connect to it.
@@ -362,10 +370,20 @@ export class GameContainer {
     private _watchCreation(): void {
         clearTimeout(this._creationTimer);
         this.creatingSince = Date.now();
-        this._creationTimer = setTimeout(() => {
+        let deferred = false;
+        const check = (): void => {
             if (!this.creating || this.dead) return;
+            // Fired late: the main server was paused, and the worker's report
+            // may be waiting behind this timer. Look again once it is read.
+            const late = Date.now() - this.creatingSince - creationTimeoutMs;
+            if (late > pausedAfterMs && !deferred) {
+                deferred = true;
+                this._creationTimer = setTimeout(check, pausedAfterMs);
+                return;
+            }
             this.kill(`the game was not ready within ${creationTimeoutMs / 1000} s`);
-        }, creationTimeoutMs);
+        };
+        this._creationTimer = setTimeout(check, creationTimeoutMs);
     }
 
     /** Kills the worker if it has been silent for longer than `Supervision.silenceMs`. */
@@ -475,8 +493,21 @@ export class GameManager {
     supervise(): void {
         if (this._supervisor) return;
         const every = Math.max(100, Math.min(Supervision.heartbeatMs, 5000));
+        let lastRound = Date.now();
         this._supervisor = setInterval(() => {
             const now = Date.now();
+            const late = now - lastRound - every;
+            lastRound = now;
+            if (late > Math.max(every, pausedAfterMs)) {
+                // The main server itself did not run for a while: the game
+                // processes' heartbeats from that time are still unread. Count
+                // silence from now rather than kill every game.
+                serverWarn(`Game supervision ran ${Math.round(late / 1000)} s late (the main server was paused); silence is counted from now`);
+                for (const game of this.games) {
+                    if (game) game.lastHeard = now;
+                }
+                return;
+            }
             for (const game of this.games) {
                 try {
                     game?.checkHeartbeat(now);
