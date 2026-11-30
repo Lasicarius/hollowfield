@@ -62,7 +62,7 @@ import { autoPickup, fetchServerData, finalizeUI, resetPlayButtons, setUpUI, tea
 import { EMOTE_SLOTS, FORCE_MOBILE, LAYER_TRANSITION_DELAY, PERK_MESSAGE_FADE_TIME, PIXI_SCALE, UI_DEBUG_MODE } from "./utils/constants";
 import { throwLandingDistance } from "./utils/throwPreview";
 import { DebugRenderer } from "./utils/debugRenderer";
-import { FrameGate, PerfRecorder, UpdateGapAverage, formatFrameSummary, formatPerfDetails, gateTicker } from "./utils/frameStats";
+import { AutoResolution, FrameGate, PerfRecorder, UpdateGapAverage, formatFrameSummary, formatPerfDetails, gateTicker, qualityResolution } from "./utils/frameStats";
 import { setUpNetGraph } from "./utils/graph/netGraph";
 import { Identity } from "./utils/identity";
 import { guardBackDuringMatch, releaseBackGuard } from "./utils/backGuard";
@@ -847,9 +847,10 @@ export const Game = new (class Game {
                 preference: renderMode === "webgpu" ? "webgpu" : "webgl",
                 // Phones report a pixel ratio of up to 3 (nine times the pixels of 1); above 2 costs
                 // fill rate for no visible gain with the low-resolution sprite sheets
+                // (with touch controls: the render-quality setting, see touchResolution)
                 resolution: renderRes === "auto"
                     ? InputManager.isMobile
-                        ? Math.min(window.devicePixelRatio || 1, 2)
+                        ? this._touchResolution()
                         : (window.devicePixelRatio || 1)
                     : parseFloat(renderRes),
                 hello: true,
@@ -917,10 +918,14 @@ export const Game = new (class Game {
             // refresh, which costs battery and heat for little gain. Whole refreshes are skipped
             // (see FrameGate); Pixi's own maxFPS stays off, as it drops refreshes on 60 Hz screens.
             if (InputManager.isMobile) {
-                const gate = new FrameGate();
+                const gate = this._frameGate = new FrameGate();
                 gate.setCap(GameConsole.getBuiltInCVar("mb_max_fps"));
                 GameConsole.variables.addChangeListener("mb_max_fps", fps => gate.setCap(fps));
                 gateTicker(pixi.ticker, gate);
+
+                // A new render quality applies at once, without a reload
+                GameConsole.variables.addChangeListener("mb_render_quality", () => this._applyTouchResolution());
+                GameConsole.variables.addChangeListener("cv_renderer_res", () => this._applyTouchResolution());
             }
 
             const gameContainer = new Container({ isRenderGroup: true });
@@ -1535,6 +1540,52 @@ export const Game = new (class Game {
         marker.visible = true;
     }
 
+    private _frameGate?: FrameGate;
+    private _autoResolution?: AutoResolution;
+
+    /**
+     * The renderer's resolution with touch controls, from the render-quality setting:
+     * sharp 2, balanced 1.5, fast 1 (never above the screen's pixel ratio), or automatic,
+     * which starts sharp and steps down while frames run long (see AutoResolution).
+     * A resolution chosen in the graphics settings (other than auto) wins.
+     */
+    private _touchResolution(): number {
+        const dpr = window.devicePixelRatio || 1;
+        const quality = GameConsole.getBuiltInCVar("mb_render_quality");
+        if (quality !== "auto") return qualityResolution(quality, dpr);
+        // kept for the whole page: it never steps back up, not even in the next match
+        return (this._autoResolution ??= new AutoResolution(qualityResolution("sharp", dpr))).resolution;
+    }
+
+    private _applyTouchResolution(): void {
+        const renderRes = GameConsole.getBuiltInCVar("cv_renderer_res");
+        this._setResolution(renderRes === "auto" ? this._touchResolution() : parseFloat(renderRes));
+    }
+
+    private _setResolution(resolution: number): void {
+        const renderer = this.pixi.renderer;
+        if (!(resolution > 0) || renderer.resolution === resolution) return;
+        renderer.resize(renderer.screen.width, renderer.screen.height, resolution);
+    }
+
+    /** Automatic render quality: counts the frame just drawn, and steps down if it must. */
+    private _watchFrameTime(): void {
+        if (
+            this._frameGate === undefined
+            || GameConsole.getBuiltInCVar("cv_renderer_res") !== "auto"
+            || GameConsole.getBuiltInCVar("mb_render_quality") !== "auto"
+        ) return;
+        const auto = this._autoResolution ??= new AutoResolution(qualityResolution("sharp", window.devicePixelRatio || 1));
+        if (auto.atLowest) return;
+        const gate = this._frameGate;
+        const budget = gate.refreshInterval === undefined ? 1000 / 60 : gate.refreshInterval * gate.every;
+        const stepped = auto.addFrame(this.pixi.ticker.elapsedMS, budget, performance.now());
+        if (stepped !== undefined) {
+            console.log(`Frames ran long: render resolution lowered to ${stepped}`);
+            this._setResolution(stepped);
+        }
+    }
+
     /** How far each object's drawing reaches from its position, measured now and then. */
     private readonly _cullRadii = new WeakMap<Container, { radius: number, at: number }>();
 
@@ -1583,6 +1634,8 @@ export const Game = new (class Game {
         const delta = this.pixi.ticker.deltaMS;
 
         // elapsedMS is the real time since the last rendered frame (deltaMS is capped at 100 ms)
+        this._watchFrameTime();
+
         if (this._recordFrames) {
             this.perf.frameTimes.add(this.pixi.ticker.elapsedMS);
             this._samplePerfCounts(performance.now());

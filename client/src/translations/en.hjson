@@ -129,6 +129,12 @@
 "settings_swapped_sides_info": "Left stick aims and fires, right stick moves; weapons on the left"
 "settings_normal_sides_info": "Left stick moves, right stick aims and fires past the ring"
 "touch_reload": "Reload"
+// Phone rendering
+"settings_render_quality": "Picture quality"
+"settings_render_quality_auto": "Automatic"
+"settings_render_quality_sharp": "Sharp"
+"settings_render_quality_balanced": "Balanced"
+"settings_render_quality_fast": "Fast"
 "loadout_skins": "Skins"
 "loadout_emotes": "Emotes"
 "loadout_crosshairs": "Crosshairs"

@@ -240,6 +240,7 @@ export const CVarCasters = Object.freeze({
     mb_antialias: Casters.toBoolean,
     // frame-rate cap with touch controls, in frames per second; 0 = uncapped
     mb_max_fps: Casters.toNumber,
+    mb_render_quality: Casters.generateUnionCaster(["auto", "sharp", "balanced", "fast"]),
 
     dv_password: Casters.toString,
     dv_role: Casters.toString,
@@ -433,6 +434,8 @@ export const defaultClientCVars: SimpleCVarMapping = Object.freeze({
     mb_high_res_textures: false,
     mb_antialias: false,
     mb_max_fps: 60,
+    // render resolution with touch controls: auto steps down from 2 when frames run long
+    mb_render_quality: "auto",
 
     dv_password: "",
     dv_role: "",

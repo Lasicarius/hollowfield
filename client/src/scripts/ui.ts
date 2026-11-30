@@ -2931,6 +2931,13 @@ export async function setUpUI(): Promise<void> {
     addSliderListener("#slider-fire-distance", "mb_fire_distance");
     // each of these applies at once: the sticks and the phone HUD listen to their settings
     addSliderListener("#slider-hud-size", "mb_hud_size", value => TouchHud.setOptions({ hudSize: value }));
+
+    // Picture quality with touch controls: applies at once (see Game's touch resolution)
+    const renderQualitySelect = $<HTMLSelectElement>("#render-quality-select")[0];
+    renderQualitySelect.addEventListener("input", () => {
+        GameConsole.setBuiltInCVar("mb_render_quality", renderQualitySelect.value as "auto" | "sharp" | "balanced" | "fast");
+    });
+    renderQualitySelect.value = GameConsole.getBuiltInCVar("mb_render_quality");
     const joystickInfo = $("#mb-joystick-info");
     const updateJoystickInfo = (swap: boolean): void => {
         joystickInfo.text(translate(swap ? "settings_swapped_sides_info" : "settings_normal_sides_info"));
