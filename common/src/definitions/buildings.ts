@@ -17153,7 +17153,8 @@ export const Buildings = new ObjectDefinitions<BuildingDefinition>([
         A stone church with a cross-shaped plan: a long nave running north to south, a
         transept across its northern half, and a small tower at the south end holding the
         main door. Its walls are part of the building and cannot be broken. A single
-        stairway at the north end of the nave leads down to a bunker on the basement layer.
+        stairway in the middle of the nave, entered from the south, leads down to a bunker
+        on the basement layer that lies under the transept and the northern half of the nave.
     */
     {
         idString: "village_church",
@@ -17193,7 +17194,7 @@ export const Buildings = new ObjectDefinitions<BuildingDefinition>([
             RectangleHitbox.fromRect(3.925, 2, Vec(-7.04, 49)),
             RectangleHitbox.fromRect(3.925, 2, Vec(7.04, 49)),
             // The back lip of the stairwell, so the stairs are entered from the south only
-            RectangleHitbox.fromRect(12, 1, Vec(0, -36.7))
+            RectangleHitbox.fromRect(12, 1, Vec(0, -1.7))
         ),
         spawnHitbox: RectangleHitbox.fromRect(72, 104, Vec(0, 6)),
         ceilingHitbox: new GroupHitbox(
@@ -17208,7 +17209,7 @@ export const Buildings = new ObjectDefinitions<BuildingDefinition>([
         }],
         floorImages: [{
             key: "small_bunker_entrance_floor",
-            position: Vec(-0.05, -29),
+            position: Vec(-0.05, 6),
             scale: Vec(2.2, 2.2)
         }],
         graphics: [
@@ -17254,8 +17255,8 @@ export const Buildings = new ObjectDefinitions<BuildingDefinition>([
             { idString: "potted_plant", position: Vec(-10, -33.5) }
         ],
         subBuildings: IS_CLIENT ? undefined : [
-            { idString: "small_bunker_entrance", position: Vec(0, -29), layer: Layer.ToBasement },
-            { idString: "small_bunker_main", position: Vec(0, -54), layer: Layer.Basement }
+            { idString: "small_bunker_entrance", position: Vec(0, 6), layer: Layer.ToBasement },
+            { idString: "small_bunker_main", position: Vec(0, -19), layer: Layer.Basement }
         ]
     },
 
