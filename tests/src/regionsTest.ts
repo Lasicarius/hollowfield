@@ -485,6 +485,17 @@ async function main(): Promise<void> {
         const unparsable = await ask(eu, "dev");
         check("an id without a time is compared for equality (refused)", unparsable.mismatch === "build", JSON.stringify(unparsable));
 
+        // A refusal is logged, so a hostile build value must not flood the log or forge lines in it
+        const logBefore = eu.output().length;
+        const hostile = `${"x".repeat(6000)}\n[Server] FAKE LINE`;
+        const hostileAnswers: unknown[] = [];
+        for (let i = 0; i < 300; i++) hostileAnswers.push((await ask(eu, hostile)).mismatch);
+        await sleep(200);
+        const logGrowth = eu.output().length - logBefore;
+        check("300 refusals with a 6 KB build holding a newline: all refused, no forged line, the log grows by under 20 KB",
+            hostileAnswers.every(m => m === "build") && !/^\[Server\] FAKE LINE/m.test(eu.output()) && logGrowth < 20000,
+            `${logGrowth} bytes`);
+
         const euAddress = (await ask(eu, serverBuild)).address as string;
         const oldSocket = connect(euAddress, joinBytes({ buildId: older }), { origin: euPage });
         const oldClose = await oldSocket.closed;

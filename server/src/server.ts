@@ -165,6 +165,44 @@ function sessionEvent(text: string): AnalyticsEvent | string {
  * guesser with many addresses learns at once whether a guess was right: only a
  * long password keeps guessing hopeless.
  */
+/**
+ * Refused matchmaking requests (a client of another protocol or an older
+ * build) are logged so a rollout can be followed, but every value in them
+ * comes from the client: each is cut to what a real client sends, anything
+ * else is replaced by its length, and at most this many are logged a minute.
+ * The rest are counted and reported with the next refusal after the minute.
+ */
+const refusalsLoggedPerMinute = 20;
+const refusalLog = { windowStart: 0, logged: 0, skipped: 0 };
+
+function shownClientValue(value: string | null, maxLength: number): string {
+    if (value === null || value === "") return "-";
+    return value.length <= maxLength && isSafeAscii(value) ? value : `(unreadable, ${value.length} characters)`;
+}
+
+function logRefusedMatchmaking(verdict: string, params: URLSearchParams): void {
+    const now = Date.now();
+    if (now - refusalLog.windowStart >= 60_000) {
+        if (refusalLog.skipped > 0) {
+            serverWarn(`Refused matchmaking: ${refusalLog.skipped} more refusals in the last minute were not logged one by one`);
+        }
+        refusalLog.windowStart = now;
+        refusalLog.logged = 0;
+        refusalLog.skipped = 0;
+    }
+    if (refusalLog.logged >= refusalsLoggedPerMinute) {
+        refusalLog.skipped++;
+        return;
+    }
+    refusalLog.logged++;
+    const platform = params.get("platform");
+    serverWarn(
+        `Refused matchmaking: ${verdict} mismatch`,
+        `(client protocol ${shownClientValue(params.get("protocol"), 10)}, build ${shownClientValue(params.get("build"), BUILD_ID_MAX_LENGTH)},`,
+        `platform ${platformFromTag(platform) === undefined ? "-" : platform})`
+    );
+}
+
 const statsSecretMinLength = 20;
 
 /**
@@ -505,12 +543,7 @@ if (Cluster.isPrimary && require.main === module) {
                         versions
                     );
                     if (verdict !== "ok") {
-                        const platform = platformFromTag(searchParams.get("platform"));
-                        serverWarn(
-                            `Refused matchmaking: ${verdict} mismatch`,
-                            `(client protocol ${clientProtocol}, build ${searchParams.get("build") ?? "-"},`,
-                            `platform ${platform === undefined ? "-" : searchParams.get("platform")})`
-                        );
+                        logRefusedMatchmaking(verdict, searchParams);
                         return { success: false, reason: "update_required", mismatch: verdict, ...versions };
                     }
                 }
