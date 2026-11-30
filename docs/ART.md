@@ -173,3 +173,25 @@ New frames in this repository:
 Outside the spritesheets, the HUD gained `client/public/img/misc/zombie_icon.svg`: a white silhouette drawn for this project, the icon of the zombie-kill counter (`#zombie-kill-counter` in `client/index.html`), next to the skull of the kill counter and without alt text like its neighbours. The asset map lists only frames under `img/game/`, so it has no row for it.
 
 The `zombie` skin uses its own `zombie_base` and `zombie_fist` frames. The `zombie_claws` melee weapon has no image of its own (`image: undefined`): it is drawn as the two fists, and the kill feed shows the `fists` frame (`killfeedFrame`).
+
+### Wrecks, outskirts props and two more roofs
+
+Fifteen frames drawn by hand for this repository in the style above (no overlay version exists or is needed). Obstacles are drawn at 20 pixels per game unit; the two roofs at half size, to be placed at scale 2 like `red_house_ceiling`. None of them is upstream art, so `tests/src/restylePalette.ts` skips them without being listed in `restyleHandEdited.txt`.
+
+| Frame | File (under `obstacles/` or `buildings/`) | Size | What it is |
+| --- | --- | --- | --- |
+| `wreck_tractor` | `wreck_tractor/wreck_tractor.svg` | 440 x 260 | A broken-down farm tractor facing east: big rear wheels and rust-red fenders, seat and steering wheel, a narrow bonnet with a rusted patch and an exhaust stub, one flat front wheel. The body is about 19 x 9 units; the wheels overhang it. |
+| `wreck_tractor_residue` | `wreck_tractor/wreck_tractor_residue.svg` | 440 x 260 | Its burnt remains. |
+| `wreck_bus` | `wreck_bus/wreck_bus.svg` | 900 x 290 | A faded ochre country bus facing east, about 43 x 12.5 units: a rust-red stripe along each side, side windows with some broken out, two roof hatches and a luggage rack, a cracked windscreen, a dented front corner, dirt and moss over the back end. |
+| `wreck_bus_residue` | `wreck_bus/wreck_bus_residue.svg` | 900 x 290 | Its burnt remains, with the window frames still lying in two rows. |
+| `wreck_car_1_residue`, `wreck_car_2_residue`, `wreck_car_burnt_residue` | `wreck_car_1/`, `wreck_car_2/`, `wreck_car_burnt/` | 521.64 x 234.36, 521.64 x 279.72, 521.64 x 234.36 | Burnt remains of the three cars, the body outline of each wreck at the same place in the frame, with loose panels in the car's colour (rust, olive, grey). |
+| `wreck_van_residue` | `wreck_van/wreck_van_residue.svg` | 604.8 x 264.6 | Burnt remains of the van, cab bulkhead and pale panels. |
+| `wreck_helicopter_residue` | `wreck_helicopter/wreck_helicopter_residue.svg` | 907.2 x 642.6 | Burnt remains of the helicopter: fuselage and boom stain over its two hitbox rectangles, rotor stubs, the cockpit frame, a skid. |
+| `wreck_rotor` | `wreck_rotor/wreck_rotor.svg` | 440 x 70 | One rotor blade lying loose, bent near the tip, dark with a pale stripe and a pale tip. |
+| `wreck_tail` | `wreck_tail/wreck_tail.svg` | 360 x 150 | The torn-off tail of the helicopter: tapering olive boom with a dark ragged end, stabiliser, fin and the tail rotor beside it. |
+| `water_tower` | `water_tower/water_tower.svg` | 480 x 480 | A rust-red round tank seen from above with a pale rim, lid seams, a central hatch and rust streaks, on a square steel frame whose four legs and beams show beyond the tank; a ladder runs from the east side over the lid to the hatch. |
+| `grave_cross` | `grave_cross/grave_cross.svg` | 100 x 140 | A short pale wooden cross lying on an oval mound of dark earth. |
+| `village_house_slate_ceiling` | `buildings/village_house/village_house_slate_ceiling.svg` | 651.751 x 618.75 | The red house roof's outline in grey slate, hipped, with a chimney, missing slates, a boarded hole, a metal patch and moss. |
+| `village_house_ochre_ceiling` | `buildings/village_house/village_house_ochre_ceiling.svg` | 651.751 x 618.75 | The same outline in corrugated ochre sheet on a gable, with a steel ridge cap, a grey and a rust panel among the ochre ones, a vent, rust drips and a lifted corner. |
+
+A residue lies under players and blocks nothing, so it is drawn flat: a soot stain in the wreck's outline, broken frame rails, wheel rims lying flat, a few panels and ash, and no outlined body.
