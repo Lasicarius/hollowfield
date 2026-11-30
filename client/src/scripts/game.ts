@@ -45,7 +45,7 @@ import { PerkManager } from "./managers/perkManager";
 import { ScreenRecordManager } from "./managers/screenRecordManager";
 import { GameSound, MenuMusic, SoundManager } from "./managers/soundManager";
 import { UIManager } from "./managers/uiManager";
-import { Building } from "./objects/building";
+import { Building, CeilingCheck } from "./objects/building";
 import { Bullet } from "./objects/bullet";
 import { DeathMarker } from "./objects/deathMarker";
 import { Decal } from "./objects/decal";
@@ -1862,6 +1862,7 @@ export const Game = new (class Game {
                 dist: Number.MAX_VALUE
             };
             const detectionHitbox = new CircleHitbox(3 * player.sizeMod, player.position);
+            CeilingCheck.begin(player);
 
             let hideSecondFloor = false;
 

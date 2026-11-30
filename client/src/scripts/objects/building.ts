@@ -17,6 +17,8 @@ import { DebugRenderer } from "../utils/debugRenderer";
 import { drawGroundGraphics, SuroiSprite, toPixiCoords } from "../utils/pixi";
 import { type Tween } from "../utils/tween";
 import { GameObject } from "./gameObject";
+import type { Obstacle } from "./obstacle";
+import type { Player } from "./player";
 import { GameConsole } from "../console/gameConsole";
 
 export class Building extends GameObject.derive(ObjectCategory.Building) {
@@ -62,6 +64,16 @@ export class Building extends GameObject.derive(ObjectCategory.Building) {
 
     ceilingRaycastLines?: [Vector, Vector][];
 
+    /** The {@link CeilingCheck} round whose answer {@link ceilingVisible} still holds, if any. */
+    private _ceilingStamp = -1;
+    private _ceilingStampHitbox?: Hitbox;
+    private _ceilingStampDead = false;
+
+    /**
+     * Shows the ceiling, or fades it out when the player is inside or can see in through
+     * a gap (rays cast from the player across the ceiling, stopped by walls and obstacles).
+     * Call {@link CeilingCheck.begin} once per update before calling this for each building.
+     */
     toggleCeiling(): void {
         if (this.ceilingRaycastLines) this.ceilingRaycastLines.length = 0;
 
@@ -70,6 +82,9 @@ export class Building extends GameObject.derive(ObjectCategory.Building) {
         if (player === undefined) return;
 
         let visible = true;
+        const stamp = this._ceilingStamp;
+        // only the ray casting below sets it again
+        this._ceilingStamp = -1;
 
         if (GameConsole.getBuiltInCVar("db_hide_ceilings")) {
             visible = false;
@@ -78,16 +93,26 @@ export class Building extends GameObject.derive(ObjectCategory.Building) {
         } else if (this.ceilingHitbox.collidesWith(player.hitbox)) {
             // If the player is inside the ceiling hitbox, we know the ceiling should be hidden
             visible = false;
+        } else if (!this.ceilingHitbox.collidesWith(CeilingCheck.vision)) {
+            // Too far for any ray to reach it
+            visible = true;
+        } else if (
+            !DEBUG_CLIENT
+            && stamp === CeilingCheck.stamp(player)
+            && this._ceilingStampHitbox === this.ceilingHitbox
+            && this._ceilingStampDead === this.dead
+        ) {
+            // Nothing a ray could meet has changed since the last answer
+            visible = this.ceilingVisible;
+            this._ceilingStamp = stamp;
         } else {
             // Otherwise, we do some raycasting to check
             const visionSize = GameConstants.player.buildingVisionSize;
             const rayStart = player.position;
-            const playerHitbox = new CircleHitbox(visionSize, rayStart);
+            const playerHitbox = CeilingCheck.vision;
             const halfPi = Math.PI / 2;
-            const potentials = [
-                ...Game.objects.getCategory(ObjectCategory.Obstacle),
-                ...Game.objects.getCategory(ObjectCategory.Building)
-            ];
+            // Only what a ray of this length can meet: the obstacles and buildings touching the vision circle
+            const potentials = CeilingCheck.blockers(player);
 
             const hitboxes = this.ceilingHitbox instanceof GroupHitbox ? this.ceilingHitbox.hitboxes : [this.ceilingHitbox];
             for (const hitbox of hitboxes) {
@@ -111,15 +136,8 @@ export class Building extends GameObject.derive(ObjectCategory.Building) {
                     if (!rayCeilingIntersection) continue;
 
                     let collided = false;
-                    for (const { damageable, dead, isBuilding, definition, layer, hitbox, isObstacle } of potentials) {
-                        if (
-                            !damageable
-                            || (dead && !(isBuilding && definition.hasDamagedCeiling))
-                            || ("isWindow" in definition && definition.isWindow)
-                            || !equivLayer({ layer, definition }, player)
-                            || !hitbox?.intersectsLine(rayStart, rayCeilingIntersection)
-                            || (isObstacle && definition.noCollisions)
-                        ) continue;
+                    for (const { hitbox } of potentials) {
+                        if (!hitbox?.intersectsLine(rayStart, rayCeilingIntersection)) continue;
 
                         collided = true;
                         break;
@@ -132,6 +150,10 @@ export class Building extends GameObject.derive(ObjectCategory.Building) {
 
                 if (!visible) break;
             }
+
+            this._ceilingStamp = CeilingCheck.stamp(player);
+            this._ceilingStampHitbox = this.ceilingHitbox;
+            this._ceilingStampDead = this.dead;
         }
 
         const alpha = visible ? 1 : this.definition.ceilingHiddenAlpha ?? 0;
@@ -524,3 +546,91 @@ export class Building extends GameObject.derive(ObjectCategory.Building) {
         }
     }
 }
+
+type Blocker = Building | Obstacle;
+
+/**
+ * Work shared by every building's ceiling check in one update. The obstacles and buildings
+ * that can stop a ray are gathered once (only those touching the player's vision circle,
+ * as no ray reaches further), and a stamp tells a building whether anything a ray could
+ * meet has changed since it last cast its rays: the player's position and layer, and
+ * which blockers there are, their hitboxes and whether they are standing.
+ */
+export const CeilingCheck = new (class CeilingCheck {
+    /** The player's vision circle for building ceilings, moved to the player every update. */
+    readonly vision = new CircleHitbox(GameConstants.player.buildingVisionSize);
+
+    private _round = 0;
+    private _gathered = -1;
+    private _stamp = 0;
+    private _blockers: Blocker[] = [];
+    private _previous: Blocker[] = [];
+    private readonly _hitboxes: Array<Hitbox | undefined> = [];
+    private readonly _standing: boolean[] = [];
+    private _x = Number.NaN;
+    private _y = Number.NaN;
+    private _layer: Layer | undefined;
+
+    /** Call once per update, before the buildings' {@link Building.toggleCeiling}. */
+    begin(player: Player | undefined): void {
+        this._round++;
+        if (player !== undefined) this.vision.position = player.position;
+    }
+
+    /** The obstacles and buildings that can stop a ray this update, gathered once. */
+    blockers(player: Player): readonly Blocker[] {
+        this._gather(player);
+        return this._blockers;
+    }
+
+    /** Changes whenever anything a ray could meet has changed. */
+    stamp(player: Player): number {
+        this._gather(player);
+        return this._stamp;
+    }
+
+    private _gather(player: Player): void {
+        if (this._gathered === this._round) return;
+        this._gathered = this._round;
+
+        // the arrays are swapped and reused: nothing is allocated per update
+        const list = this._previous;
+        this._previous = this._blockers;
+        this._blockers = list;
+        list.length = 0;
+
+        const vision = this.vision;
+        const add = (object: Blocker): void => {
+            const { damageable, dead, isBuilding, definition, hitbox, isObstacle } = object;
+            if (
+                !damageable
+                || (dead && !(isBuilding && definition.hasDamagedCeiling))
+                || ("isWindow" in definition && definition.isWindow)
+                || !equivLayer({ layer: object.layer, definition }, player)
+                || (isObstacle && definition.noCollisions)
+                || hitbox === undefined
+                || !hitbox.collidesWith(vision)
+            ) return;
+            list.push(object);
+        };
+        for (const obstacle of Game.objects.getCategory(ObjectCategory.Obstacle)) add(obstacle);
+        for (const building of Game.objects.getCategory(ObjectCategory.Building)) add(building);
+
+        let changed = player.position.x !== this._x || player.position.y !== this._y || player.layer !== this._layer
+            || list.length !== this._previous.length;
+        for (let i = 0; i < list.length; i++) {
+            const object = list[i];
+            const standing = !object.dead;
+            if (!changed && (this._previous[i] !== object || this._hitboxes[i] !== object.hitbox || this._standing[i] !== standing)) {
+                changed = true;
+            }
+            this._hitboxes[i] = object.hitbox;
+            this._standing[i] = standing;
+        }
+        this._hitboxes.length = this._standing.length = list.length;
+        this._x = player.position.x;
+        this._y = player.position.y;
+        this._layer = player.layer;
+        if (changed) this._stamp++;
+    }
+})();
