@@ -583,11 +583,14 @@ class MapManagerClass {
     update(): void {
         // Hide the map while spectating in mobile
         if (InputManager.isMobile && this._visible) {
-            if (UIManager.ui.spectatingContainer.css("display") !== "none") { // class check wont work here for some reason
+            // Every frame, so no computed style is read here (that forces the page to
+            // recalculate its styles): both elements are shown and hidden only through their
+            // inline display, and neither is hidden by a stylesheet
+            if (UIManager.ui.spectatingContainer[0].style.display !== "none") {
                 this._borderContainer.hide();
                 this.container.visible = false;
             } else if (!this._expanded) {
-                this._borderContainer.show();
+                if (this._borderContainer[0].style.display === "none") this._borderContainer.show();
                 this.container.visible = true;
             }
 
