@@ -1,0 +1,41 @@
+# Checks every 10 minutes that the deployment at the repository variable
+# UPTIME_URL is up (tests/src/uptimeCheck.ts: /api/health and /build.json).
+# A failed run is e-mailed by GitHub to the account that last changed this
+# schedule. Off until UPTIME_URL is set (Settings > Secrets and variables >
+# Actions > Variables); see docs/DEPLOY.md, "Uptime check".
+
+name: Uptime
+
+on:
+  schedule:
+    - cron: "*/10 * * * *"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: uptime
+  cancel-in-progress: false
+
+jobs:
+  check:
+    name: Check
+    runs-on: ubuntu-latest
+    if: ${{ vars.UPTIME_URL != '' }}
+    timeout-minutes: 5
+
+    steps:
+      - name: Checkout Repository
+        uses: actions/checkout@v4
+        with:
+          sparse-checkout: tests/src/uptimeCheck.ts
+          sparse-checkout-cone-mode: false
+
+      - name: Install Bun
+        uses: oven-sh/setup-bun@v2
+
+      - name: Check the deployment
+        env:
+          UPTIME_URL: ${{ vars.UPTIME_URL }}
+        run: bun tests/src/uptimeCheck.ts "$UPTIME_URL"
