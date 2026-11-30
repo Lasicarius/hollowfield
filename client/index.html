@@ -501,12 +501,18 @@
           var arrived = 0;
           var mb = function (bytes) { return (bytes / 1000000).toFixed(1); };
           var entryLabel = function (bytes) { return "Loading the game · " + mb(bytes) + " of " + mb(entryTotal) + " MB"; };
-          // Body bytes and transfer time of the finished responses: the connection's speed
-          var measured = { bytes: 0, ms: 0 };
+          // Bytes and whole time (request to last byte) of the finished responses: a speed
+          // that errs low, since a small body often comes in one burst after the wait
+          // (per request), and everything finished since the page arrived (all requests together)
+          var measured = { bytes: 0, ms: 0, all: 0, lastEnd: 0 };
           var measure = function (timing) {
             var bytes = timing.encodedBodySize || timing.transferSize || 0;
-            var ms = timing.responseEnd - timing.responseStart;
+            var ms = timing.responseEnd - (timing.requestStart || timing.startTime);
             if (bytes >= 8000 && ms > 0) { measured.bytes += bytes; measured.ms += ms; }
+            if (timing.entryType === "resource") {
+              measured.all += bytes;
+              measured.lastEnd = Math.max(measured.lastEnd, timing.responseEnd);
+            }
           };
           try { measure(performance.getEntriesByType("navigation")[0]); } catch (error) { /* no timing */ }
           // The entry scripts tell nothing until they are complete. Meanwhile the bar moves
@@ -516,7 +522,8 @@
             if (measured.ms <= 0) return;
             var start = 0;
             try { start = performance.getEntriesByType("navigation")[0].responseEnd || 0; } catch (error) { /* no timing */ }
-            var guess = Math.min(arrived + 0.9 * (entryTotal - arrived), measured.bytes / measured.ms * 0.8 * (at - start));
+            var rate = Math.max(measured.bytes / measured.ms, measured.lastEnd > start ? measured.all / (measured.lastEnd - start) : 0);
+            var guess = Math.min(arrived + 0.9 * (entryTotal - arrived), rate * (at - start));
             if (guess > arrived && guess / menuTotal * 0.99 > shown) {
               show(guess / menuTotal * 0.99);
               label.textContent = entryLabel(guess);

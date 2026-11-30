@@ -785,7 +785,9 @@ class BootClass {
             }
         };
         try {
-            new PerformanceObserver(list => seen(list.getEntries())).observe({ type: "resource", buffered: true });
+            // What already arrived counts at once, so the first label is not lower than the screen's
+            seen(performance.getEntriesByType("resource"));
+            new PerformanceObserver(list => seen(list.getEntries())).observe({ type: "resource" });
         } catch {
             // No resource timing: the fonts simply do not move the bar
         }
