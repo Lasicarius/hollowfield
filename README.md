@@ -6,9 +6,9 @@ The game's name, description, colours and links are defined in one file, [`commo
 
 ## Based on Suroi
 
-This project is a fork of [Suroi](https://github.com/HasangerGames/suroi), an open-source 2D battle royale by its contributors, and like Suroi it is licensed under the [GNU General Public License v3.0](LICENSE). Art and sound credits are kept in [`client/public/img/game/credits.txt`](client/public/img/game/credits.txt) and [`client/public/audio/credits.txt`](client/public/audio/credits.txt), and the game shows a Credits dialog on its main menu.
+This project is a fork of [Suroi](https://github.com/HasangerGames/suroi), an open-source 2D battle royale by its contributors, and like Suroi it is licensed under the [GNU General Public License v3.0](LICENSE). Art and sound credits are kept in [`client/public/img/game/credits.txt`](client/public/img/game/credits.txt) and [`client/public/audio/credits.txt`](client/public/audio/credits.txt), and the game shows a Credits dialog on its main menu and a full credits page at `/credits/`.
 
-This program is a modified version of Suroi. It is based on upstream commit `0d755f36c` (version 0.30.5, 1 November 2026) and has been modified by the contributors of this repository since 30 November 2026: new branding, a restyled art set, a versioned network handshake, deployment files and documentation. Every change is in this repository's git history after that commit. Suroi is copyright its contributors; the changes are copyright theirs. The whole work is distributed under GPL-3.0, without any warranty.
+This program is a modified version of Suroi. It is based on upstream commit `0d755f36c` (version 0.30.5, 1 November 2026) and has been modified by the contributors of this repository since 30 November 2026: new branding, a restyled art set, a versioned network handshake, a village map with server-controlled zombies and bots, party lobbies with invite links, first-party anonymous analytics, phone support, deployment files and documentation. Every change is in this repository's git history after that commit. Suroi is copyright its contributors; the changes are copyright theirs. The whole work is distributed under GPL-3.0, without any warranty.
 
 ## Running it
 
