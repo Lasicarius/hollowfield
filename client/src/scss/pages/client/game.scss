@@ -423,7 +423,8 @@
         }
     }
 
-    #kill-counter {
+    #kill-counter,
+    #zombie-kill-counter {
         margin-right: 5px;
 
         @media screen and (max-width: variables.$screen_large)  {

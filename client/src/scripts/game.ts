@@ -856,6 +856,9 @@ export const Game = new (class Game {
                 ui.gameOverOverlay.hide();
                 ui.killMsgModal.hide();
                 ui.killMsgCounter.text("0");
+                UIManager.zombieKills = undefined;
+                ui.zombieKills.text("0");
+                ui.zombieKillCounter.hide();
                 ui.killFeed.html("");
                 ui.spectatingContainer.hide();
                 ui.joystickContainer.show();

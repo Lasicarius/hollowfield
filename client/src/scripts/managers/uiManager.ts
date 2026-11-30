@@ -48,6 +48,9 @@ function safeRound(value: number): number {
  */
 class UIManagerClass {
     private maxHealth = GameConstants.player.defaultHealth;
+
+    /** Zombies killed by the player shown in the HUD, or undefined in a game without zombies */
+    zombieKills: number | undefined;
     private health = GameConstants.player.defaultHealth;
 
     private maxAdrenaline = GameConstants.player.maxAdrenaline;
@@ -239,6 +242,8 @@ class UIManagerClass {
         killMsgModal: $<HTMLDivElement>("#kill-msg"),
         killMsgHeader: $<HTMLDivElement>("#kill-msg-kills"),
         killMsgCounter: $<HTMLDivElement>("#ui-kills"),
+        zombieKillCounter: $<HTMLDivElement>("#zombie-kill-counter"),
+        zombieKills: $<HTMLDivElement>("#ui-zombie-kills"),
         killMsgContainer: $<HTMLDivElement>("#kill-msg-cont"),
 
         killLeaderLeader: $<HTMLSpanElement>("#kill-leader-leader"),
@@ -535,6 +540,18 @@ class UIManagerClass {
                 ? html`<img class="badge-icon" src="./img/game/${isEmoteBadge(badge) ? "emotes" : "badges"}/${getBadgeIdString(badge)}.svg" alt="${badge.name} badge">`
                 : "";
 
+            // The game-over packet has no zombie kills; the HUD's count belongs to the
+            // player the HUD follows, which is the one this card is about in solo
+            const zombieStat = (id: number): string => (
+                this.zombieKills !== undefined && id === Game.activePlayerID
+                    ? html`
+                <div class="stat">
+                  <span class="stat-name" translation="go_zombie_kills">${translate("go_zombie_kills")}</span>
+                  <span class="stat-value">${this.zombieKills}</span>
+                </div>`
+                    : ""
+            );
+
             const card = html`
             <div class="game-over-screen">
               <h1 class="game-over-player-name" class="modal-item">${medalHTML}${name}${badgeHTML}</h1>
@@ -555,6 +572,7 @@ class UIManagerClass {
                   <span class="stat-name" translation="go_time_alive">${translate("go_time_alive")}</span>
                   <span class="stat-value">${formatDate(timeAlive)}</span>
                 </div>
+                ${zombieStat(playerID)}
               </div>
             </div>
             `;
@@ -630,8 +648,16 @@ class UIManagerClass {
             activeC4s,
             perks,
            // updatedPerks,
+            zombieKills,
             blockEmoting
         } = data;
+
+        // Only sent in games with zombies; the counter stays hidden until then
+        if (zombieKills !== undefined) {
+            this.zombieKills = zombieKills;
+            this.ui.zombieKills.text(zombieKills);
+            this.ui.zombieKillCounter.show();
+        }
 
         const sentTime = Game.seqsSent[pingSeq];
         if (sentTime !== undefined) {
@@ -1854,6 +1880,9 @@ class UIManagerClass {
         this.killLeaderCache = undefined;
         this.oldKillLeaderId = undefined;
         this.skinID = undefined;
+        this.zombieKills = undefined;
+        this.ui.zombieKills.text("0");
+        this.ui.zombieKillCounter.hide();
     }
 }
 
