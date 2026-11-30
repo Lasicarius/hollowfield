@@ -12,7 +12,7 @@ import { version } from "../../package.json";
 import { Analytics, type AnalyticsEvent } from "./analytics";
 import { GameManager } from "./gameManager";
 import { callPartyHook, CustomTeam, CustomTeamPlayer, CustomTeamPlayerContainer, type LobbyRequest, PartyHooks } from "./team";
-import { Config, Parties } from "./utils/config";
+import { Config, ConfigOverrides, ConfigProblems, Parties } from "./utils/config";
 import { logRetentionDays } from "./utils/datedLog";
 import { cleanUsername } from "./utils/misc";
 import { TuningOverrides, TuningProblems } from "./data/tuning";
@@ -218,6 +218,12 @@ declare global {
 //         .join("\n")
 // );
 
+/** Unhandled promise rejections in the primary since it started, for /api/health */
+let unhandledRejections = 0;
+
+/** When the primary started, for the uptime in /api/health */
+const startedAt = Date.now();
+
 if (Cluster.isPrimary && require.main === module) {
     //                   ^^^^^^^^^^^^^^^^^^^^^^^ only starts server if called directly from command line (not imported)
 
@@ -268,6 +274,17 @@ if (Cluster.isPrimary && require.main === module) {
                 game?.worker.kill();
             }
             process.exit(1);
+        });
+
+        // In this Bun an unhandled promise rejection ends the process with status 1
+        // unless a handler is registered; `uncaughtException` is not called for it.
+        // With this handler the process keeps running: the rejection is logged as
+        // an error and counted in /api/health. Whatever it leaves undone is caught
+        // by the game supervision (a stuck game is killed), and a primary that
+        // stops answering is restarted by the container's watchdog.
+        process.on("unhandledRejection", reason => {
+            unhandledRejections++;
+            serverError("An unhandled promise rejection occurred. Details:", reason);
         });
 
         setInterval(() => {
@@ -495,6 +512,27 @@ if (Cluster.isPrimary && require.main === module) {
                 recordEvent(event);
                 return { success: true };
             }),
+            // Liveness for the container's watchdog and an outside uptime check:
+            // 200 while matchmaking can hand out or create a game, 503 when it
+            // cannot. Counts only, never player data; any origin, never cached.
+            "/api/health": () => {
+                const headers = { "Cache-Control": "no-store", "X-Robots-Tag": "noindex" };
+                try {
+                    const { canHandOut, reason, games } = gameManager.health();
+                    return Response.json({
+                        ok: canHandOut,
+                        reason,
+                        build: Net.versionInfo().clientBuildId ?? null,
+                        protocol: GameConstants.protocolVersion,
+                        uptime: Math.round((Date.now() - startedAt) / 1000),
+                        games,
+                        unhandledRejections
+                    }, { status: canHandOut ? 200 : 503, headers });
+                } catch (e) {
+                    serverError("The health check failed:", e);
+                    return Response.json({ ok: false, reason: "error" }, { status: 503, headers });
+                }
+            },
             "/api/stats": statsRoute(false),
             "/api/stats.json": statsRoute(true),
             "/team": async(req, res) => {
@@ -648,10 +686,14 @@ if (Cluster.isPrimary && require.main === module) {
             : `Analytics: recording to ${analyticsPath}, kept ${logRetentionDays()} days`
     );
     serverLog(`Stats page: ${statsSecret === undefined ? "off (STATS_SECRET is not set)" : "on, at /api/stats"}`);
+    if (ConfigOverrides.length) serverLog(`Settings from the environment: ${ConfigOverrides.join(", ")}`);
+    for (const problem of ConfigProblems) serverWarn(`Setting ignored (${problem})`);
+    serverLog(`Capacity: ${Config.maxGames} games of up to ${Config.maxPlayersPerGame} participants`);
     if (TuningOverrides.length) serverLog(`Tuning overrides: ${TuningOverrides.join(", ")}`);
     for (const problem of TuningProblems) serverWarn(`Tuning override ignored (${problem})`);
     serverLog("Press Ctrl+C to exit.");
 
+    gameManager.supervise();
     gameManager.newGame(gameManager.teamMode.current, 0).catch((e: unknown) => {
         serverError("Could not create the first game. Details:", e);
     });

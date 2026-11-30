@@ -7,10 +7,10 @@ import type { AnalyticsEvent } from "./analytics";
 import { Game, tooMuchTrafficReason, unreadableReason } from "./game";
 import { PlayerSocketData } from "./objects/player";
 import { resetTeams } from "./server";
-import { Config } from "./utils/config";
+import { Config, Supervision } from "./utils/config";
 import { modeFromMap } from "./utils/misc";
 import { isOriginAllowed } from "./utils/net";
-import { getIP, getPunishment, isWorkerEvent, parseRole, RateLimiter, serverLog, serverWarn, StaticOrSwitched, Switcher } from "./utils/serverHelpers";
+import { getIP, getPunishment, isWorkerEvent, parseRole, RateLimiter, serverError, serverLog, serverWarn, StaticOrSwitched, Switcher } from "./utils/serverHelpers";
 
 export enum WorkerMessages {
     /** No longer sent: each game's mode now travels with `NewGame`. Kept so the numbers below do not move. */
@@ -64,6 +64,16 @@ function isStoppedMessage(message: unknown): boolean {
     return typeof message === "object" && message !== null && (message as { type?: unknown }).type === stoppedMessage.type;
 }
 
+/**
+ * Sent by every game process every `Supervision.heartbeatMs`, from a timer of
+ * its own: a process whose event loop is stuck stops sending it.
+ */
+const heartbeatMessage = { type: "heartbeat" } as const;
+
+function isHeartbeat(message: unknown): boolean {
+    return typeof message === "object" && message !== null && (message as { type?: unknown }).type === heartbeatMessage.type;
+}
+
 export interface GameData {
     /** Participants alive: real players and bots, never zombies */
     aliveCount: number
@@ -108,9 +118,16 @@ export interface FindGameOptions {
 /**
  * How long a game being built may take to report itself joinable, in
  * milliseconds. A worker that has not done so by then is stopped, and callers
- * waiting for it are told there is no game.
+ * waiting for it are told there is no game. `GAME_CREATION_TIMEOUT_MS`.
  */
-const creationTimeoutMs = 30000;
+const creationTimeoutMs = Supervision.creationTimeoutMs;
+
+/**
+ * A game whose process has not been heard from for this long is not handed to
+ * new players (it may be stuck), in milliseconds: three missed heartbeats, or
+ * the silence limit if that is shorter.
+ */
+const staleAfterMs = Math.min(Supervision.silenceMs, Supervision.heartbeatMs * 3);
 
 /**
  * How long an unstarted game must have had no player, and not been handed to
@@ -152,6 +169,27 @@ export const frameBurst = framesPerSecond * 60;
 /** Messages whose handling fails on one socket before it is closed */
 const maxMessageErrors = 5;
 
+/** What `GameManager.health` reports */
+export interface GameHealth {
+    /** Whether a call to matchmaking now would get a game (one joinable, being built, or a free slot) */
+    readonly canHandOut: boolean
+    /**
+     * Why not: `full` when every slot holds a live game nobody can join,
+     * `stalled` when a game process is silent, being killed, or overdue
+     */
+    readonly reason?: "full" | "stalled"
+    readonly games: {
+        /** Slots (`maxGames`) */
+        readonly max: number
+        /** Games whose match is not over, joinable or not */
+        readonly running: number
+        /** Games of the matchmaking mode a player can join now */
+        readonly joinable: number
+        /** Games being built */
+        readonly creating: number
+    }
+}
+
 export class GameContainer {
     readonly worker: Worker;
 
@@ -177,6 +215,18 @@ export class GameContainer {
 
     /** When the game was last handed to a caller or last had a player (`Date.now()`) */
     lastBusy = Date.now();
+
+    /** When the worker last sent anything, a heartbeat or a status report (`Date.now()`) */
+    lastHeard = Date.now();
+
+    /** When the game now being built was asked for (`Date.now()`) */
+    creatingSince = Date.now();
+
+    /** Set once the worker has been killed for silence or a slow creation, so it is killed once */
+    killed = false;
+
+    /** Whether the worker has been heard from recently enough to be handed new players */
+    get fresh(): boolean { return Date.now() - this.lastHeard <= staleAfterMs; }
 
     private _creationTimer?: ReturnType<typeof setTimeout>;
 
@@ -212,6 +262,9 @@ export class GameContainer {
             map: gameManager.map.current,
             mapScaleRange: gameManager.mapScaleRange
         }).on("message", (message: unknown): void => {
+            this.lastHeard = Date.now();
+            if (isHeartbeat(message)) return;
+
             if (isStoppedMessage(message)) {
                 for (const resolve of this._stopWaiters) resolve();
                 this._stopWaiters.length = 0;
@@ -264,8 +317,24 @@ export class GameContainer {
             for (const resolve of this.promiseCallbacks) resolve(undefined);
             this.promiseCallbacks.length = 0;
         }).on("error", (e: Error): void => {
+            // Typically a message sent just as the worker died; its exit follows
             serverWarn(`Game ${id} worker error:`, e);
         });
+    }
+
+    /**
+     * Ends the worker at once (`SIGKILL`), for one that is stuck. Its exit then
+     * frees the slot and answers anyone waiting for it.
+     */
+    kill(why: string): void {
+        if (this.dead || this.killed) return;
+        this.killed = true;
+        serverError(`Game ${this.id}: ${why}; killing its process`);
+        try {
+            this.worker.kill("SIGKILL");
+        } catch (e) {
+            serverWarn(`Game ${this.id}: could not kill its process:`, e);
+        }
     }
 
     private _mismatched = false;
@@ -292,11 +361,20 @@ export class GameContainer {
     /** Stops a worker that takes too long to build its game (its exit then frees the slot). */
     private _watchCreation(): void {
         clearTimeout(this._creationTimer);
+        this.creatingSince = Date.now();
         this._creationTimer = setTimeout(() => {
             if (!this.creating || this.dead) return;
-            serverWarn(`Game ${this.id} was not ready within ${creationTimeoutMs / 1000} s; stopping its worker`);
-            this.worker.kill("SIGKILL");
+            this.kill(`the game was not ready within ${creationTimeoutMs / 1000} s`);
         }, creationTimeoutMs);
+    }
+
+    /** Kills the worker if it has been silent for longer than `Supervision.silenceMs`. */
+    checkHeartbeat(now = Date.now()): void {
+        if (this.dead || this.killed) return;
+        const silent = now - this.lastHeard;
+        if (silent > Supervision.silenceMs) {
+            this.kill(`no word from its process for ${Math.round(silent / 1000)} s`);
+        }
     }
 
     /**
@@ -305,6 +383,7 @@ export class GameContainer {
      */
     get idle(): boolean {
         return !this.dead
+            && !this.killed
             && !this.creating
             && !this.over
             && !this.started
@@ -329,7 +408,9 @@ export class GameContainer {
     }
 
     sendMessage(message: WorkerMessage): void {
-        if (this.dead) return;
+        // Nothing is sent to a process that has died or is being killed: in this
+        // Bun a send to a closed channel raises an `error` event
+        if (this.dead || this.killed || this.worker.isDead()) return;
         try {
             this.worker.send(message);
         } catch (e) {
@@ -382,6 +463,72 @@ export class GameManager {
     mode: ModeName;
     nextMode?: ModeName;
     mapScaleRange = -1;
+
+    /** Checks every game process's heartbeat; started by `supervise` */
+    private _supervisor?: ReturnType<typeof setInterval>;
+
+    /**
+     * Starts watching the game processes: one silent for longer than
+     * `Supervision.silenceMs` is killed, and its slot freed by its exit. Called
+     * once by the primary.
+     */
+    supervise(): void {
+        if (this._supervisor) return;
+        const every = Math.max(100, Math.min(Supervision.heartbeatMs, 5000));
+        this._supervisor = setInterval(() => {
+            const now = Date.now();
+            for (const game of this.games) {
+                try {
+                    game?.checkHeartbeat(now);
+                } catch (e) {
+                    serverError(`Checking game ${game?.id} failed:`, e);
+                }
+            }
+        }, every);
+    }
+
+    /**
+     * Whether matchmaking can hand out a game of the matchmaking mode now, or
+     * create one: what `GET /api/health` reports. Counts only, no player data.
+     */
+    health(): GameHealth {
+        const now = Date.now();
+        const mode = this.teamMode.current;
+        const maxPlayers = Config.maxPlayersPerGame ?? Infinity;
+        const maxGames = Config.maxGames;
+        let running = 0;
+        let joinable = 0;
+        let creating = 0;
+        let freeSlot = false;
+        let stuck = false;
+
+        for (let i = 0; i < maxGames; i++) {
+            const game = this.games[i];
+            if (!game || game.dead) {
+                freeSlot = true;
+                continue;
+            }
+            const silent = now - game.lastHeard > staleAfterMs;
+            if (game.killed || silent) stuck = true;
+            if (game.creating) {
+                creating++;
+                if (now - game.creatingSince > creationTimeoutMs) stuck = true;
+                else if (game.teamMode === mode && !game.killed) freeSlot = true; // its callers will get it
+                continue;
+            }
+            if (!game.over) running++;
+            if (game.killed || silent) continue;
+            if (game.over || game.idle) freeSlot = true;
+            else if (game.teamMode === mode && game.allowJoin && game.aliveCount + 1 <= maxPlayers) joinable++;
+        }
+
+        const canHandOut = joinable > 0 || freeSlot;
+        return {
+            canHandOut,
+            reason: canHandOut ? undefined : stuck ? "stalled" : "full",
+            games: { max: maxGames, running, joinable, creating }
+        };
+    }
 
     constructor() {
         const stringToTeamMode = (teamMode: string): TeamMode => {
@@ -442,6 +589,8 @@ export class GameManager {
         const eligibleGames = this.games.filter((g?: GameContainer): g is GameContainer =>
             g !== undefined
             && !g.dead
+            && !g.killed
+            && g.fresh
             && !g.creating
             && g.teamMode === teamMode
             && g.allowJoin
@@ -482,7 +631,7 @@ export class GameManager {
                         "runtime:", game?.started ? `${Math.round((Date.now() - game.startedTime) / 1000)}s` : "-",
                         "aliveCount:", game?.aliveCount ?? "-"
                     );
-                    if (!game || (game.over && !game.creating)) {
+                    if (!game || (game.over && !game.creating && !game.killed)) {
                         id = i;
                         break;
                     }
@@ -509,7 +658,7 @@ export class GameManager {
             const game = this.games[id];
             if (!game) {
                 this._creating.set(teamMode, this.games[id] = new GameContainer(id, this, teamMode, resolve));
-            } else if ((game.over && !game.creating) || game.idle) {
+            } else if ((game.over && !game.creating && !game.killed) || game.idle) {
                 game.promiseCallbacks.push(resolve);
                 game.rebuild(teamMode);
                 this._creating.set(teamMode, game);
@@ -571,6 +720,22 @@ if (!Cluster.isPrimary) {
         // TODO Gracefully shut down the game
     });
 
+    // In this Bun an unhandled promise rejection ends the process unless a
+    // handler is registered (the `uncaughtException` handler is not called for
+    // it). A rejection is most often one failed write or request: log it and
+    // keep the match going rather than end it for every player in it.
+    process.on("unhandledRejection", reason => {
+        game.error("An unhandled promise rejection occurred. Details:", reason);
+    });
+
+    // Tells the primary this process is alive, from a timer of its own: a stuck
+    // event loop stops it, and the primary then kills the process
+    setInterval(() => {
+        try {
+            process.send?.(heartbeatMessage);
+        } catch { /* the primary is gone; this process ends with it */ }
+    }, Supervision.heartbeatMs);
+
     process.on("message", (message: WorkerMessage) => {
         switch (message.type) {
             case WorkerMessages.UpdateTeamMode: {
@@ -592,7 +757,14 @@ if (!Cluster.isPrimary) {
                 teamMode = message.teamMode ?? teamMode;
                 partyPlaces = new Map();
                 game.kill();
-                game = new Game(id, teamMode, map, mapOptions);
+                try {
+                    game = new Game(id, teamMode, map, mapOptions);
+                } catch (e) {
+                    // A game that cannot be built leaves nothing to serve: exit, so
+                    // the primary frees the slot and answers its callers at once
+                    game.error("The new game could not be built. Details:", e);
+                    process.exit(1);
+                }
                 reportTeamMode(game);
                 game.setGameData({ allowJoin: true });
                 break;
