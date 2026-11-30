@@ -35,7 +35,9 @@ export const Brand = {
      * DOMAIN, not filled in yet: the public host name of the released game, for
      * example "play.example.com", without "https://" and without a path. Used for
      * the canonical link of every page, and to tell the released site from a test
-     * deployment: while empty, every page asks search engines not to index it.
+     * deployment: every page is built asking search engines not to index it, and
+     * the deployment removes that request only when its public address is on
+     * this host. While empty, no deployment can be indexed.
      */
     domain: "",
 

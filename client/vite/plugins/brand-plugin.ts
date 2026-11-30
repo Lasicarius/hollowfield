@@ -10,8 +10,10 @@ import { Brand, pageDescription, unfilledBrandSettings } from "../../../common/s
  * - Writes the description and share-preview tags of every page. Addresses in
  *   them start with the token `__PUBLIC_URL__`, which the deployment replaces
  *   with its public address when it starts, so one build serves any host.
- *   The canonical link is written only when `Brand.domain` is set; while it is
- *   empty every page asks search engines not to index it.
+ *   Every page asks search engines not to index it (`ROBOTS_NOINDEX_TAG`). Only
+ *   the deployment knows whether it is the released site, so it removes that
+ *   tag when it starts, and only when the host of its public address is
+ *   `Brand.domain`. The canonical link is written only when `Brand.domain` is set.
  * - Prints, on every build, the brand settings that are still empty.
  * - Generates `manifest.json` at build time and serves it in dev.
  *
@@ -25,6 +27,14 @@ const ICON_DIR = "img/brand";
 
 /** Replaced with the public address (scheme and host, no trailing slash) when the deployment starts. */
 export const PUBLIC_URL_TOKEN = "__PUBLIC_URL__";
+
+/**
+ * Written into every page exactly like this. A deployment whose public host is
+ * `Brand.domain` deletes this exact text from the HTML when it starts; every
+ * other deployment (staging, tests, a fork) keeps it, so only the released
+ * site can be indexed.
+ */
+export const ROBOTS_NOINDEX_TAG = "<meta name=\"robots\" content=\"noindex\">";
 
 /** The share-preview image: written by `generate-page-images.ts`, committed, 1200 x 630. */
 export const SHARE_IMAGE = { path: `${ICON_DIR}/share.png`, width: 1200, height: 630 } as const;
@@ -135,10 +145,10 @@ export function pageMetaTags(pagePath: string, title: string, publicUrl = PUBLIC
     ];
     if (domain !== "") {
         tags.push({ tag: "link", attrs: { rel: "canonical", href: `https://${domain}${directory}` }, injectTo: "head" });
-    } else {
-        // Without a released domain every deployment is a test one
-        tags.push(meta({ name: "robots", content: "noindex" }));
     }
+    // Always: one build serves staging and the released site, and only the
+    // deployment can tell them apart (see `ROBOTS_NOINDEX_TAG`)
+    tags.push(meta({ name: "robots", content: "noindex" }));
     return tags;
 }
 
@@ -148,7 +158,7 @@ export function unfilledSettingsLine(): string {
     if (unfilled.length === 0) return "Brand settings: all filled in.";
     const effects: string[] = [];
     if (unfilled.includes("POSITIONING_LINE")) effects.push("pages use the default description");
-    if (unfilled.includes("DOMAIN")) effects.push("no canonical link and every page asks not to be indexed");
+    if (unfilled.includes("DOMAIN")) effects.push("no canonical link, and no deployment can be indexed");
     if (unfilled.includes("DISCORD_URL")) effects.push("no Discord button unless config.js sets discordUrl");
     if (unfilled.includes("CONTACT")) effects.push("the privacy and terms pages say a contact address will be published");
     return `Brand settings not filled in yet (common/src/brand.ts): ${unfilled.join(", ")}. Until then: ${effects.join("; ")}.`;

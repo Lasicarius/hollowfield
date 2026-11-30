@@ -241,6 +241,19 @@ async function checkPages(mainPage: Reply): Promise<void> {
         check("the preview image exists and is 1200 by 630", false, "no absolute og:image to fetch");
     }
 
+    // Only the released host may be indexed; the deployment removes the build's
+    // noindex tag there and nowhere else
+    const domain = Brand.domain.trim().replace(/^https?:\/\//, "").replace(/\/+$/, "");
+    const released = domain !== "" && new URL(base).host === domain;
+    const wrongIndexing = [...texts]
+        .filter(([, text]) => metaContents(text, "robots").some(content => /noindex/i.test(content)) === released)
+        .map(([path]) => path);
+    check(
+        released ? "the released site's pages may be indexed" : "pages off the released domain ask not to be indexed",
+        wrongIndexing.length === 0,
+        wrongIndexing.length > 0 ? `wrong on ${wrongIndexing.join(", ")}` : ""
+    );
+
     const favicon = await get("/favicon.ico");
     check("favicon.ico is served", favicon.status === 200, `status ${favicon.status}`);
     const menuBackground = await get("/img/backgrounds/menu.jpg");
