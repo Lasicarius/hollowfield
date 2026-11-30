@@ -148,6 +148,8 @@ export class BotAgent extends Agent {
     task = BotTask.None;
     /** The obstacle the bot is punching at this decision (a loot container or something in its way); for tests. */
     hitting?: Obstacle;
+    /** Fist attacks held back because someone else stood in the swing; for tests. */
+    swingsHeld = 0;
 
     // ---- fighting
     enemy?: Player;
@@ -199,6 +201,8 @@ export class BotAgent extends Agent {
 
     /** The weapon slot asked for in this decision (-1: none yet); a later request in the same decision is ignored. */
     private _requested = -1;
+    /** The participant this decision's fist attack is meant for, if any (others must not be in the swing). */
+    private _punching?: Player;
     /** Where this bot is (a building or none) at this decision, for what it can see. */
     private _here?: Place;
     private _now = 0;
@@ -221,9 +225,18 @@ export class BotAgent extends Agent {
         this.brawler = Math.random() < B.brawlChance;
     }
 
-    /** Someone hurt this bot: it fights back for a while if it can see them. */
-    hitBy(attacker: Player, now: number): void {
+    /**
+     * Someone hurt this bot: it fights back for a while if it can see them. A punch from a bot
+     * that was swinging at something else (a crate, a zombie) is not taken as a challenge:
+     * fists are answered only when they come from a real player or from a bot that is
+     * fighting this one.
+     */
+    hitBy(attacker: Player, now: number, byFists = false): void {
         if (attacker === this.player) return;
+        if (byFists && attacker.isBot) {
+            const other = this.brain.bots.get(attacker);
+            if (other === undefined || other.enemy !== this.player || other.task !== BotTask.Fight) return;
+        }
         this._attacker = attacker;
         this._attackerUntil = now + Tuning.bots.hitMemory * 1000;
     }
@@ -234,6 +247,7 @@ export class BotAgent extends Agent {
         const B = Tuning.bots;
         this._requested = -1;
         this.hitting = undefined;
+        this._punching = undefined;
         this._now = now;
 
         const enemy = this._perceive(now);
@@ -297,8 +311,51 @@ export class BotAgent extends Agent {
             this.follower.replan();
         }
 
+        // Never swing fists while someone other than the one being fought is in reach of them
+        if (move.attack && p.inventory.activeWeaponIndex === 2 && !this._swingClear(move.rotation ?? move.angle ?? p.rotation)) {
+            move.attack = false;
+            this.swingsHeld++;
+        }
+
         this._watchProgress(now);
         this.send(move.angle, move.attack, move.rotation, move.distance);
+    }
+
+    /** Drops the bot's claim on its container (see `AiPlugin.claimContainer`) when it is removed. */
+    override dispose(): void {
+        this._setContainer(undefined);
+        super.dispose();
+    }
+
+    private _setContainer(o: Obstacle | undefined): void {
+        const old = this._container;
+        if (old === o) return;
+        if (old !== undefined) this.brain.releaseContainer(old, this);
+        this._container = o;
+        if (o !== undefined) this.brain.claimContainer(o, this);
+    }
+
+    /**
+     * Whether a fist swing turned to `rotation` would touch no participant but the one being
+     * fought (`_punching`): the engine's melee hitbox, widened by `bots.swingClearance` for
+     * whoever walks into it before the next decision. Zombies do not count.
+     */
+    private _swingClear(rotation: number): boolean {
+        const p = this.player;
+        const melee = p.inventory.weapons[2]?.definition;
+        const def = melee?.defType === DefinitionType.Melee ? melee as MeleeDefinition : fistsDefinition;
+        const stance = this._stance;
+        stance.position.x = p.position.x;
+        stance.position.y = p.position.y;
+        stance.rotation = rotation;
+        stance.sizeMod = p.sizeMod;
+        const swing = getMeleeHitbox(stance as unknown as Player, def);
+        swing.radius += Tuning.bots.swingClearance;
+        for (const object of this.brain.game.grid.intersectsHitbox(swing, p.layer)) {
+            if (!object.isPlayer || object === p || object.dead || object.isZombie || object === this._punching) continue;
+            if (object.hitbox.collidesWith(swing)) return false;
+        }
+        return true;
     }
 
     /**
@@ -617,6 +674,7 @@ export class BotAgent extends Agent {
         this._equip(2);
         const unarmed = enemy.isZombie || !enemy.activeItem.isGun;
         if (unarmed && d < B.fistRange) {
+            this._punching = enemy;
             move.angle = toward;
             move.rotation = toward;
             move.attack = d < 5;
@@ -771,7 +829,7 @@ export class BotAgent extends Agent {
         const range2 = B.lootRange * B.lootRange;
 
         if (this._loot !== undefined && (this._loot.dead || this._want(this._loot) === 0)) this._loot = undefined;
-        if (this._container?.dead) this._container = undefined;
+        if (this._container?.dead) this._setContainer(undefined);
 
         // Nearest wanted and visible loot; a few line of sight checks at most
         let best: Loot | undefined;
@@ -815,6 +873,8 @@ export class BotAgent extends Agent {
         let cd = range2;
         for (const o of brain.containers) {
             if (o.dead || o.layer !== p.layer || this._ignored(o, now)) continue;
+            // Another bot is on its way to it or breaking it: two at one crate punch each other
+            if (brain.claimedByOther(o, this)) continue;
             const d = (o.position.x - px) ** 2 + (o.position.y - py) ** 2;
             if (d >= cd) continue;
             const inside = o.parentBuilding !== undefined && place !== undefined && o.parentBuilding === place.building;
@@ -823,7 +883,7 @@ export class BotAgent extends Agent {
             cd = d;
         }
         if (container !== undefined) {
-            this._container = container;
+            this._setContainer(container);
             this._containerHealth = container.health;
             this._containerSince = now;
         }
@@ -943,7 +1003,7 @@ export class BotAgent extends Agent {
         const p = this.player;
         const o = this._container as Obstacle;
         if (o.dead) {
-            this._container = undefined;
+            this._setContainer(undefined);
             // What fell out is looked for at once
             this._nextScan = now;
             return undefined;
@@ -953,7 +1013,7 @@ export class BotAgent extends Agent {
             this._containerSince = now;
         } else if (now - this._containerSince > Tuning.ai.breakWaitTime * 1000 * 3) {
             this._forget(o, now, 60);
-            this._container = undefined;
+            this._setContainer(undefined);
             return undefined;
         }
         // Face the nearest point of it, and punch only once the fist reaches it from here
@@ -964,7 +1024,7 @@ export class BotAgent extends Agent {
             if (!this._stillHurting(o, now)) {
                 // Punching it does nothing (something else takes the blows): leave it
                 this._forget(o, now, 60);
-                this._container = undefined;
+                this._setContainer(undefined);
                 return undefined;
             }
             this._equip(2);
@@ -977,7 +1037,7 @@ export class BotAgent extends Agent {
         const step = this.step(now);
         if (step.unreachable) {
             this._forget(o, now, 60);
-            this._container = undefined;
+            this._setContainer(undefined);
         }
         // Where the path ends short of reach, keep walking straight at it
         this._move.angle = step.arrived ? face : step.angle;
@@ -1107,7 +1167,7 @@ export class BotAgent extends Agent {
         if (now - this._watchAt < Tuning.bots.giveUpAfter * 1000) return;
         this._watchAt = now;
         if (this._loot !== undefined) { this._forget(this._loot, now, 30); this._loot = undefined; }
-        if (this._container !== undefined) { this._forget(this._container, now, 60); this._container = undefined; }
+        if (this._container !== undefined) { this._forget(this._container, now, 60); this._setContainer(undefined); }
         if (this._place !== undefined && this.task === BotTask.Explore) { this._forget(this._place, now, 60); this._place = undefined; this._looking = false; }
         this._zonePoint = undefined;
         this._wanderPoint = undefined;

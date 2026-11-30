@@ -44,9 +44,9 @@ export const DefaultTuning = {
         /** Speed while shambling about with nothing to chase. */
         idleSpeed: 0.3,
         /** Damage of one claw hit, before the victim's armour. */
-        hitDamage: 12,
+        hitDamage: 8,
         /** Time between two hits by the same zombie. */
-        hitCooldown: 0.7,
+        hitCooldown: 0.9,
         /** A player this close and in plain sight is chased. */
         sightRange: 20,
         /** A chase is given up after this long without seeing the player. */
@@ -143,6 +143,11 @@ export const DefaultTuning = {
          * within `hitMemory`.
          */
         sightIntoBuildings: 10,
+        /**
+         * A bot holds back a fist swing while another participant (not the one it is fighting) is
+         * within this many units of the fist's reach, so a crowd at a crate does not punch itself.
+         */
+        swingClearance: 1.5,
         /** Seconds a bot keeps punching a loot container or an obstacle in its way whose health does not go down before it gives up on it. */
         hitGiveUp: 2,
         /** A bot reloads an empty gun when no enemy is closer than this many units; otherwise it backs off first. */

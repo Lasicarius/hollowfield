@@ -1,4 +1,5 @@
 import { GameConstants, Layer, ObjectCategory } from "@common/constants";
+import { DefinitionType } from "@common/utils/objectDefinitions";
 import { randomFloat } from "@common/utils/random";
 import { Tuning } from "../data/tuning";
 import { type Game } from "../game";
@@ -154,11 +155,13 @@ export class AiPlugin extends GamePlugin {
             this._shotCount++;
         });
 
-        this.on("player_did_piercing_damaged", ({ player, source }) => {
+        this.on("player_did_piercing_damaged", ({ player, source, weaponUsed }) => {
             if (player.socket !== undefined || player.isZombie) return;
             const bot = this.bots.get(player);
             if (bot !== undefined && typeof source === "object" && source !== null && "isPlayer" in source && source.isPlayer) {
-                bot.hitBy(source as Player, this.game.now);
+                // A melee weapon (bots only ever have fists): see `BotAgent.hitBy`
+                const byFists = weaponUsed !== undefined && "definition" in weaponUsed && weaponUsed.definition.defType === DefinitionType.Melee;
+                bot.hitBy(source as Player, this.game.now, byFists);
             }
         });
 
@@ -192,6 +195,31 @@ export class AiPlugin extends GamePlugin {
         this.bots.set(player, agent);
         this._agents.push(agent);
         return agent;
+    }
+
+    /** Loot containers a bot is heading for or breaking, and that bot. */
+    private readonly _claims = new Map<Obstacle, BotAgent>();
+
+    /** How many containers are claimed; for tests. */
+    get claimCount(): number { return this._claims.size; }
+
+    claimContainer(o: Obstacle, bot: BotAgent): void {
+        this._claims.set(o, bot);
+    }
+
+    releaseContainer(o: Obstacle, bot: BotAgent): void {
+        if (this._claims.get(o) === bot) this._claims.delete(o);
+    }
+
+    /** Whether another living bot has claimed this container. */
+    claimedByOther(o: Obstacle, bot: BotAgent): boolean {
+        const owner = this._claims.get(o);
+        if (owner === undefined || owner === bot) return false;
+        if (owner.player.dead || owner.player.disconnected) {
+            this._claims.delete(o);
+            return false;
+        }
+        return true;
     }
 
     agentOf(player: Player): Agent | undefined {
@@ -562,6 +590,7 @@ export class AiPlugin extends GamePlugin {
         this._nav = undefined;
         this._places = undefined;
         this._containers = undefined;
+        this._claims.clear();
         this._usedNames.clear();
         this._botsAdded = 0;
         // Someone arrived while the lobby was being emptied: they get a fresh fill
