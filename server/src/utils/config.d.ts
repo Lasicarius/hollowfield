@@ -253,9 +253,22 @@ export interface ConfigSchema {
     duration: number;
   };
   /**
-   * Limits the number of custom teams that can be created simultaneously by any one IP address.
+   * Limits the number of party lobbies (custom teams) that one IP address may have open at the same time. Joining someone else's lobby does not count.
    */
   maxCustomTeams?: number;
+  /**
+   * Party lobbies (the /team route). When set, players can open a lobby, invite friends with its code, and start a game of their own in which the party plays as one team. Matchmaking for plain Play keeps using "teamMode". Absent means party lobbies are off.
+   */
+  parties?: {
+    /**
+     * The team mode of the games parties are sent to.
+     */
+    teamMode: "duo" | "squad";
+    /**
+     * The largest number of players in one lobby. At most the team size of "teamMode" (2 for duo, 4 for squad).
+     */
+    maxSize: number;
+  };
   /**
    * List of regexes to test usernames against. If a player's username matches one of the regexes in this array, it will be replaced with the default username.
    */

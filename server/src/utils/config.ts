@@ -1,3 +1,4 @@
+import { TeamMode } from "@common/constants";
 import { existsSync, readFileSync, writeFileSync } from "fs";
 import { resolve } from "path";
 import type { ConfigSchema } from "./config.d";
@@ -35,3 +36,15 @@ export const Config: ConfigSchema = {
     ...(Number.isInteger(envPort) && envPort > 0 ? { port: envPort } : {}),
     ...(envMap ? { map: envMap } : {})
 };
+
+/**
+ * Party lobbies as the server uses them, or undefined when "parties" is not set.
+ * The lobby size never exceeds the team size of the games parties are sent to.
+ */
+export const Parties: { readonly teamMode: TeamMode, readonly maxSize: number } | undefined = (() => {
+    const parties = Config.parties;
+    if (!parties) return undefined;
+    const teamMode = parties.teamMode === "duo" ? TeamMode.Duo : TeamMode.Squad;
+    const maxSize = Math.max(1, Math.min(Math.floor(parties.maxSize) || 1, teamMode as number));
+    return { teamMode, maxSize };
+})();

@@ -10,6 +10,8 @@
     "ipHeader": "X-Real-IP",
     "maxSimultaneousConnections": 64,
     "maxJoinAttempts": { "count": 80, "duration": 10000 },
+    "parties": { "teamMode": "squad", "maxSize": 4 },
+    "maxCustomTeams": 3,
     "matchLog": "/data/matches.jsonl",
     "roles": {}
 }
