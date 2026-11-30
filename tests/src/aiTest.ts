@@ -243,7 +243,7 @@ function check(name: string, ok: boolean, detail = ""): void {
 const fmt = (n: number, d = 1): string => n.toFixed(d);
 
 async function child(): Promise<void> {
-    const { GameConstants, InputActions, Layer, TeamMode } = await import("../../common/src/constants");
+    const { GameConstants, InputActions, Layer, ObjectCategory, TeamMode } = await import("../../common/src/constants");
     const { Platform } = await import("../../common/src/handshake");
     const { Skins } = await import("../../common/src/definitions/items/skins");
     const { PacketType } = await import("../../common/src/packets/packet");
@@ -1224,12 +1224,21 @@ async function child(): Promise<void> {
                 arm(b, 0, "aks74u", true, 60);
                 arm(b, 1, "m16a2", true, 60);
                 b.inventory.setActiveWeaponIndex(0);
-                game.addLoot(Loots.fromString("g19"), Vec(152.5, 200), Layer.Ground, { pushVel: 0, jitterSpawn: false });
+                // The decoy lies just short of the gun it wants: when the bot is in reach of that
+                // gun, the decoy is nearer and the loot action would take it
+                game.addLoot(Loots.fromString("g19"), Vec(155.5, 200), Layer.Ground, { pushVel: 0, jitterSpawn: false });
                 game.addLoot(Loots.fromString("acr"), Vec(157, 200), Layer.Ground, { pushVel: 0, jitterSpawn: false });
                 brain.adoptBot(b);
-                run(4);
+                // Every gun it held on the way: taking the decoy and then swapping it for the gun
+                // wanted still ends with the right guns
+                const held = new Set<string>();
+                for (let i = 0; i < 160; i++) {
+                    run(0.025);
+                    for (const id of guns(b).split(",")) held.add(id);
+                }
                 const g = guns(b);
-                check("swapping guns, with a worse gun lying nearer: it takes the one it went for", g.includes("acr") && !g.includes("g19"), `guns ${g}`);
+                check("swapping guns, with a worse gun lying nearer: it takes the one it went for, and never the other", g.includes("acr") && !held.has("g19"),
+                    `guns ${g}; held on the way ${[...held].join(",")}`);
                 endGame(game);
             }
 
@@ -1251,13 +1260,22 @@ async function child(): Promise<void> {
                 brain.adoptBot(b);
                 let tookAt: number | undefined;
                 const t0 = game.now;
+                const before = guns(b).split(",");
                 for (let i = 0; i < 40 && tookAt === undefined; i++) {
                     run(0.1);
                     if (guns(b).includes("acr")) tookAt = (game.now - t0) / 1000;
                 }
+                // Ammunition for the gun it dropped: that gun, lying at its feet, is now the best one
+                // to have, and only the memory of having just dropped it keeps the bot from going back
+                const droppedId = before.find(id => !guns(b).split(",").includes(id));
+                const { Guns } = await import("../../common/src/definitions/items/guns");
+                if (droppedId !== undefined) b.inventory.items.setItem(Guns.fromString(droppedId).ammoType, 30);
+                const lying = (): boolean => [...game.grid.pool.getCategory(ObjectCategory.Loot)].some(l => !l.dead && l.definition.idString === droppedId);
+                const lyingBefore = lying();
                 run(6);
-                check("two guns without ammunition, a gun with other ammunition beside it: it picks up the gun, and does not swap it back", tookAt !== undefined && guns(b).includes("acr"),
-                    `took it after ${fmt(tookAt ?? NaN)} s; guns 6 s later ${guns(b)}`);
+                check("two guns without ammunition, a gun with other ammunition beside it: it picks up the gun, and does not swap it back, even given ammunition for the one it dropped",
+                    tookAt !== undefined && guns(b).includes("acr") && droppedId !== undefined && lyingBefore && lying(),
+                    `took it after ${fmt(tookAt ?? NaN)} s, dropped ${droppedId ?? "nothing"}; guns 6 s later ${guns(b)}, the dropped gun ${lying() ? "still lying there" : "gone"}`);
                 endGame(game);
             }
             break;
