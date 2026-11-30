@@ -236,6 +236,8 @@ export class CustomTeam {
             this._game = undefined;
             return undefined;
         }
+        // Handed to a member who is about to connect: not idle
+        container.lastBusy = Date.now();
         return container.id;
     }
 
@@ -375,6 +377,9 @@ export class CustomTeam {
         }
 
         this._game = { container, generation: container.generation };
+        // The game lets in this many members with the party's code, and no more:
+        // one kicked before the start, or anyone else holding the code, is refused
+        container.admitParty(this.id, this.players.length);
         this._publishMessage({ type: CustomTeamMessages.Started });
     }
 

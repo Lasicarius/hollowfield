@@ -15,7 +15,9 @@ export enum WorkerMessages {
     UpdateTeamMode,
     UpdateMap,
     UpdateMapOptions,
-    NewGame
+    NewGame,
+    /** Lets a party into the worker's current game: how many of its members may join it */
+    PartyPlaces
 }
 
 export type WorkerMessage =
@@ -35,6 +37,13 @@ export type WorkerMessage =
         readonly type: WorkerMessages.NewGame
         /** Team mode of the game to build in the slot */
         readonly teamMode: TeamMode
+    }
+    | {
+        readonly type: WorkerMessages.PartyPlaces
+        /** The party's lobby code, which its members send as `teamID` */
+        readonly teamID: string
+        /** Members the party had when it was sent to this game */
+        readonly places: number
     };
 
 export interface GameData {
@@ -65,6 +74,20 @@ export interface FindGameOptions {
     readonly room?: number
 }
 
+/**
+ * How long a game being built may take to report itself joinable, in
+ * milliseconds. A worker that has not done so by then is stopped, and callers
+ * waiting for it are told there is no game.
+ */
+const creationTimeoutMs = 30000;
+
+/**
+ * How long an unstarted game must have had no player, and not been handed to
+ * anyone, before its slot may be rebuilt in another team mode, in milliseconds.
+ * Long enough for a player who was just given the game to connect to it.
+ */
+export const idleSlotReuseMs = 15000;
+
 export class GameContainer {
     readonly worker: Worker;
 
@@ -84,6 +107,14 @@ export class GameContainer {
 
     /** Counts the games built in this slot, so a remembered game is not mistaken for a later one */
     generation = 0;
+
+    /** Set once the worker process has exited; the slot is then free for a new worker */
+    dead = false;
+
+    /** When the game was last handed to a caller or last had a player (`Date.now()`) */
+    lastBusy = Date.now();
+
+    private _creationTimer?: ReturnType<typeof setTimeout>;
 
     get aliveCount(): number { return this._data.aliveCount; }
     get realPlayerCount(): number { return this._data.realPlayerCount; }
@@ -110,6 +141,7 @@ export class GameContainer {
             teamMode
         };
         this.promiseCallbacks.push(resolve);
+        this._watchCreation();
         this.worker = Cluster.fork({
             id,
             teamMode,
@@ -117,6 +149,7 @@ export class GameContainer {
             mapScaleRange: gameManager.mapScaleRange
         }).on("message", (data: Partial<WorkerReport>): void => {
             this._data = { ...this._data, ...data };
+            if (this._data.realPlayerCount > 0) this.lastBusy = Date.now();
 
             if (data.teamMode !== undefined && data.teamMode !== this.teamMode) {
                 serverWarn(`Game ${id} reports team mode ${data.teamMode}, but ${this.teamMode} was asked for`);
@@ -126,6 +159,8 @@ export class GameContainer {
 
             if (data.allowJoin === true && this.creating) { // This means the game was just created
                 this.creating = false;
+                clearTimeout(this._creationTimer);
+                this.lastBusy = Date.now();
                 gameManager.finishedCreating(this);
                 // A caller must never get a game of a mode it did not ask for
                 const game = this._mismatched ? undefined : this;
@@ -133,10 +168,46 @@ export class GameContainer {
                 for (const resolve of this.promiseCallbacks) resolve(game);
                 this.promiseCallbacks.length = 0;
             }
+        }).on("exit", (code: number | null, signal: string | null): void => {
+            // A worker that dies, while building a game or during a match, must
+            // not hold its slot or leave anyone waiting: the slot gets a new
+            // worker when a game is next needed
+            this.dead = true;
+            this.creating = false;
+            clearTimeout(this._creationTimer);
+            serverWarn(`Game ${id} worker exited (${signal ?? `code ${code}`})`);
+            gameManager.workerExited(this);
+            for (const resolve of this.promiseCallbacks) resolve(undefined);
+            this.promiseCallbacks.length = 0;
+        }).on("error", (e: Error): void => {
+            serverWarn(`Game ${id} worker error:`, e);
         });
     }
 
     private _mismatched = false;
+
+    /** Stops a worker that takes too long to build its game (its exit then frees the slot). */
+    private _watchCreation(): void {
+        clearTimeout(this._creationTimer);
+        this._creationTimer = setTimeout(() => {
+            if (!this.creating || this.dead) return;
+            serverWarn(`Game ${this.id} was not ready within ${creationTimeoutMs / 1000} s; stopping its worker`);
+            this.worker.kill("SIGKILL");
+        }, creationTimeoutMs);
+    }
+
+    /**
+     * Whether the slot holds a game nobody uses that may be rebuilt in another
+     * mode: not started, no player, and not handed to anyone for a while.
+     */
+    get idle(): boolean {
+        return !this.dead
+            && !this.creating
+            && !this.over
+            && !this.started
+            && this.realPlayerCount === 0
+            && Date.now() - this.lastBusy >= idleSlotReuseMs;
+    }
 
     /** Builds a new game of the given mode in this slot, whose last game is over. */
     rebuild(teamMode: TeamMode): void {
@@ -144,11 +215,23 @@ export class GameContainer {
         this.creating = true;
         this.generation++;
         this._mismatched = false;
+        this.lastBusy = Date.now();
+        this._watchCreation();
         this.sendMessage({ type: WorkerMessages.NewGame, teamMode });
     }
 
+    /** Lets up to `places` players with the party code `teamID` into the current game. */
+    admitParty(teamID: string, places: number): void {
+        this.sendMessage({ type: WorkerMessages.PartyPlaces, teamID, places });
+    }
+
     sendMessage(message: WorkerMessage): void {
-        this.worker.send(message);
+        if (this.dead) return;
+        try {
+            this.worker.send(message);
+        } catch (e) {
+            serverWarn(`Could not send a message to game ${this.id}:`, e);
+        }
     }
 }
 
@@ -171,6 +254,12 @@ export class GameManager {
         for (const [mode, creating] of this._creating) {
             if (creating === game) this._creating.delete(mode);
         }
+    }
+
+    /** Called by a container whose worker has exited: frees its slot. */
+    workerExited(game: GameContainer): void {
+        this.finishedCreating(game);
+        if (this.games[game.id] === game) this.games[game.id] = undefined;
     }
 
     /** Real players in games that are not over. Bots and zombies are not counted; `findGame` counts bots as capacity. */
@@ -242,6 +331,7 @@ export class GameManager {
 
         const eligibleGames = this.games.filter((g?: GameContainer): g is GameContainer =>
             g !== undefined
+            && !g.dead
             && !g.creating
             && g.teamMode === teamMode
             && g.allowJoin
@@ -249,11 +339,11 @@ export class GameManager {
             && !(options.unstarted && g.started)
         );
 
-        return (
-            eligibleGames.length
-                ? pickRandomInArray(eligibleGames)
-                : await this.newGame(teamMode)
-        )?.id;
+        const game = eligibleGames.length
+            ? pickRandomInArray(eligibleGames)
+            : await this.newGame(teamMode);
+        if (game) game.lastBusy = Date.now();
+        return game?.id;
     }
 
     /**
@@ -287,6 +377,17 @@ export class GameManager {
                         break;
                     }
                 }
+                // No slot is free: take one whose unstarted game nobody has used for
+                // a while, so an idle game of one mode cannot keep the other out
+                if (id === undefined) {
+                    for (let i = 0; i < maxGames; i++) {
+                        if (this.games[i]?.idle) {
+                            id = i;
+                            serverLog(`Game ${i} is unstarted and unused; rebuilding it`);
+                            break;
+                        }
+                    }
+                }
                 if (id === undefined) {
                     serverWarn("Unable to create new game, no slots left");
                     resolve(undefined);
@@ -298,7 +399,7 @@ export class GameManager {
             const game = this.games[id];
             if (!game) {
                 this._creating.set(teamMode, this.games[id] = new GameContainer(id, this, teamMode, resolve));
-            } else if (game.over && !game.creating) {
+            } else if ((game.over && !game.creating) || game.idle) {
                 game.promiseCallbacks.push(resolve);
                 game.rebuild(teamMode);
                 this._creating.set(teamMode, game);
@@ -342,6 +443,18 @@ if (!Cluster.isPrimary) {
     let game = new Game(id, teamMode, map, mapOptions);
     reportTeamMode(game);
 
+    /**
+     * Parties the primary has sent to the current game, by lobby code: how many
+     * members may join (the party's size when it started) and how many have.
+     * In a team game a join with a code goes onto that party's team, so only a
+     * code the primary sent here is accepted, and only while fewer players with
+     * it are connected than the party had members. A socket that closes gives
+     * its place back, so a member whose connection dropped can come back.
+     */
+    interface PartyPlaces { allowed: number, admitted: number }
+    let partyPlaces = new Map<string, PartyPlaces>();
+    const placeTaken = new WeakMap<PlayerSocketData, PartyPlaces>();
+
     process.on("uncaughtException", e => {
         game.error("An unhandled error occurred. Details:", e);
         game.kill();
@@ -367,10 +480,18 @@ if (!Cluster.isPrimary) {
                 // Each game is built in the mode the primary asks for: one
                 // process serves a solo match, then perhaps a party's squad match
                 teamMode = message.teamMode ?? teamMode;
+                partyPlaces = new Map();
                 game.kill();
                 game = new Game(id, teamMode, map, mapOptions);
                 reportTeamMode(game);
                 game.setGameData({ allowJoin: true });
+                break;
+            }
+            case WorkerMessages.PartyPlaces: {
+                if (typeof message.teamID !== "string" || !Number.isInteger(message.places)) break;
+                const places = partyPlaces.get(message.teamID);
+                if (places) places.allowed = Math.max(places.allowed, message.places);
+                else partyPlaces.set(message.teamID, { allowed: message.places, admitted: 0 });
                 break;
             }
         }
@@ -420,20 +541,40 @@ if (!Cluster.isPrimary) {
                     return new Response("403 Forbidden");
                 }
 
+                // A party's code only counts in a team game, for that party's
+                // members: a code this game was not given, or one whose places are
+                // all taken (a kicked member, a stranger holding the code), is refused
+                let teamID = searchParams.get("teamID") || undefined;
+                let places: PartyPlaces | undefined;
+                if (teamID !== undefined) {
+                    if (game.teamMode === TeamMode.Solo) {
+                        teamID = undefined;
+                    } else {
+                        places = partyPlaces.get(teamID);
+                        if (!places || places.admitted >= places.allowed) {
+                            return new Response("403 Forbidden", { status: 403 });
+                        }
+                        places.admitted++;
+                    }
+                }
+
                 const { role, isDev, nameColor } = parseRole(searchParams);
-                res.upgrade(req, {
-                    data: {
-                        ip,
-                        teamID: searchParams.get("teamID") ?? undefined,
-                        autoFill: Boolean(searchParams.get("autoFill")),
-                        noName: punishment?.message === "noname",
-                        role,
-                        isDev,
-                        nameColor,
-                        lobbyClearing: searchParams.get("lobbyClearing") === "true",
-                        weaponPreset: searchParams.get("weaponPreset") ?? ""
-                    } satisfies PlayerSocketData
-                });
+                const socketData = {
+                    ip,
+                    teamID,
+                    autoFill: Boolean(searchParams.get("autoFill")),
+                    noName: punishment?.message === "noname",
+                    role,
+                    isDev,
+                    nameColor,
+                    lobbyClearing: searchParams.get("lobbyClearing") === "true",
+                    weaponPreset: searchParams.get("weaponPreset") ?? ""
+                } satisfies PlayerSocketData;
+                if (places) placeTaken.set(socketData, places);
+                if (!res.upgrade(req, { data: socketData }) && places) {
+                    places.admitted--;
+                    placeTaken.delete(socketData);
+                }
             }
         },
         websocket: {
@@ -456,6 +597,12 @@ if (!Cluster.isPrimary) {
 
             close(socket: Bun.ServerWebSocket<PlayerSocketData>) {
                 const { player, ip } = socket.data;
+
+                const places = placeTaken.get(socket.data);
+                if (places) {
+                    places.admitted = Math.max(0, places.admitted - 1);
+                    placeTaken.delete(socket.data);
+                }
 
                 if (player) game.removePlayer(player);
                 if (ip) simultaneousConnections?.decrement(ip);
