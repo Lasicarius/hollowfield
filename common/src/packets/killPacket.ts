@@ -73,7 +73,9 @@ export const KillPacket = new Packet<KillData>(PacketType.Kill, {
             stream.writeObjectId(data.creditedId);
         }
 
-        if (hasAttackerId || hasCreditedId) {
+        // The decoder reads the kills byte only with an attacker or a credited
+        // player other than the victim (credit state 10), so nothing else writes it
+        if (hasAttackerId || (hasCreditedId && !victimIsCreditedId)) {
             stream.writeUint8(data.kills ?? 0);
         }
 

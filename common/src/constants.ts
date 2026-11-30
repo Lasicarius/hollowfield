@@ -18,7 +18,10 @@ export const GameConstants = {
     //         five wrecked vehicles appended to Obstacles; village_church,
     //         village_streets and village_fields appended to Buildings; optional
     //         zombieKills in the update packet's player data
-    protocolVersion: 1002,
+    //   1003: the kill packet no longer writes a kills byte its decoder skips
+    //         (a self-downed player who dies with no attacker); the server's
+    //         byte stream changed, the layout the decoder reads did not
+    protocolVersion: 1003,
     tps: 40,
     gridSize: 32,
     maxPosition: 1924,

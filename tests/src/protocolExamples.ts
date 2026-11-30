@@ -422,9 +422,10 @@ function decodeOne<T>(buffer: ArrayBuffer, type: PacketType): T {
 }
 
 // ---------------------------------------------------------------------------
-// 8. Hazard: Kill packet whose credited player is the victim and no attacker
-//    (a player who downed themselves and then bled out). serialize writes a
-//    kills byte that deserialize does not read.
+// 8. Kill packet whose credited player is the victim and no attacker (a player
+//    who downed themselves and then bled out). Before protocol 1003 serialize
+//    wrote a kills byte here that deserialize does not read; now it writes none,
+//    so the packet after it decodes from the right offset.
 // ---------------------------------------------------------------------------
 {
     const kill = KillPacket.create({
@@ -436,11 +437,10 @@ function decodeOne<T>(buffer: ArrayBuffer, type: PacketType): T {
     });
     const follower = SpectatePacket.create({ spectateAction: SpectateActions.SpectateNext });
     const buf = encode(kill, follower);
-    dump("Hazard: Kill packet with creditedId = victimId and no attackerId, followed by a Spectate packet", buf, [
+    dump("Kill packet with creditedId = victimId and no attackerId, followed by a Spectate packet", buf, [
         ["packet type: PacketType.Kill (5) - 1 = 4", 1],
         ["kfData (uint16): source BleedOut (6) | killed << 5 | downed << 6 | credited bits 01 << 7", 2],
-        ["victimId = 42", 2],
-        ["kills = 0, written because creditedId is defined; NOT read by deserialize", 1],
+        ["victimId = 42 (no kills byte: no attacker and no other credited player)", 2],
         ["packet type: Spectate - 1 = 8", 1],
         ["spectateAction = SpectateNext (2)", 1]
     ]);
@@ -448,18 +448,12 @@ function decodeOne<T>(buffer: ArrayBuffer, type: PacketType): T {
     const first = decoded.deserialize() as unknown as KillData;
     assert.equal(first.creditedId, 42);
     assert.equal(first.kills, undefined);
-    const indexAfterKill = decoded.stream.index;
-    assert.equal(indexAfterKill, 5, "the decoder stops one byte early");
-    // The stray 0x00 is read as a packet type byte: Packets[0] is GameOverPacket,
-    // which reads rank = 0x08 and a teammate array of length 2 past the end of the buffer.
-    let error: unknown;
-    try {
-        decoded.deserialize();
-    } catch (e) {
-        error = e;
-    }
-    assert.ok(error instanceof RangeError, "the misaligned remainder throws");
-    console.log(`decoded: the Kill packet is 6 bytes but the decoder stops at offset ${indexAfterKill}; the stray byte 0x00 is taken as a GameOver packet and decoding throws ${(error as Error).name}: ${(error as Error).message}`);
+    assert.equal(decoded.stream.index, 5, "the kill packet ends where the decoder stops");
+    const second = decoded.deserialize() as unknown as SpectateData;
+    assert.equal(second.type, PacketType.Spectate);
+    assert.equal(second.spectateAction, SpectateActions.SpectateNext);
+    assert.equal(decoded.deserialize(), undefined, "nothing is left over");
+    console.log("decoded: the Kill packet is 5 bytes and the Spectate packet after it decodes intact");
 }
 
 console.log("\nAll examples round-tripped through the real deserializers.");
