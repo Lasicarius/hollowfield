@@ -245,7 +245,7 @@ async function reportSession(invited: boolean, apiUrl: string): Promise<void> {
 /** Where the automatic choice and its time are kept between visits. */
 const REGION_MEMORY_KEY = "region-choice";
 
-/** How long the menu waits for the other regions' details before it shows, in ms. */
+/** How long the menu waits for the details of the region it would start in, in ms. */
 const REGION_DETAILS_WAIT = 1500;
 
 /** The session is reported to the region in use at the latest this long after the list arrived, in ms. */
@@ -527,23 +527,28 @@ export async function fetchServerData(): Promise<"ok" | "failed" | "update"> {
     for (const region of listed) {
         const apiUrl = region.apiUrl.trim().replace(/\/+$/, "");
         const checkPunishments = region.id === manualRegion;
-        let answer: Promise<ServerInfoResponse | undefined>;
+        // The region whose server gave the list is in at once: the menu can show it
         if (region.id === defaultRegionID) {
-            answer = Promise.resolve(bootstrap.info);
-        } else {
-            // Asked already as a fallback address: that answer is used, and a failed one is asked once more
-            const asked = checkPunishments ? undefined : answers.get(apiUrl);
-            answer = (asked ?? askServerInfo(apiUrl, attemptTimeouts[0], checkPunishments))
-                .then(info => info ?? askServerInfo(apiUrl, attemptTimeouts[1], checkPunishments));
+            regionAnswered[region.id] = Promise.resolve(acceptRegion(region, bootstrap.info));
+            continue;
         }
-        regionAnswered[region.id] = answer.then(info => acceptRegion(region, info));
+        // Asked already as a fallback address: that answer is used, and a failed one is asked once more
+        const asked = checkPunishments ? undefined : answers.get(apiUrl);
+        regionAnswered[region.id] = (asked ?? askServerInfo(apiUrl, attemptTimeouts[0], checkPunishments))
+            .then(info => info ?? askServerInfo(apiUrl, attemptTimeouts[1], checkPunishments))
+            .then(info => acceptRegion(region, info));
     }
 
-    // The menu waits a moment for the other regions, then shows with what it has
-    await Promise.race([
-        Promise.all(Object.values(regionAnswered)),
-        new Promise(resolve => setTimeout(resolve, REGION_DETAILS_WAIT))
-    ]);
+    // The menu waits a moment for a region it would start in (an invite's, the player's
+    // pick, the one remembered), never for the others: a region that is down costs nothing
+    const startIn = [visitInviteRegion, manualRegion, rememberedRegion?.region]
+        .filter((id): id is string => id !== undefined && id !== "" && id !== defaultRegionID && regionAnswered[id] !== undefined);
+    if (startIn.length > 0) {
+        await Promise.race([
+            Promise.all(startIn.map(id => regionAnswered[id])),
+            new Promise(resolve => setTimeout(resolve, REGION_DETAILS_WAIT))
+        ]);
+    }
 
     const pad = (n: number): string | number => n < 10 ? `0${n}` : n;
     const setTimeString = (elem: JQuery, millis: number): void => {
