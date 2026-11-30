@@ -1375,6 +1375,8 @@ export const Game = new (class Game {
                 summary: () => this.perf.summary(),
                 recorder: this.perf,
                 game: this,
+                ui: UIManager,
+                sound: () => SoundManager.decodedAudio(),
                 resolution: () => this.pixi.renderer.resolution
             };
         }
@@ -1586,6 +1588,14 @@ export const Game = new (class Game {
         }
     }
 
+    private static readonly _culledCategories: ReadonlySet<ObjectCategory> = new Set([
+        ObjectCategory.Obstacle,
+        ObjectCategory.Building,
+        ObjectCategory.Loot,
+        ObjectCategory.Decal,
+        ObjectCategory.DeathMarker
+    ]);
+
     /** How far each object's drawing reaches from its position, measured now and then. */
     private readonly _cullRadii = new WeakMap<Container, { radius: number, at: number }>();
 
@@ -1593,8 +1603,13 @@ export const Game = new (class Game {
      * Objects outside the view are not drawn. The server sends a square around the player
      * but a phone held sideways shows well under half of it from top to bottom. Each of an
      * object's containers is compared with the view by its position and how far its drawing
-     * reaches (its bounds, measured again every two seconds, with a margin); the player's
-     * own character is always drawn.
+     * reaches (its bounds, measured again every few seconds, with a margin).
+     *
+     * Only objects that stay where they are (obstacles, buildings, loot, decals, death
+     * markers: most of what is drawn) are culled. Each change of a container's culled state
+     * makes the renderer rebuild its list of what to draw, so things that move all the time
+     * (players, zombies, throwables) would cost more to cull than to draw; these only change
+     * state when the camera moves.
      */
     private _cullOffScreen(): void {
         const camera = CameraManager.container;
@@ -1608,13 +1623,14 @@ export const Game = new (class Game {
         const active = this.activePlayer;
 
         for (const object of this.objects) {
+            if (!Game._culledCategories.has(object.type)) continue;
             for (const container of object.containers) {
                 if (object === active || container.destroyed) {
                     container.culled = false;
                     continue;
                 }
                 let measured = this._cullRadii.get(container);
-                if (measured === undefined || now - measured.at > 2000) {
+                if (measured === undefined || now - measured.at > 5000) {
                     const bounds = container.getLocalBounds();
                     const reach = Math.max(Math.abs(bounds.minX), Math.abs(bounds.maxX), Math.abs(bounds.minY), Math.abs(bounds.maxY))
                         * Math.SQRT2 * Math.max(Math.abs(container.scale.x), Math.abs(container.scale.y));
