@@ -1646,18 +1646,58 @@ async function child(): Promise<void> {
                     agents.push(brain.adoptBot(b));
                 }
                 let brokenAt: number | undefined;
-                let claimsMax = 0;
+                // Bots going for the crate (or punching it) at once: the claims allow one. (The
+                // number of claims cannot show this: there is one claim per container.)
+                let atOnce = 0;
+                const goers = new Set<unknown>();
                 const t0 = game.now;
                 for (let i = 0; i < 300; i++) {
                     run(0.1);
-                    claimsMax = Math.max(claimsMax, brain.claimCount);
+                    const now = agents.filter(a => (a as unknown as { _container?: unknown })._container === crate || a.hitting === crate);
+                    atOnce = Math.max(atOnce, now.length);
+                    for (const a of now) goers.add(a);
                     if (brokenAt === undefined && crate.dead) brokenAt = (game.now - t0) / 1000;
                 }
                 const hurt = fistDamage(record, bots);
                 // This shows the claims at work (one bot at the crate at a time), not the swing rule
-                check(`brawlChance ${Tuning.bots.brawlChance}: four unarmed bots at one crate take turns (one claim at a time), hurt nobody with their fists in 30 s, and the crate is broken`,
-                    hurt === 0 && brokenAt !== undefined && claimsMax === 1,
-                    `${fmt(hurt, 0)} fist damage between them, crate broken after ${fmt(brokenAt ?? NaN)} s, at most ${claimsMax} claim(s) at once, ${agents.reduce((n, a) => n + a.swingsHeld, 0)} swings held back`);
+                check(`brawlChance ${Tuning.bots.brawlChance}: four unarmed bots at one crate take turns (one at a time), hurt nobody with their fists in 30 s, and the crate is broken`,
+                    hurt === 0 && brokenAt !== undefined && atOnce === 1,
+                    `${fmt(hurt, 0)} fist damage between them, crate broken after ${fmt(brokenAt ?? NaN)} s, at most ${atOnce} bot(s) going for it at once (${goers.size} in all), ${agents.reduce((n, a) => n + a.swingsHeld, 0)} swings held back`);
+                endGame(game);
+            }
+
+            // The same crowd without the claims (as at an obstacle in the way or a zombie, where there
+            // are none): the swing rule alone must keep them from hitting each other
+            {
+                const game = newGame(121, "lootTest");
+                quiet(() => game.pluginManager.loadPlugin(AiPlugin));
+                const brain = brainOf(game);
+                (brain as unknown as { claimedByOther: () => boolean }).claimedByOther = () => false;
+                const record = listen(game);
+                const C = Vec(150, 180);
+                const crate = game.map.generateObstacle("regular_crate", C, { rotation: 0, layer: Layer.Ground, scale: 1 });
+                if (crate === undefined) throw new Error("could not place the crate");
+                const h = addRealPlayer(game, "Watcher");
+                teleport(h, Vec(150, 230));
+                record.protect.add(h);
+                const bots = new Set<PlayerT>();
+                const agents: ReturnType<typeof brain.adoptBot>[] = [];
+                for (let i = 0; i < 4; i++) {
+                    const a = i * Math.PI / 2;
+                    const b = quiet(() => spawnBot(game, `Crowd ${i}`, { position: Vec(C.x + Math.cos(a) * 9, C.y + Math.sin(a) * 9), layer: Layer.Ground }));
+                    if (b === undefined) throw new Error("could not create a bot");
+                    bots.add(b);
+                    agents.push(brain.adoptBot(b));
+                }
+                let atOnce = 0;
+                for (let i = 0; i < 120 && !crate.dead; i++) {
+                    run(0.025);
+                    atOnce = Math.max(atOnce, agents.filter(a => a.hitting === crate).length);
+                }
+                const hurt = fistDamage(record, bots);
+                check("the same four without claims, punching the crate side by side: they still hurt nobody with their fists",
+                    hurt === 0 && atOnce >= 2,
+                    `${fmt(hurt, 0)} fist damage between them, up to ${atOnce} punching it at once, crate ${crate.dead ? "broken" : "whole"}, ${agents.reduce((n, a) => n + a.swingsHeld, 0)} swings held back`);
                 endGame(game);
             }
 
