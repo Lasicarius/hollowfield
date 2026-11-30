@@ -13,7 +13,7 @@
 */
 
 import { WebSocket } from "ws";
-import { Brand } from "../../common/src/brand";
+import { Brand, unfilledBrandSettings } from "../../common/src/brand";
 import { GameConstants } from "../../common/src/constants";
 import { Skins } from "../../common/src/definitions/items/skins";
 import { DisconnectCode, Platform, platformTag } from "../../common/src/handshake";
@@ -190,6 +190,90 @@ interface GetGame {
     mode?: string
 }
 
+/** The content of every `<meta>` with this name or property. */
+function metaContents(html: string, key: string): string[] {
+    const contents: string[] = [];
+    for (const [tag] of html.matchAll(/<meta\b[^>]*>/g)) {
+        const named = new RegExp(`\\s(?:name|property)="${key.replace(/[.:]/g, "\\$&")}"`).test(tag);
+        const content = /\scontent="([^"]*)"/.exec(tag)?.[1];
+        if (named && content !== undefined) contents.push(content.replace(/&amp;/g, "&"));
+    }
+    return contents;
+}
+
+/** The domain of the game the genre is known by, which must not appear outside licence and credit files. */
+const FORBIDDEN_NAME = /surviv\.io/i;
+
+/**
+ * The static pages, the share preview of the main page, and the built files a
+ * browser loads: none of them may carry the forbidden name.
+ */
+async function checkPages(mainPage: Reply): Promise<void> {
+    const pages = ["/credits/", "/privacy/", "/terms/", "/rules/", "/news/"];
+    const texts = new Map<string, string>([["/", mainPage.text]]);
+    for (const path of pages) {
+        const reply = await get(path);
+        texts.set(path, reply.text);
+        check(
+            `${path} answers and carries the game's name`,
+            reply.status === 200 && reply.text.includes(`<title>${Brand.name}`),
+            `status ${reply.status}`
+        );
+        const config = /<script[^>]+src="([^"]*config\.js)"/.exec(reply.text)?.[1] ?? "";
+        check(`${path} loads the runtime configuration from the root`, new URL(config, `${base}${path}`).pathname === "/config.js", `src="${config}"`);
+    }
+
+    const absolute = (url: string | undefined): boolean => url !== undefined && /^https?:\/\/[^/]+\//.test(url) && !url.includes("__PUBLIC_URL__");
+    const ogImage = metaContents(mainPage.text, "og:image")[0];
+    const ogUrl = metaContents(mainPage.text, "og:url")[0];
+    const twitterImage = metaContents(mainPage.text, "twitter:image")[0];
+    check("the main page has a title and description for previews", metaContents(mainPage.text, "og:title").length === 1 && metaContents(mainPage.text, "og:description").length === 1);
+    check("the preview addresses are absolute", absolute(ogImage) && absolute(ogUrl) && absolute(twitterImage), `og:image "${ogImage}", og:url "${ogUrl}", twitter:image "${twitterImage}"`);
+    check("the preview is a large image card", metaContents(mainPage.text, "twitter:card")[0] === "summary_large_image", metaContents(mainPage.text, "twitter:card").join(", "));
+    if (ogImage !== undefined && absolute(ogImage)) {
+        const image = await fetch(ogImage, { redirect: "manual" }).catch(() => undefined);
+        const bytes = image?.ok ? new Uint8Array(await image.arrayBuffer()) : new Uint8Array();
+        const view = new DataView(bytes.buffer);
+        const isPng = bytes.length > 24 && String.fromCharCode(...bytes.subarray(1, 4)) === "PNG";
+        const size = isPng ? `${view.getUint32(16)}x${view.getUint32(20)}` : "not a PNG";
+        check("the preview image exists and is 1200 by 630", image?.status === 200 && size === "1200x630", `status ${image?.status ?? "no answer"}, ${size}`);
+    } else {
+        check("the preview image exists and is 1200 by 630", false, "no absolute og:image to fetch");
+    }
+
+    const favicon = await get("/favicon.ico");
+    check("favicon.ico is served", favicon.status === 200, `status ${favicon.status}`);
+    const menuBackground = await get("/img/backgrounds/menu.jpg");
+    check("the menu background is served", menuBackground.status === 200, `status ${menuBackground.status}`);
+
+    // Every page, the manifest, and every script and style reachable from them
+    const queue = ["/manifest.json"];
+    for (const html of texts.values()) {
+        for (const [, ref] of html.matchAll(/(?:src|href)="\.?\/?((?:scripts|styles)\/[^"]+)"/g)) queue.push(`/${ref}`);
+    }
+    const seen = new Set<string>();
+    const offenders = [...texts].filter(([, text]) => FORBIDDEN_NAME.test(text)).map(([path]) => path);
+    while (queue.length > 0 && seen.size < 300) {
+        const path = queue.shift() as string;
+        if (seen.has(path)) continue;
+        seen.add(path);
+        const reply = await get(path);
+        if (reply.status !== 200) continue;
+        if (FORBIDDEN_NAME.test(reply.text)) offenders.push(path);
+        // Chunks a script imports by name
+        for (const [, chunk] of reply.text.matchAll(/["'`](?:\.\/|\/scripts\/)([\w.-]+\.js)["'`]/g)) queue.push(`/scripts/${chunk}`);
+    }
+    check(
+        "no page, script or style names the forbidden domain (licence and credit files aside)",
+        offenders.length === 0,
+        offenders.length > 0 ? `in ${offenders.join(", ")}` : ""
+    );
+    console.log(`        (${seen.size} scripts, styles and files read besides the pages)`);
+
+    const unfilled = unfilledBrandSettings();
+    if (unfilled.length > 0) console.log(`  note  brand settings not filled in yet in this checkout: ${unfilled.join(", ")}`);
+}
+
 async function main(): Promise<void> {
     console.log(`Checking ${base}\n`);
 
@@ -235,6 +319,10 @@ async function main(): Promise<void> {
 
     const missing = await get("/no-such-file-here.txt");
     check("a missing file is a 404, not the page", missing.status === 404, `status ${missing.status}`);
+
+    // --- Pages and share preview --------------------------------------------
+    console.log("\nPages");
+    await checkPages(page);
 
     // --- API ---------------------------------------------------------------
     console.log("\nAPI");
