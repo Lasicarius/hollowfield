@@ -121,6 +121,25 @@ class UIManagerClass {
         return name;
     }
 
+    /**
+     * Names reach the client with the player list, which can come after a team-mate's card
+     * in the team panel was built: the card then said "Loading…" until something else about
+     * that team-mate changed. Called with the players whose names just arrived.
+     */
+    updateTeammateNames(ids: Iterable<number>): void {
+        for (const id of ids) {
+            const card = this._teammateDataCache.get(id);
+            const nameData = Game.playerNames.get(id);
+            if (card === undefined || nameData === undefined) continue;
+            card.update({
+                name: nameData.name,
+                hasColor: nameData.hasColor,
+                nameColor: nameData.hasColor ? nameData.nameColor : null,
+                badge: nameData.badge ?? null
+            });
+        }
+    }
+
     getRawPlayerName(id: number): string {
         return this.getRawPlayerNameNullish(id) ?? "[Unknown Player]";
     }

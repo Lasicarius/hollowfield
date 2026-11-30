@@ -1782,6 +1782,8 @@ export const Game = new (class Game {
                 badge: badge
             });
         }
+        // a team-mate's card built before the name arrived gets it now
+        if (updateData.newPlayers?.length) UIManager.updateTeammateNames(updateData.newPlayers.map(({ id }) => id));
 
         const playerData = updateData.playerData;
         if (playerData) {
