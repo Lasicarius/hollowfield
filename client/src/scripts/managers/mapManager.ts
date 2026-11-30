@@ -682,16 +682,8 @@ class MapManagerClass {
             this.margins = Vec(screenWidth / 2 - (this._minimapWidth / 2), screenHeight / 2 - (this._minimapHeight / 2));
 
             const closeButton = $("#btn-close-minimap");
-            if (InputManager.isMobile && TouchHud.active) {
-                // inside the phone HUD box, beside the map's top right corner, on the screen
-                const layout = TouchHud.layout;
-                const width = (closeButton.outerWidth() ?? 44) * uiScale;
-                const right = layout ? layout.box.x + layout.box.w : screenWidth;
-                const x = Numeric.min(this.margins.x + this._minimapWidth + 12, right - width);
-                const { x: left, y: top } = TouchHud.toDesign(x, Numeric.max(this.margins.y, layout?.box.y ?? 0));
-                closeButton[0].style.setProperty("left", `${left}px`, "important");
-                closeButton[0].style.setProperty("top", `${top}px`, "important");
-            } else {
+            // with touch controls the close button takes the menu buttons' corner (touch.scss)
+            if (!InputManager.isMobile) {
                 const closeButtonPos = Numeric.min(
                     this.margins.x + this._minimapWidth + 16,
                     screenWidth - (closeButton.outerWidth() ?? 0)
@@ -773,6 +765,8 @@ class MapManagerClass {
 
     switchToBigMap(): void {
         this._expanded = true;
+        // touch controls: the phone HUD steps back while the big map is open (touch.scss)
+        document.documentElement.classList.toggle("touch-big-map", InputManager.isMobile);
 
         const ui = UIManager.ui;
         this.container.visible = true;
@@ -792,6 +786,7 @@ class MapManagerClass {
 
     switchToSmallMap(): void {
         this._expanded = false;
+        document.documentElement.classList.remove("touch-big-map");
 
         const ui = UIManager.ui;
 

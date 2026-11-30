@@ -717,10 +717,66 @@ $tap: 44px; // smallest tap target (Apple's guideline; Android's 48dp is close t
             }
         }
 
+        // the big map's close button takes the corner of the menu buttons, which step back
         #btn-close-minimap {
-            position: absolute;
+            position: absolute !important;
+            left: auto !important;
+            right: 0 !important;
+            top: 0 !important;
+            width: 44px;
+            height: 44px;
             min-width: 44px;
             min-height: 44px;
+            padding: 0;
+            border-radius: 50%;
+        }
+    }
+
+    // out of play (spectating, the end screen) there is nothing to reload or pick up
+    html.touch-controls:not(.in-play) #game-ui {
+        #touch-reload,
+        #interact-message {
+            display: none !important;
+        }
+    }
+
+    // behind the end screen only the status row stays
+    html.touch-controls #game-ui:has(> #game-over-overlay:not([style*="display: none"])) {
+        #mobile-options,
+        #scopes-container,
+        #kill-feed,
+        #healing-items-container,
+        #weapons-container,
+        #c4-detonate-btn,
+        #equipment-container,
+        #perk-container,
+        #center-bottom-container {
+            visibility: hidden !important;
+
+            * {
+                visibility: hidden !important;
+            }
+        }
+    }
+
+    // while the big map is open only the status row and the close button stay
+    html.touch-controls.touch-big-map #game-ui {
+        #mobile-options,
+        #scopes-container,
+        #kill-feed,
+        #team-container,
+        #healing-items-container,
+        #weapons-container,
+        #c4-detonate-btn,
+        #touch-reload,
+        #interact-message,
+        #equipment-container,
+        #perk-container {
+            visibility: hidden !important;
+
+            * {
+                visibility: hidden !important;
+            }
         }
     }
 
@@ -874,8 +930,7 @@ $tap: 44px; // smallest tap target (Apple's guideline; Android's 48dp is close t
     rect {
         fill: none;
         stroke: #ffd34d;
-        stroke-width: 5;
-        vector-effect: non-scaling-stroke;
+        stroke-width: 7;
         stroke-dasharray: 100;
         stroke-dashoffset: 100;
         animation: hold-ring-fill linear forwards;
