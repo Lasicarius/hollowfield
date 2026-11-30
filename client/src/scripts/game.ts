@@ -1589,13 +1589,14 @@ export const Game = new (class Game {
         const highRes = wantHighRes && (gl === undefined || gl.getParameter(gl.MAX_TEXTURE_SIZE) >= 4096);
 
         const summary = this.perf.summary();
-        const text = formatFrameSummary(summary.frames, {
+        const frames = formatFrameSummary(summary.frames, {
             devicePixelRatio: window.devicePixelRatio || 1,
             renderResolution: renderer.resolution,
             atlas: highRes ? "high-res" : "low-res",
             canvasWidth: this.pixi.canvas.width,
             canvasHeight: this.pixi.canvas.height
-        }) + "\n" + formatPerfDetails(summary);
+        });
+        const text = `${frames}\n${formatPerfDetails(summary)}`;
         console.log(text);
         if (showOnScreen) UIManager.showFrameStats(text);
     }
