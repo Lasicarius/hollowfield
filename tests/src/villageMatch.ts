@@ -33,7 +33,8 @@ const SERVER = path.resolve(__dirname, "../../server/src");
     };
 }
 interface Timer { id: number, due: number, fn: (...a: unknown[]) => void, args: unknown[] }
-let clock = Date.now();
+// A fixed start, so that a seed always gives the same match
+let clock = 1_700_000_000_000;
 const start = clock;
 let nextId = 1;
 const timers = new Map<number, Timer>();
@@ -188,11 +189,24 @@ async function main(): Promise<void> {
         const gap = Math.hypot(b.x - a.x, b.y - a.y) + b.r - a.r;
         if (gap > 0.01) fail(`the circle of stage ${b.stage} pokes ${gap.toFixed(2)} outside the one before it`);
     }
-    const last = circles[circles.length - 1];
+    // The point the zone closes on is chosen when the game is made, so it can be checked whether
+    // or not this match lasts until the last circle; when it does, that circle must be on it.
     const core = VillageLayout.core;
-    if (!last) fail("the gas never started");
-    else if (!core.isPointInside({ x: last.x, y: last.y })) fail(`the zone closes at ${last.x.toFixed(1)},${last.y.toFixed(1)}, outside the village core`);
-    else log(`  ok   the zone closes at ${last.x.toFixed(1)},${last.y.toFixed(1)}, inside the core ${core.min.x},${core.min.y}..${core.max.x},${core.max.y}; every circle inside the one before`);
+    const final = game.gas.finalPosition;
+    const closing = circles.find(c => c.r === 0);
+    if (circles.length === 0) fail("the gas never started");
+    if (!final) fail("the map gave the gas no final point");
+    else if (!core.isPointInside(final)) fail(`the zone closes at ${final.x.toFixed(1)},${final.y.toFixed(1)}, outside the village core`);
+    else {
+        for (const c of circles) {
+            if (Math.hypot(c.x - final.x, c.y - final.y) > c.r + 0.01) fail(`the circle of stage ${c.stage} does not contain the final point`);
+        }
+        if (closing && Math.hypot(closing.x - final.x, closing.y - final.y) > 0.01) {
+            fail(`the last circle closes at ${closing.x.toFixed(1)},${closing.y.toFixed(1)}, not on the final point`);
+        }
+        log(`  ok   the zone closes at ${final.x.toFixed(1)},${final.y.toFixed(1)}, inside the core ${core.min.x},${core.min.y}..${core.max.x},${core.max.y}`
+            + `${closing ? " (the match reached that circle)" : " (the match ended before the last circle)"}; every circle inside the one before and around that point`);
+    }
 
     const matchStart = game.startedTime ?? 0;
     if (result.winner === undefined) fail(`no winner after ${((clock - start) / 1000).toFixed(0)} s of game time (alive: ${game.aliveCount})`);
