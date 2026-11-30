@@ -1,0 +1,135 @@
+// Party codes, invite links, the matchmaking retry schedule and the reading of a
+// refused lobby: the client's helpers behind "Play with friends".
+// Run with `bun test src/partyLink.test.ts` from tests/.
+import { describe, expect, test } from "@jest/globals";
+import {
+    addressWithParty,
+    deferred,
+    inviteLink,
+    isPartyCode,
+    lobbyRefusal,
+    MATCHMAKING_RETRY_DELAYS,
+    matchmakingRetryDelay,
+    partyCodeFromHash,
+    partyCodeFromText
+} from "../../client/src/scripts/utils/partyLink";
+
+describe("party codes", () => {
+    test("4 to 8 letters and digits are accepted", () => {
+        for (const code of ["abcd", "a1b2c3", "ABCD1234", "k7x2qp", "0000"]) {
+            expect(isPartyCode(code)).toBe(true);
+        }
+    });
+
+    test("anything else is refused", () => {
+        for (const code of ["", "abc", "abcdefghi", "ab-cd", "ab cd", "abcé", "<b>x</b>", "a1b2c3\n", undefined, null, 123456]) {
+            expect(isPartyCode(code)).toBe(false);
+        }
+    });
+
+    test("the fragment of an invite link", () => {
+        expect(partyCodeFromHash("#k7x2qp")).toBe("k7x2qp");
+        expect(partyCodeFromHash("k7x2qp")).toBe("k7x2qp");
+        expect(partyCodeFromHash("#AbC1")).toBe("AbC1");
+    });
+
+    test("a fragment that is not a code joins nothing", () => {
+        expect(partyCodeFromHash("")).toBeUndefined();
+        expect(partyCodeFromHash("#")).toBeUndefined();
+        expect(partyCodeFromHash(undefined)).toBeUndefined();
+        expect(partyCodeFromHash("#tgWebAppData=query_id%3DAAH")).toBeUndefined();
+        expect(partyCodeFromHash("#settings")).toBe("settings"); // 8 letters: a code by shape
+        expect(partyCodeFromHash("#top-of-page")).toBeUndefined();
+    });
+
+    test("typed or pasted: a code, #code or a whole link", () => {
+        expect(partyCodeFromText("k7x2qp")).toBe("k7x2qp");
+        expect(partyCodeFromText("  #k7x2qp ")).toBe("k7x2qp");
+        expect(partyCodeFromText("https://play.example.com/?region=sin#k7x2qp")).toBe("k7x2qp");
+        expect(partyCodeFromText("https://play.example.com/?region=sin#k7x2qp!")).toBeUndefined();
+        expect(partyCodeFromText("hello there")).toBeUndefined();
+        expect(partyCodeFromText(null)).toBeUndefined();
+    });
+});
+
+describe("invite links", () => {
+    test("web address, region and code", () => {
+        expect(inviteLink("https://play.example.com", "sin", "k7x2qp")).toBe("https://play.example.com/?region=sin#k7x2qp");
+        expect(inviteLink("https://play.example.com/", "sin", "k7x2qp")).toBe("https://play.example.com/?region=sin#k7x2qp");
+        expect(inviteLink("http://localhost:3000///", "dev", "abcd")).toBe("http://localhost:3000/?region=dev#abcd");
+    });
+
+    test("an empty or odd region is left out", () => {
+        expect(inviteLink("https://play.example.com", "", "k7x2qp")).toBe("https://play.example.com/#k7x2qp");
+        expect(inviteLink("https://play.example.com", undefined, "k7x2qp")).toBe("https://play.example.com/#k7x2qp");
+        expect(inviteLink("https://play.example.com", "a&b=c", "k7x2qp")).toBe("https://play.example.com/#k7x2qp");
+    });
+
+    test("a link reads back to its code", () => {
+        const link = inviteLink("https://play.example.com", "sin", "k7x2qp");
+        expect(partyCodeFromText(link)).toBe("k7x2qp");
+        expect(partyCodeFromHash(new URL(link).hash)).toBe("k7x2qp");
+        expect(new URL(link).searchParams.get("region")).toBe("sin");
+    });
+});
+
+describe("the page address", () => {
+    test("the fragment is set, replaced or removed; the rest stays", () => {
+        expect(addressWithParty("https://play.example.com/", "k7x2qp")).toBe("https://play.example.com/#k7x2qp");
+        expect(addressWithParty("https://play.example.com/#abcd", "k7x2qp")).toBe("https://play.example.com/#k7x2qp");
+        expect(addressWithParty("https://play.example.com/#k7x2qp", undefined)).toBe("https://play.example.com/");
+        expect(addressWithParty("https://play.example.com/?perf=1#k7x2qp", undefined)).toBe("https://play.example.com/?perf=1");
+    });
+
+    test("parameters already read are dropped", () => {
+        expect(addressWithParty("https://play.example.com/?region=sin#k7x2qp", "k7x2qp", ["region"])).toBe("https://play.example.com/#k7x2qp");
+        expect(addressWithParty("https://play.example.com/?region=sin&perf=1", undefined, ["region"])).toBe("https://play.example.com/?perf=1");
+    });
+});
+
+describe("matchmaking retries when every match is full", () => {
+    test("a few pauses, growing, then give up", () => {
+        expect(MATCHMAKING_RETRY_DELAYS.length).toBeGreaterThanOrEqual(2);
+        expect(MATCHMAKING_RETRY_DELAYS.length).toBeLessThanOrEqual(5);
+        for (let i = 1; i < MATCHMAKING_RETRY_DELAYS.length; i++) {
+            expect(MATCHMAKING_RETRY_DELAYS[i]).toBeGreaterThanOrEqual(MATCHMAKING_RETRY_DELAYS[i - 1]);
+        }
+        // the whole wait stays short enough to sit through
+        expect(MATCHMAKING_RETRY_DELAYS.reduce((a, b) => a + b, 0)).toBeLessThanOrEqual(20000);
+
+        expect(matchmakingRetryDelay(0)).toBe(MATCHMAKING_RETRY_DELAYS[0]);
+        expect(matchmakingRetryDelay(MATCHMAKING_RETRY_DELAYS.length - 1)).toBe(MATCHMAKING_RETRY_DELAYS.at(-1));
+        expect(matchmakingRetryDelay(MATCHMAKING_RETRY_DELAYS.length)).toBeUndefined();
+        expect(matchmakingRetryDelay(-1)).toBeUndefined();
+        expect(matchmakingRetryDelay(0.5)).toBeUndefined();
+    });
+});
+
+describe("a refused lobby", () => {
+    test("the HTTP status of the same request says why", () => {
+        expect(lobbyRefusal(404)).toBe("gone");
+        expect(lobbyRefusal(403)).toBe("locked");
+        expect(lobbyRefusal(409)).toBe("full");
+        expect(lobbyRefusal(429)).toBe("busy");
+    });
+
+    test("without a status, the close reason", () => {
+        expect(lobbyRefusal(undefined, "Lobby is full or closed")).toBe("full");
+        expect(lobbyRefusal(426, "Party lobbies are off")).toBe("off");
+        expect(lobbyRefusal(undefined, "")).toBe("unknown");
+        expect(lobbyRefusal(undefined)).toBe("unknown");
+    });
+});
+
+describe("deferred", () => {
+    test("resolves once; a rejection nobody waits for is harmless", async() => {
+        const a = deferred<string>();
+        a.resolve("one");
+        a.reject(new Error("too late"));
+        expect(await a.promise).toBe("one");
+
+        const b = deferred<string>();
+        b.reject(new Error("no lobby"));
+        await expect(b.promise).rejects.toThrow("no lobby");
+    });
+});

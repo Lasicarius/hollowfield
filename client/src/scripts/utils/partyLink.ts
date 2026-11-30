@@ -1,0 +1,120 @@
+/**
+ * Party codes, invite links and retry timing: plain functions with no access to the
+ * page, so they can be tested on their own (`tests/src/partyLinkTest.ts`).
+ *
+ * An invite link is `<web address>/?region=<region id>#<code>`. The server issues
+ * codes of 6 characters from `a-z0-9`; the client accepts 4 to 8 letters and digits
+ * so that older 4-character codes and a future change of length keep working.
+ */
+
+/** A party code as the client accepts it. */
+export const PARTY_CODE_PATTERN = /^[A-Za-z0-9]{4,8}$/;
+
+/** The same rule as `?region=` in the address (see `setUpUI`). */
+const REGION_PATTERN = /^[A-Za-z0-9_-]{1,32}$/;
+
+export function isPartyCode(value: unknown): value is string {
+    return typeof value === "string" && PARTY_CODE_PATTERN.test(value);
+}
+
+/**
+ * The party code in an address fragment (`#abc123`), or undefined when the fragment
+ * is anything else: empty, an anchor, or launch data from a host app such as
+ * Telegram's `#tgWebAppData=...`.
+ */
+export function partyCodeFromHash(hash: string | null | undefined): string | undefined {
+    if (!hash) return undefined;
+    const code = hash.startsWith("#") ? hash.slice(1) : hash;
+    return isPartyCode(code) ? code : undefined;
+}
+
+/**
+ * The party code in something a player typed or pasted: the code itself, `#code`,
+ * or a whole invite link. Surrounding spaces are ignored.
+ */
+export function partyCodeFromText(text: string | null | undefined): string | undefined {
+    if (!text) return undefined;
+    const trimmed = text.trim();
+    const hashAt = trimmed.lastIndexOf("#");
+    return partyCodeFromHash(hashAt === -1 ? trimmed : trimmed.slice(hashAt + 1));
+}
+
+/**
+ * The invite link for a party. `base` is the public web address of the game (no
+ * trailing slash needed); the region is left out when it is empty or not a valid id.
+ */
+export function inviteLink(base: string, region: string | undefined, code: string): string {
+    const origin = base.trim().replace(/\/+$/, "");
+    const query = region && REGION_PATTERN.test(region) ? `?region=${encodeURIComponent(region)}` : "";
+    return `${origin}/${query}#${code}`;
+}
+
+/**
+ * The page address with its fragment set to `#code`, or with no fragment at all when
+ * `code` is undefined, and without the query parameters named in `dropParams`. Used
+ * with `history.replaceState`, so the address changes without a reload, a `hashchange`
+ * event or a new history entry.
+ */
+export function addressWithParty(href: string, code: string | undefined, dropParams: readonly string[] = []): string {
+    const url = new URL(href);
+    for (const name of dropParams) url.searchParams.delete(name);
+    url.hash = code === undefined ? "" : `#${code}`;
+    // `URL` keeps a lone "#" when the fragment is set to empty; drop it
+    return code === undefined ? url.href.replace(/#$/, "") : url.href;
+}
+
+/**
+ * Pauses before each new attempt when matchmaking has no game to give (every match
+ * is full or every game slot is busy), in milliseconds. After the last one the
+ * player is told to try again later.
+ */
+export const MATCHMAKING_RETRY_DELAYS: readonly number[] = [2000, 4000, 6000];
+
+/** The pause before retry number `attempt` (0 for the first retry), or undefined when it is time to give up. */
+export function matchmakingRetryDelay(attempt: number): number | undefined {
+    return Number.isInteger(attempt) && attempt >= 0 ? MATCHMAKING_RETRY_DELAYS[attempt] : undefined;
+}
+
+/** Why a party lobby could not be opened or joined. */
+export type LobbyRefusal = "full" | "gone" | "locked" | "off" | "busy" | "unknown";
+
+/**
+ * Reads a refused lobby. A browser's WebSocket never sees the HTTP status of a refused
+ * handshake, so the client asks the same address again over plain HTTP and passes the
+ * status here (`undefined` when that also failed). A lobby that filled or closed
+ * between the two requests is closed by the server with a reason text instead.
+ */
+export function lobbyRefusal(status: number | undefined, closeReason?: string): LobbyRefusal {
+    switch (status) {
+        case 404: return "gone";
+        case 403: return "locked";
+        case 409: return "full";
+        case 429: return "busy";
+    }
+    const reason = (closeReason ?? "").toLowerCase();
+    if (reason.includes("off")) return "off";
+    if (reason.includes("full")) return "full";
+    return "unknown";
+}
+
+/** A promise with its resolve and reject at hand. */
+export interface Deferred<T> {
+    readonly promise: Promise<T>
+    resolve(value: T): void
+    reject(reason?: unknown): void
+}
+
+/**
+ * A promise to settle later. A rejection nobody waits for is not reported as
+ * unhandled; settling it a second time does nothing, as with any promise.
+ */
+export function deferred<T>(): Deferred<T> {
+    let resolve!: (value: T) => void;
+    let reject!: (reason?: unknown) => void;
+    const promise = new Promise<T>((res, rej) => {
+        resolve = res;
+        reject = rej;
+    });
+    promise.catch(() => { /* see above */ });
+    return { promise, resolve, reject };
+}
