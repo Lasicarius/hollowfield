@@ -4,7 +4,7 @@ import { GameConsole } from "../console/gameConsole";
 import { Game } from "../game";
 import { InputManager } from "../managers/inputManager";
 import { teamSocket } from "../ui";
-import { Haptics } from "./haptics";
+import { endOfMatchHaptic, Haptics } from "./haptics";
 import {
     type InviteRequest,
     inShell,
@@ -122,15 +122,19 @@ export function matchBegan(socket: WebSocket | undefined): void {
     MatchStates.playing();
 }
 
-/** The end screen: the player died, or won. */
+/**
+ * The end screen: the player died or won, or, while spectating, the player being watched
+ * did (only the player's own end is felt).
+ */
 export function matchOver(won: boolean): void {
+    const felt = endOfMatchHaptic(won, Game.spectating);
     MatchStates.over();
-    Haptics.play(won ? "win" : "hurt", true);
+    if (felt !== undefined) Haptics.play(felt, true);
 }
 
 /** The player watches someone else (reported with every update while it lasts). */
 export function matchSpectating(): void {
-    MatchStates.spectating();
+    MatchStates.spectating(Game.activePlayerID);
 }
 
 /** Out of the match, back on the menu or in the party lobby. */

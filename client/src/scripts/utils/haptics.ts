@@ -5,7 +5,8 @@
  * (`touchHud.ts`: `tap`, `select`); the game's own objects call {@link Haptics.play} for
  * a hit taken (`hurt`), a hit landed (`hit`), an explosion close by (`explosion`); a kill
  * is read from the player's own kill counters; the end screen gives `win` for a won match
- * and `hurt` for a death (what killed the player may arrive after play has stopped).
+ * and `hurt` for a death (what killed the player may arrive after play has stopped), but
+ * only for the player's own end, never for the end of someone the player watches.
  * Everything comes from what the client already has: its packets and its objects.
  *
  * Inside the iOS app each one becomes a `haptic` message (the app plays it natively).
@@ -24,6 +25,16 @@ export function isHapticKind(value: unknown): value is HapticKind {
 
 /** Moments of play: felt only while the player is in control (not on the menu, the end screen or spectating). */
 const IN_PLAY_ONLY: ReadonlySet<HapticKind> = new Set(["hit", "hurt", "kill", "explosion"]);
+
+/**
+ * What the end screen is felt as: the player's own win or death. `watching`: the end screen
+ * came while spectating, so it is about the player being watched (the server sends that
+ * player's end to its watchers too), and nothing is felt.
+ */
+export function endOfMatchHaptic(won: boolean, watching: boolean): HapticKind | undefined {
+    if (watching) return undefined;
+    return won ? "win" : "hurt";
+}
 
 /** At most this many in any second: a burst of hits must not turn into a buzz. */
 export const HAPTICS_PER_SECOND = 10;

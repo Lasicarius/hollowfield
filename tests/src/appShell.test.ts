@@ -3,7 +3,7 @@
 // (client/src/scripts/utils/nativeShell.ts and haptics.ts).
 // Run with `bun test src/appShell.test.ts` from tests/.
 import { describe, expect, test } from "@jest/globals";
-import { HAPTICS_PER_SECOND, HapticLimiter, HapticsEngine, type HapticOutputs, isHapticKind, KillCounter, VIBRATION_PATTERNS } from "../../client/src/scripts/utils/haptics";
+import { endOfMatchHaptic, HAPTICS_PER_SECOND, HapticLimiter, HapticsEngine, type HapticOutputs, isHapticKind, KillCounter, VIBRATION_PATTERNS } from "../../client/src/scripts/utils/haptics";
 import {
     type HapticKind,
     inviteAddress,
@@ -15,7 +15,8 @@ import {
     MatchStateReporter,
     matchStateOf,
     planInvite,
-    readInvite
+    readInvite,
+    shellShareAddress
 } from "../../client/src/scripts/utils/nativeShell";
 
 function reporter(): { sent: MatchState[], states: MatchStateReporter } {
@@ -35,11 +36,11 @@ describe("match state", () => {
         states.lobby(true); // the lobby's style changes again during its fade
         states.playing(); // the party's match begins
         states.lobby(false); // the lobby is hidden during the match: no change heard
-        states.spectating(); // the player died and watches a teammate...
-        states.spectating(); // ...reported with every update
-        states.spectating();
+        states.spectating(4); // the player died and watches teammate 4...
+        states.spectating(4); // ...reported with every update
+        states.spectating(4);
         states.over(); // the match ends while watching: the end screen
-        states.spectating(); // updates still say spectating: the match is over for good
+        states.spectating(4); // updates still say spectating the same player: the end screen stays
         states.left(); // back out, the party is gone
         expect(sent).toEqual(["menu", "lobby", "playing", "spectating", "over", "menu"]);
         expect(noRepeats(sent)).toBe(true);
@@ -50,7 +51,7 @@ describe("match state", () => {
         states.start();
         states.playing();
         states.over();
-        states.spectating();
+        states.spectating(3);
         states.left();
         states.playing();
         expect(sent).toEqual(["menu", "playing", "over", "spectating", "menu", "playing"]);
@@ -76,16 +77,36 @@ describe("match state", () => {
         expect(sent).toEqual(["playing"]);
     });
 
+    test("the watched player dies, the view moves on to another: spectating again, and no other way back", () => {
+        const { sent, states } = reporter();
+        states.start();
+        states.playing();
+        states.over(); // the player's own death
+        states.spectating(7); // Spectate: watching player 7
+        states.spectating(7);
+        states.over(); // player 7 dies: the server sends the end screen to its watchers too
+        states.spectating(7); // updates about player 7 keep coming: still the end screen
+        expect(states.state).toBe("over");
+        states.spectating(9); // the view moved on to player 9 (the spectate bar is back)
+        states.spectating(9);
+        states.over(); // player 9 dies as well
+        states.spectating(9);
+        expect(states.state).toBe("over");
+        states.left();
+        expect(sent).toEqual(["menu", "playing", "over", "spectating", "over", "spectating", "over", "menu"]);
+        expect(noRepeats(sent)).toBe(true);
+    });
+
     test("an end screen or spectating without a match is ignored", () => {
         const { sent, states } = reporter();
         states.start();
         states.over();
-        states.spectating();
+        states.spectating(3);
         expect(sent).toEqual(["menu"]);
         expect(states.state).toBe("menu");
     });
 
-    test("the state follows the match phase first, then the lobby", () => {
+    test("in a match the state says where the player is; out of one, whether a lobby is open", () => {
         expect(matchStateOf(undefined, false)).toBe("menu");
         expect(matchStateOf(undefined, true)).toBe("lobby");
         expect(matchStateOf("playing", true)).toBe("playing");
@@ -381,5 +402,32 @@ describe("links that leave the game", () => {
         expect(leavingLink("", page)).toBeUndefined();
         expect(leavingLink(null, page)).toBeUndefined();
         expect(leavingLink("http://[bad", page)).toBeUndefined();
+    });
+});
+
+describe("the end screen is felt only for the player's own end", () => {
+    test("a death or a win of one's own", () => {
+        expect(endOfMatchHaptic(false, false)).toBe("hurt");
+        expect(endOfMatchHaptic(true, false)).toBe("win");
+    });
+
+    test("nothing when the player being watched dies or wins", () => {
+        expect(endOfMatchHaptic(false, true)).toBeUndefined();
+        expect(endOfMatchHaptic(true, true)).toBeUndefined();
+    });
+});
+
+describe("the invite address shared inside the app", () => {
+    const page = "https://hollowfield-production.up.railway.app";
+    test("on the app's own game origin, with the region and the code kept", () => {
+        expect(shellShareAddress("https://play.example.com/?region=eu#ox36gi", page)).toBe(`${page}/?region=eu#ox36gi`);
+        expect(shellShareAddress("https://play.example.com/#ox36gi", `${page}/`)).toBe(`${page}/#ox36gi`);
+        expect(shellShareAddress(`${page}/?region=eu#ox36gi`, page)).toBe(`${page}/?region=eu#ox36gi`);
+        expect(shellShareAddress("http://127.0.0.1:19650/#AB12", "http://127.0.0.1:19650")).toBe("http://127.0.0.1:19650/#AB12");
+    });
+
+    test("anything that is not an address stays as it was", () => {
+        expect(shellShareAddress("not a link", page)).toBe("not a link");
+        expect(shellShareAddress("https://play.example.com/#ox36gi", "null")).toBe("https://play.example.com/#ox36gi");
     });
 });

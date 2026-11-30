@@ -12,7 +12,7 @@
  * | `ready`        | none                                    | two animation frames after the menu became usable |
  * | `match`        | `state`: menu, lobby, playing, spectating, over | once after `ready`, then on every change (never twice the same) |
  * | `haptic`       | `kind`: tap, select, hit, hurt, kill, explosion, win | a control pressed or a moment of play felt (`haptics.ts`), at most 10 a second |
- * | `share`        | `url`, `text?`                          | the party lobby's Share button: the invite link |
+ * | `share`        | `url`, `text?`                          | the party lobby's Share button: the invite link, on the page's own origin (`shellShareAddress`) |
  * | `openExternal` | `url` (https)                           | a link that leaves the game (credits, legal pages, source, community, news, rules) |
  *
  * App to page: `window.__shell.lifecycle("background" | "foreground")`,
@@ -338,12 +338,36 @@ export function inviteAddress(pageHref: string, invite: InviteRequest): string {
     return url.href;
 }
 
+// --- Sharing an invite ----------------------------------------------------------------------
+
+/**
+ * The invite address the lobby's Share button hands to the app: `invite` (built on the
+ * configured web address) moved onto `pageOrigin`, the origin the app loaded, with its
+ * `?region=` and `#code` kept. The app only shares invite addresses of the game origin it
+ * shows, so one on another domain would be dropped; the copied link keeps the configured
+ * address. Anything that does not read as an address is returned as it was.
+ */
+export function shellShareAddress(invite: string, pageOrigin: string): string {
+    try {
+        const url = new URL(invite);
+        const page = new URL(pageOrigin);
+        if (page.protocol !== "https:" && page.protocol !== "http:") return invite;
+        url.protocol = page.protocol;
+        url.host = page.host;
+        url.username = url.password = "";
+        url.pathname = "/";
+        return url.href;
+    } catch {
+        return invite;
+    }
+}
+
 // --- What the player is doing --------------------------------------------------------------
 
 /** Where the player is in a match, as the game reports it; undefined out of a match. */
 export type MatchPhase = "playing" | "over" | "spectating" | undefined;
 
-/** The state the app hears: the match phase wins; out of a match, an open party lobby is `lobby`. */
+/** The state the app hears: in a match, where the player is in it; out of a match, an open party lobby is `lobby`. */
 export function matchStateOf(phase: MatchPhase, lobbyOpen: boolean): MatchState {
     return phase ?? (lobbyOpen ? "lobby" : "menu");
 }
@@ -358,8 +382,13 @@ export class MatchStateReporter {
     private _lobbyOpen = false;
     private _started = false;
     private _sent: MatchState | undefined;
-    /** After a second end of the match nothing brings back the spectate view's state */
-    private _final = false;
+    /** The player being watched, while spectating */
+    private _watched: number | undefined;
+    /**
+     * The end screen came while watching this player (it died or won): updates about it
+     * keep the end screen; the view moving on to another player brings spectating back
+     */
+    private _endedWatching: number | undefined;
 
     constructor(private readonly send: (state: MatchState) => void) {}
 
@@ -373,29 +402,40 @@ export class MatchStateReporter {
 
     /** A match began: the player is in control. */
     playing(): void {
-        this._final = false;
+        this._watched = this._endedWatching = undefined;
         this.set("playing");
     }
 
-    /** The end screen (death or win). */
+    /**
+     * The end screen: the player's own death or win, or the end of the player being
+     * watched (the server sends that one to its watchers too).
+     */
     over(): void {
         if (this._phase === undefined) return;
-        if (this._phase === "spectating") this._final = true;
+        if (this._phase === "spectating") this._endedWatching = this._watched;
         this.set("over");
     }
 
     /**
-     * Watching another player. The game reports it with every update while it lasts, so
-     * this only acts on a change, and not after the match has ended a second time.
+     * Watching player `watched`. The game reports it with every update while it lasts, so
+     * this only acts on a change. After the watched player's end it acts only once the
+     * view has moved on to someone else, as the spectate bar then comes back.
      */
-    spectating(): void {
-        if (this._phase === undefined || this._phase === "spectating" || this._final) return;
+    spectating(watched?: number): void {
+        if (this._phase === undefined) return;
+        if (this._phase === "spectating") {
+            this._watched = watched;
+            return;
+        }
+        if (this._phase === "over" && this._endedWatching !== undefined && (watched === undefined || watched === this._endedWatching)) return;
+        this._watched = watched;
+        this._endedWatching = undefined;
         this.set("spectating");
     }
 
     /** Back out of the match: to the menu, or to the party lobby. */
     left(): void {
-        this._final = false;
+        this._watched = this._endedWatching = undefined;
         this.set(undefined);
     }
 

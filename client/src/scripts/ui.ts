@@ -35,7 +35,7 @@ import { copyText } from "./utils/clipboard";
 import { Identity } from "./utils/identity";
 import { canRequestFullscreen, html, requestFullscreen } from "./utils/misc";
 import { motionWithoutPermission, setUpMobile } from "./utils/mobile";
-import { inShell, openOutside, post } from "./utils/nativeShell";
+import { inShell, openOutside, post, shellShareAddress } from "./utils/nativeShell";
 import { bindPress, bindTap, dispatchHaptic, startHold, TouchHud } from "./utils/touchHud";
 import { addressParty, addressWithParty, deferred, inviteLink, inviteRegionAtStart, isPartyCode, LobbyAttempts, lobbyRefusal, MATCHMAKING_RETRY_DELAYS, matchmakingRetryDelay, partyCodeFromText, refusalOutcome, rememberAddressParty, rememberInviteRegion, type Deferred, type PartyCodeStore } from "./utils/partyLink";
 import { bootstrapAddresses, chooseAutomatic, cleanRegionList, failoverRegions, isRegionId, measureRegion, readRemembered, rememberedText, resolveRegion, signalLevel, versionUse, type Candidate, type ChoiceSource, type PingResult, type PingTools, type RememberedChoice } from "./utils/regionChoice";
@@ -1911,7 +1911,8 @@ export async function setUpUI(): Promise<void> {
     shareUrl.on("click", () => {
         if (inviteUrl === undefined) return;
         if (inShell()) {
-            post({ type: "share", url: inviteUrl, text: Brand.name });
+            // the app shares only addresses of the game origin it loaded
+            post({ type: "share", url: shellShareAddress(inviteUrl, window.location.origin), text: Brand.name });
             return;
         }
         if (typeof navigator.share !== "function") return;
