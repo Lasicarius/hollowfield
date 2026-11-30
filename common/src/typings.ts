@@ -50,6 +50,13 @@ export const enum CustomTeamMessages {
     Loaded = 8
 }
 
+/**
+ * Close code a page sends on its lobby socket when the player leaves the party
+ * on purpose. Any other end (a reload, a lost connection) may keep the place of
+ * a leader or of the last member for a while (see the server's `parties` tuning).
+ */
+export const LOBBY_LEAVE_CODE = 4100;
+
 export interface CustomTeamPlayerInfo {
     id: number
     isLeader?: boolean

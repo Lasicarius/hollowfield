@@ -33,7 +33,7 @@ import { DisconnectCode, Platform } from "../../common/src/handshake";
 import { JoinPacket } from "../../common/src/packets/joinPacket";
 import { PacketType, type PacketDataIn, type PacketDataOut } from "../../common/src/packets/packet";
 import { PacketStream } from "../../common/src/packets/packetStream";
-import { CustomTeamMessages } from "../../common/src/typings";
+import { CustomTeamMessages, LOBBY_LEAVE_CODE } from "../../common/src/typings";
 
 // ---------------------------------------------------------------- reporting
 
@@ -315,12 +315,22 @@ interface Player {
     readonly closed: Promise<{ code: number, reason: string }>
     joined?: { teamMode: number, teamID?: number }
     gameOver?: { rank: number }
+    /** Update packets received, and the largest count of participants alive any of them carried */
+    updates: number
+    maxAlive: number
     leave(): void
 }
 
-/** Joins a game the way a client does: /play on the game's address, then a join packet. */
-function play(address: string, name: string, teamID?: string): Player {
-    const socket = new WebSocket(`${address}/play${teamID === undefined ? "" : `?teamID=${encodeURIComponent(teamID)}`}`);
+/**
+ * Joins a game the way a client does: /play on the game's address, then a join
+ * packet. A party member sends the party's code and the key its lobby gave it.
+ */
+function play(address: string, name: string, teamID?: string, key?: string): Player {
+    const query = new URLSearchParams();
+    if (teamID !== undefined) query.set("teamID", teamID);
+    if (key !== undefined) query.set("key", key);
+    const search = query.toString();
+    const socket = new WebSocket(`${address}/play${search === "" ? "" : `?${search}`}`);
     socket.binaryType = "arraybuffer";
     const player: Player = {
         socket,
@@ -331,6 +341,8 @@ function play(address: string, name: string, teamID?: string): Player {
         closed: new Promise(resolve => {
             socket.once("close", (code, reason) => resolve({ code, reason: reason.toString() }));
         }),
+        updates: 0,
+        maxAlive: 0,
         leave: () => socket.close()
     };
     player.opened.catch(() => { /* checked where it matters */ });
@@ -351,6 +363,10 @@ function play(address: string, name: string, teamID?: string): Player {
                 player.joined = { teamMode: joined.teamMode, teamID: joined.teamID };
             } else if (packet.type === PacketType.GameOver) {
                 player.gameOver = { rank: (packet as unknown as { rank: number }).rank };
+            } else if (packet.type === PacketType.Update) {
+                player.updates++;
+                const alive = (packet as unknown as { aliveCount?: number }).aliveCount;
+                if (alive !== undefined) player.maxAlive = Math.max(player.maxAlive, alive);
             }
         }
     });
@@ -358,13 +374,19 @@ function play(address: string, name: string, teamID?: string): Player {
 }
 
 /** Joins a player and waits for its Joined packet; resolves with the team mode it reports. */
-async function joinedMode(address: string, name: string, teamID?: string): Promise<{ player: Player, teamMode?: number, teamID?: number }> {
-    const player = play(address, name, teamID);
+async function joinedMode(address: string, name: string, teamID?: string, key?: string): Promise<{ player: Player, teamMode?: number, teamID?: number }> {
+    const player = play(address, name, teamID, key);
     let closed = false;
     void player.closed.then(() => { closed = true; });
     await until(() => player.joined !== undefined || closed, 8000);
     return { player, teamMode: player.joined?.teamMode, teamID: player.joined?.teamID };
 }
+
+/** The key to the party's match in the last Started a lobby member was sent */
+const keyOf = (member: LobbyClient): string | undefined => {
+    const key = member.last(CustomTeamMessages.Started)?.key;
+    return typeof key === "string" ? key : undefined;
+};
 
 const hookLines = (server: TestServer, kind: "created" | "joined"): string[] =>
     server.output().split("\n").filter(line => line.startsWith(`PARTYHOOK ${kind} `));
@@ -541,8 +563,8 @@ async function lobbies(): Promise<void> {
         check("getGame with the code gives both members the same game, not the plain Play game",
             a.success === true && a.gameID === b.gameID && a.address === b.address && a.gameID !== plainBefore.gameID && a.address !== plainBefore.address,
             `${JSON.stringify(a)} / plain ${JSON.stringify(plainBefore)}`);
-        const m1 = await joinedMode(a.address ?? "", "member1", code);
-        const m2 = await joinedMode(b.address ?? "", "member2", code);
+        const m1 = await joinedMode(a.address ?? "", "member1", code, keyOf(leader));
+        const m2 = await joinedMode(b.address ?? "", "member2", code, keyOf(second));
         check("both members join their game as one team in squad mode (Joined teamMode 4, same teamID)",
             m1.teamMode === TeamMode.Squad && m2.teamMode === TeamMode.Squad && m1.teamID !== undefined && m1.teamID === m2.teamID,
             `${JSON.stringify(m1.player.joined)} / ${JSON.stringify(m2.player.joined)}`);
@@ -560,6 +582,7 @@ async function lobbies(): Promise<void> {
         const plainIDs = new Set<number>();
         const partyIDs = new Set<number>();
         const partyCodes: string[] = [];
+        const partyLeaders: LobbyClient[] = [];
         const extra: LobbyClient[] = [];
         let plainFailures = 0;
         for (let i = 0; i < 20; i++) {
@@ -580,6 +603,7 @@ async function lobbies(): Promise<void> {
                     const g = await getGame(server, party.code);
                     if (g.gameID !== undefined) partyIDs.add(g.gameID);
                     partyCodes.push(party.code);
+                    partyLeaders.push(party.leader);
                 }
             }
             const p = await getGame(server);
@@ -593,9 +617,9 @@ async function lobbies(): Promise<void> {
             j.player.leave();
         }
         const partyModes: number[] = [];
-        for (const partyCode of partyCodes) {
+        for (const [i, partyCode] of partyCodes.entries()) {
             const g = await getGame(server, partyCode);
-            const j = await joinedMode(g.address ?? "", "partyrouter", partyCode);
+            const j = await joinedMode(g.address ?? "", "partyrouter", partyCode, keyOf(partyLeaders[i]));
             partyModes.push(j.teamMode ?? -1);
             j.player.leave();
         }
@@ -692,8 +716,8 @@ async function matchesAndReuse(): Promise<void> {
         const b = await getGame(server, l2.code);
         check("both parties then get the reused slot as a squad game",
             r1 === "started" && r2 === "started" && a.gameID === 0 && b.gameID === 0, `${r1} ${r2} ${JSON.stringify(a)} ${JSON.stringify(b)}`);
-        const ma = await joinedMode(a.address ?? "", "memberA", l1.code);
-        const mb = await joinedMode(b.address ?? "", "memberB", l2.code);
+        const ma = await joinedMode(a.address ?? "", "memberA", l1.code, keyOf(l1.leader));
+        const mb = await joinedMode(b.address ?? "", "memberB", l2.code, keyOf(l2.leader));
         check("the reused slot runs squad mode with each party its own team",
             ma.teamMode === TeamMode.Squad && mb.teamMode === TeamMode.Squad && ma.teamID !== mb.teamID,
             `${JSON.stringify(ma.player.joined)} / ${JSON.stringify(mb.player.joined)}`);
@@ -718,7 +742,7 @@ async function matchesAndReuse(): Promise<void> {
         const c = await getGame(server, l1.code);
         check("while a solo game is being built, the party's second Start gets a new squad game, not that one",
             again === "started" && c.success === true && c.gameID === 2, `${again} ${JSON.stringify(c)}`);
-        const mc = await joinedMode(c.address ?? "", "memberA2", l1.code);
+        const mc = await joinedMode(c.address ?? "", "memberA2", l1.code, keyOf(l1.leader));
         check("the new game is squad (Joined teamMode 4)", mc.teamMode === TeamMode.Squad, JSON.stringify(mc.player.joined));
 
         process.kill(pidAgain, "SIGCONT");
@@ -911,29 +935,38 @@ async function guards(): Promise<void> {
         check("the kicked member is closed and the party starts without them",
             kicked?.code === 1000 && result === "started" && g.success === true, `${JSON.stringify(kicked)} ${result} ${JSON.stringify(g)}`);
         const address = g.address ?? "";
-        const a = await joinedMode(address, "leader", code);
-        const b = await joinedMode(address, "friend", code);
-        check("the party's two members join its game as one team",
+        check("the kicked member is sent no key; the others each get one of their own",
+            victim.count(CustomTeamMessages.Started) === 0 && keyOf(leader) !== undefined && keyOf(friend) !== undefined && keyOf(leader) !== keyOf(friend),
+            `${keyOf(leader)} ${keyOf(friend)}`);
+        const a = await joinedMode(address, "leader", code, keyOf(leader));
+        const b = await joinedMode(address, "friend", code, keyOf(friend));
+        check("the party's two members join its game as one team, each with their key",
             a.teamMode === TeamMode.Squad && b.teamMode === TeamMode.Squad && a.teamID !== undefined && a.teamID === b.teamID,
             `${JSON.stringify(a.player.joined)} / ${JSON.stringify(b.player.joined)}`);
         const out = await joinedMode(address, "outcast", code);
         const stranger = await joinedMode(address, "stranger", code);
-        check("the kicked member and a stranger with the code are refused: the party's places are taken",
+        check("the kicked member and a stranger with the code but no key are refused",
             out.player.joined === undefined && stranger.player.joined === undefined,
             `${JSON.stringify(out.player.joined)} / ${JSON.stringify(stranger.player.joined)}`);
+        const twice = await joinedMode(address, "copycat", code, keyOf(leader));
+        const wrong = await joinedMode(address, "forger", code, "A".repeat(22));
+        const otherParty = await joinedMode(address, "mixup", "zzzzzz", keyOf(friend));
+        check("the same key a second time, a made-up key and a key with another code are refused",
+            twice.player.joined === undefined && wrong.player.joined === undefined && otherParty.player.joined === undefined,
+            `${JSON.stringify(twice.player.joined)} / ${JSON.stringify(wrong.player.joined)} / ${JSON.stringify(otherParty.player.joined)}`);
         const guess = await joinedMode(address, "guesser", "zzzzzz");
         check("a code the game was not given is refused in a team game", guess.player.joined === undefined, JSON.stringify(guess.player.joined));
         b.player.leave();
         await b.player.closed;
         await sleep(200);
-        const back = await joinedMode(address, "friend again", code);
-        check("a member whose connection closed gets their place back and rejoins the party's team",
-            back.teamMode === TeamMode.Squad && back.teamID === a.teamID, JSON.stringify(back.player.joined));
+        const reused = await joinedMode(address, "friend again", code, keyOf(friend));
+        check("a member whose connection closed cannot come back with the key already used", reused.player.joined === undefined,
+            JSON.stringify(reused.player.joined));
         const plain = await getGame(server);
         const solo = await joinedMode(plain.address ?? "", "plain", code);
         check("a code sent to a solo game is ignored: the player joins solo",
             plain.gameID !== g.gameID && solo.teamMode === TeamMode.Solo, JSON.stringify(solo.player.joined));
-        for (const p of [out, stranger, a, back, guess, solo]) p.player.leave();
+        for (const p of [out, stranger, twice, wrong, otherParty, a, reused, guess, solo]) p.player.leave();
         for (const l of [leader, friend]) l.socket.close();
     } finally {
         await server.stop();
@@ -1003,7 +1036,7 @@ async function deadWorkers(): Promise<void> {
         const b = await newLobby(server, { name: "partyB" });
         const again = await startParty(b.leader, 15000);
         const g = await getGame(server, b.code);
-        const m = g.address === undefined ? undefined : await joinedMode(g.address, "memberB", b.code);
+        const m = g.address === undefined ? undefined : await joinedMode(g.address, "memberB", b.code, keyOf(b.leader));
         check("the next party then gets a squad game in a fresh worker",
             again === "started" && g.success === true && m?.teamMode === TeamMode.Squad, `${again} ${JSON.stringify(g)} ${JSON.stringify(m?.player.joined)}`);
         check("the first lobby can start again", await startParty(a.leader, 15000) === "started");
@@ -1022,6 +1055,408 @@ async function deadWorkers(): Promise<void> {
     }
 }
 
+/** A new anonymous identity from the server: the token and the player id inside it */
+async function identity(server: TestServer): Promise<{ token: string, id: string }> {
+    const token = (await (await fetch(`${server.apiUrl}/api/identity`, { method: "POST" })).json() as { playerToken: string }).playerToken;
+    return { token, id: token.split(".")[1] };
+}
+
+/** The members in a lobby client's last Update */
+const membersOf = (client: LobbyClient): Array<{ name: string, isLeader?: boolean, loaded?: boolean, away?: boolean }> =>
+    (client.last(CustomTeamMessages.Update)?.players ?? []) as Array<{ name: string, isLeader?: boolean, loaded?: boolean, away?: boolean }>;
+
+/** Ends a lobby socket the way a reload or a lost connection does: no closing handshake */
+function dropLobby(client: LobbyClient): Promise<{ code: number, reason: string }> {
+    client.socket.terminate();
+    return client.closed;
+}
+
+/** Sends Start and resolves with how long Started took to arrive (Infinity if it did not within `timeout`) */
+async function timedStart(leader: LobbyClient, timeout: number): Promise<number> {
+    const before = leader.count(CustomTeamMessages.Started);
+    const t0 = Date.now();
+    leader.send({ type: CustomTeamMessages.Start });
+    const ok = await until(() => leader.count(CustomTeamMessages.Started) > before, timeout);
+    return ok ? Date.now() - t0 : Infinity;
+}
+
+async function readiness(): Promise<void> {
+    console.log("\nThe leader's Start waits for members still loading");
+    // A 3 s wait instead of 20 s keeps the run short; the rule is the same
+    const server = await startServer("ready", 19210, { parties: { teamMode: "squad", maxSize: 4 }, maxGames: 3 },
+        { TUNING: JSON.stringify({ parties: { readyWait: 3 } }) });
+    try {
+        // Everyone ready: Start starts at once
+        {
+            const { leader, code } = await newLobby(server, { name: "lead1" });
+            const a = await joinLobby(server, code, { name: "a1" });
+            const b = await joinLobby(server, code, { name: "b1" });
+            for (const c of [leader, a, b]) c.send({ type: CustomTeamMessages.Loaded, loaded: true });
+            await sleep(200);
+            const took = await timedStart(leader, 3000);
+            check(`all members ready: Start starts at once (${took} ms) and nobody is shown waiting`,
+                took < 1000 && [leader, a, b].every(c => c.count(CustomTeamMessages.Started) === 1)
+                && membersOf(leader).every(m => m.loaded === undefined), `${took} ${JSON.stringify(membersOf(leader))}`);
+            for (const c of [leader, a, b]) c.socket.close();
+        }
+
+        // One member never ready: everyone sees who, the leader sees the wait, the match starts after it
+        {
+            const { leader, code } = await newLobby(server, { name: "lead2" });
+            const slow = await joinLobby(server, code, { name: "slow2" });
+            const quick = await joinLobby(server, code, { name: "quick2" });
+            leader.send({ type: CustomTeamMessages.Loaded, loaded: true });
+            quick.send({ type: CustomTeamMessages.Loaded, loaded: true });
+            slow.send({ type: CustomTeamMessages.Loaded, loaded: false });
+            const shown = await until(() => membersOf(quick).find(m => m.name === "slow2")?.loaded === false);
+            check("a member still loading is shown so to everyone (loaded: false)", shown, JSON.stringify(membersOf(quick)));
+            const t0 = Date.now();
+            leader.send({ type: CustomTeamMessages.Start });
+            const waitShown = await until(() => typeof leader.last(CustomTeamMessages.Update)?.waitMs === "number");
+            const waitMs = leader.last(CustomTeamMessages.Update)?.waitMs as number | undefined;
+            check(`the leader's Start waits, and the lobby says for how long (${waitMs} ms)`,
+                waitShown && waitMs !== undefined && waitMs > 2000 && waitMs <= 3000 && leader.count(CustomTeamMessages.Started) === 0,
+                JSON.stringify(leader.last(CustomTeamMessages.Update)));
+            await until(() => leader.count(CustomTeamMessages.Started) > 0, 6000);
+            const after = Date.now() - t0;
+            check(`a member who never gets ready holds the start only for the wait (${after} ms)`,
+                after >= 2800 && after < 4500 && [leader, slow, quick].every(c => c.count(CustomTeamMessages.Started) === 1),
+                `${after} ms`);
+            check("the member still loading gets a key all the same, and the wait is over",
+                keyOf(slow) !== undefined && leader.last(CustomTeamMessages.Update)?.waitMs === undefined, JSON.stringify(leader.last(CustomTeamMessages.Update)));
+            // Ready later: they join with their key while the match takes joins
+            slow.send({ type: CustomTeamMessages.Loaded, loaded: true });
+            await sleep(1500);
+            const g = await getGame(server, code);
+            const late = await joinedMode(g.address ?? "", "slow2", code, keyOf(slow));
+            const lead = await joinedMode(g.address ?? "", "lead2", code, keyOf(leader));
+            check("once ready, the late member joins the party's match with their key, on the party's team",
+                late.teamMode === TeamMode.Squad && late.teamID !== undefined && late.teamID === lead.teamID,
+                `${JSON.stringify(late.player.joined)} / ${JSON.stringify(lead.player.joined)}`);
+            for (const p of [late, lead]) p.player.leave();
+            for (const c of [leader, slow, quick]) c.socket.close();
+        }
+
+        // Start twice: the second starts at once
+        {
+            const { leader, code } = await newLobby(server, { name: "lead3" });
+            const slow = await joinLobby(server, code, { name: "slow3" });
+            slow.send({ type: CustomTeamMessages.Loaded, loaded: false });
+            await until(() => membersOf(leader).some(m => m.loaded === false));
+            leader.send({ type: CustomTeamMessages.Start });
+            await until(() => typeof leader.last(CustomTeamMessages.Update)?.waitMs === "number");
+            await sleep(300);
+            const took = await timedStart(leader, 2000);
+            await sleep(3500); // past the wait: no second match
+            check(`the leader pressing Start again starts at once (${took} ms), and only one match is started`,
+                took < 1000 && leader.count(CustomTeamMessages.Started) === 1 && slow.count(CustomTeamMessages.Started) === 1,
+                `${took} ms, ${leader.count(CustomTeamMessages.Started)} Started`);
+            for (const c of [leader, slow]) c.socket.close();
+        }
+
+        // Ready during the wait: starts at once
+        {
+            const { leader, code } = await newLobby(server, { name: "lead4" });
+            const slow = await joinLobby(server, code, { name: "slow4" });
+            slow.send({ type: CustomTeamMessages.Loaded, loaded: false });
+            await until(() => membersOf(leader).some(m => m.loaded === false));
+            leader.send({ type: CustomTeamMessages.Start });
+            await until(() => typeof leader.last(CustomTeamMessages.Update)?.waitMs === "number");
+            await sleep(500);
+            const t0 = Date.now();
+            slow.send({ type: CustomTeamMessages.Loaded, loaded: true });
+            await until(() => leader.count(CustomTeamMessages.Started) > 0, 3000);
+            const took = Date.now() - t0;
+            check(`the last member getting ready during the wait starts the match at once (${took} ms)`, took < 1000, `${took} ms`);
+            for (const c of [leader, slow]) c.socket.close();
+        }
+
+        // A member leaving while the lobby waits
+        {
+            const { leader, code } = await newLobby(server, { name: "lead5" });
+            const slow = await joinLobby(server, code, { name: "slow5" });
+            const stay = await joinLobby(server, code, { name: "stay5" });
+            slow.send({ type: CustomTeamMessages.Loaded, loaded: false });
+            await until(() => membersOf(leader).some(m => m.loaded === false));
+            leader.send({ type: CustomTeamMessages.Start });
+            await until(() => typeof leader.last(CustomTeamMessages.Update)?.waitMs === "number");
+            await sleep(300);
+            const t0 = Date.now();
+            slow.socket.close(LOBBY_LEAVE_CODE);
+            await until(() => leader.count(CustomTeamMessages.Started) > 0, 3000);
+            const took = Date.now() - t0;
+            check(`the member still loading leaves during the wait: the match starts at once for the rest (${took} ms)`,
+                took < 1000 && stay.count(CustomTeamMessages.Started) === 1 && membersOf(leader).length === 2, `${took} ms ${JSON.stringify(membersOf(leader))}`);
+            for (const c of [leader, stay]) c.socket.close();
+        }
+
+        // A page that never says whether it is ready (an older client) is not waited for
+        {
+            const { leader, code } = await newLobby(server, { name: "lead6" });
+            const old = await joinLobby(server, code, { name: "old6" });
+            await sleep(200);
+            const took = await timedStart(leader, 3000);
+            check(`a member whose page never reports is taken to be ready: Start starts at once (${took} ms)`,
+                took < 1000 && old.count(CustomTeamMessages.Started) === 1, `${took} ms`);
+            for (const c of [leader, old]) c.socket.close();
+        }
+    } finally {
+        await server.stop();
+    }
+}
+
+async function keptPlaces(): Promise<void> {
+    console.log("\nA lobby keeps the place of a leader, or of its last member, for a reload");
+    const server = await startServer("kept", 19220, { parties: { teamMode: "squad", maxSize: 2 }, maxGames: 2 },
+        { TUNING: JSON.stringify({ parties: { keepPlaceFor: 3 } }) });
+    try {
+        const lead = await identity(server);
+        const friend = await identity(server);
+        const stranger = await identity(server);
+
+        // The leader reloads while a member is there
+        {
+            const { leader, code } = await newLobby(server, { name: "boss", token: lead.token });
+            const member = await joinLobby(server, code, { name: "pal", token: friend.token });
+            await dropLobby(leader);
+            const away = await until(() => membersOf(member)[0]?.away === true && member.last(CustomTeamMessages.Update)?.isLeader === false);
+            check("the leader's page goes: the member sees the leader's place kept (away), and does not lead",
+                away, JSON.stringify(member.last(CustomTeamMessages.Update)));
+            const full = await upgradeStatus(server, { teamID: code, token: stranger.token });
+            check("while kept, the place still counts: another player is refused from the full lobby (HTTP 409)", full === 409, `status ${full}`);
+            const back = await joinLobby(server, code, { name: "boss", token: lead.token, rejoin: "1" });
+            check("the leader comes back within the time with the same id: leads again, first in the list",
+                back.last(CustomTeamMessages.Join)?.isLeader === true
+                && await until(() => membersOf(member).length === 2 && membersOf(member)[0]?.away === undefined && membersOf(member)[0]?.name === "boss"),
+                JSON.stringify(membersOf(member)));
+            back.socket.close();
+            member.socket.close();
+        }
+
+        // A lone leader reloads: the lobby and its invite link stay
+        {
+            const { leader, code } = await newLobby(server, { name: "solo", token: lead.token });
+            await dropLobby(leader);
+            await sleep(300);
+            const linkStatus = (await fetch(`${server.apiUrl}/team?teamID=${code}`)).status;
+            check("a lone leader's page goes: the lobby is kept and its code still answers (HTTP 426 to a plain GET, not 404)",
+                linkStatus === 426, `status ${linkStatus}`);
+            // Someone else with the invite link takes a place, but not the lead
+            const guest = await joinLobby(server, code, { name: "guest", token: stranger.token });
+            check("another player with the invite joins the kept lobby as a member, not as its leader",
+                guest.last(CustomTeamMessages.Join)?.isLeader === false && membersOf(guest)[0]?.away === true, JSON.stringify(membersOf(guest)));
+            const back = await joinLobby(server, code, { name: "solo", token: lead.token, rejoin: "1" });
+            check("the leader comes back and leads again; the guest stays a member",
+                back.last(CustomTeamMessages.Join)?.isLeader === true
+                && await until(() => guest.last(CustomTeamMessages.Update)?.isLeader === false && membersOf(guest).length === 2 && membersOf(guest)[0]?.away === undefined),
+                JSON.stringify(guest.last(CustomTeamMessages.Update)));
+            back.socket.close(LOBBY_LEAVE_CODE);
+            guest.socket.close(LOBBY_LEAVE_CODE);
+        }
+
+        // Nobody comes back: the place goes, the lead passes on, the lobby is removed
+        {
+            const { leader, code } = await newLobby(server, { name: "gone", token: lead.token });
+            const member = await joinLobby(server, code, { name: "pal", token: friend.token });
+            await dropLobby(leader);
+            const passed = await until(() => member.last(CustomTeamMessages.Update)?.isLeader === true && membersOf(member).length === 1, 5000);
+            check("a leader who does not come back loses the place after the time; the member then leads", passed,
+                JSON.stringify(member.last(CustomTeamMessages.Update)));
+            await dropLobby(member);
+            await sleep(500);
+            const kept = (await fetch(`${server.apiUrl}/team?teamID=${code}`)).status;
+            await sleep(3200);
+            const removed = (await fetch(`${server.apiUrl}/team?teamID=${code}`)).status;
+            check("the last member's place is kept, then the lobby is removed after the time (426, then 404)",
+                kept === 426 && removed === 404, `${kept} then ${removed}`);
+            const late = openLobby(server, { teamID: code, token: friend.token, rejoin: "1" });
+            let refused = false;
+            try {
+                await late.opened;
+            } catch {
+                refused = true;
+            }
+            check("coming back after that finds no lobby", refused);
+        }
+
+        // Leaving on purpose, and a page with no id, keep nothing
+        {
+            const { leader, code } = await newLobby(server, { name: "quit", token: lead.token });
+            leader.socket.close(LOBBY_LEAVE_CODE);
+            await leader.closed;
+            await sleep(300);
+            const left = (await fetch(`${server.apiUrl}/team?teamID=${code}`)).status;
+            const anon = await newLobby(server, { name: "anon" });
+            await dropLobby(anon.leader);
+            await sleep(300);
+            const anonStatus = (await fetch(`${server.apiUrl}/team?teamID=${anon.code}`)).status;
+            check("a leader who leaves on purpose, or one without an id, does not keep the lobby (404 at once)",
+                left === 404 && anonStatus === 404, `${left} ${anonStatus}`);
+        }
+
+        // The same id is needed: a reload with another id does not get the lead
+        {
+            const { leader, code } = await newLobby(server, { name: "real", token: lead.token });
+            await dropLobby(leader);
+            await sleep(200);
+            const impostor = await joinLobby(server, code, { name: "real", token: stranger.token, rejoin: "1" });
+            const forged = openLobby(server, { teamID: code, name: "real", token: `${lead.token.split(".").slice(0, 2).join(".")}.${"B".repeat(22)}`, rejoin: "1" });
+            await Promise.race([forged.opened, forged.closed]).catch(() => { /* refused: the lobby is full */ });
+            await sleep(300);
+            check("a different player, or a forged token with the leader's id, cannot take the kept place",
+                impostor.last(CustomTeamMessages.Join)?.isLeader === false && forged.count(CustomTeamMessages.Join) === 0,
+                `${JSON.stringify(impostor.last(CustomTeamMessages.Join))} forged joined ${forged.count(CustomTeamMessages.Join)}`);
+            for (const c of [impostor, forged]) c.socket.close(LOBBY_LEAVE_CODE);
+        }
+    } finally {
+        await server.stop();
+    }
+}
+
+async function partyKeys(): Promise<void> {
+    console.log("\nKeys to a party's match: a reload mid-match, a member removed after the start");
+    const server = await startServer("keys", 19230, { parties: { teamMode: "squad", maxSize: 4 }, maxGames: 3 });
+    try {
+        const lead = await identity(server);
+        const friend = await identity(server);
+        const third = await identity(server);
+        const { leader, code } = await newLobby(server, { name: "boss", token: lead.token });
+        const member = await joinLobby(server, code, { name: "pal", token: friend.token });
+        const extra = await joinLobby(server, code, { name: "extra", token: third.token });
+        check("Start sends each member a key of its own", await startParty(leader) === "started"
+            && await until(() => keyOf(member) !== undefined && keyOf(extra) !== undefined)
+            && new Set([keyOf(leader), keyOf(member), keyOf(extra)]).size === 3);
+        const g = await getGame(server, code);
+        const address = g.address ?? "";
+        const a = await joinedMode(address, "boss", code, keyOf(leader));
+        const b = await joinedMode(address, "pal", code, keyOf(member));
+
+        // The member reloads mid-match: both sockets go, the page comes back to the lobby
+        const oldKey = keyOf(member);
+        b.player.socket.terminate();
+        await dropLobby(member);
+        await sleep(300);
+        const again = await joinLobby(server, code, { name: "pal", token: friend.token, rejoin: "1" });
+        const fresh = await until(() => keyOf(again) !== undefined);
+        check("a member back in the lobby after a reload mid-match is sent Started with a new key",
+            fresh && keyOf(again) !== oldKey, `${keyOf(again)} vs ${oldKey}`);
+        const rejoined = await joinedMode(address, "pal", code, keyOf(again));
+        check("with it they rejoin the party's match on the party's team",
+            rejoined.teamMode === TeamMode.Squad && rejoined.teamID === a.teamID, JSON.stringify(rejoined.player.joined));
+        const stale = await joinedMode(address, "pal", code, oldKey);
+        check("the old key does not work again", stale.player.joined === undefined);
+
+        // The leader removes a member who has not joined yet: their unused key is taken back
+        const extraKey = keyOf(extra);
+        const extraIndex = membersOf(leader).findIndex(m => m.name === "extra");
+        leader.send({ type: CustomTeamMessages.KickPlayer, playerId: extraIndex });
+        await Promise.race([extra.closed, sleep(3000)]);
+        await sleep(300);
+        const removed = await joinedMode(address, "extra", code, extraKey);
+        check("a member removed after the start cannot use the key they were sent", removed.player.joined === undefined);
+
+        // Someone who joins the lobby after the start has no key to this match
+        const newcomer = await joinLobby(server, code, { name: "late", token: third.token });
+        await sleep(500);
+        check("a member who joins after the start is sent no key to the running match", newcomer.count(CustomTeamMessages.Started) === 0);
+
+        for (const p of [a, rejoined, stale, removed]) p.player.leave();
+        for (const c of [leader, again, newcomer]) c.socket.close();
+    } finally {
+        await server.stop();
+    }
+}
+
+async function sizeLimit(): Promise<void> {
+    console.log("\nA match never holds more participants than its limit");
+    // The village fills itself with bots; here up to the limit, fast, so bots and players race
+    const server = await startServer("limit30", 19240, { map: "village", maxGames: 1, maxPlayersPerGame: 30 },
+        { TUNING: JSON.stringify({ match: { targetParticipants: 30, botFillDelay: 0, botFillInterval: 0.05 } }) });
+    try {
+        const first = await getGame(server);
+        const opener = await joinedMode(first.address ?? "", "opener");
+        await sleep(600); // bots start arriving
+        // Forty more at once, straight to the game, past matchmaking
+        const crowd = Array.from({ length: 40 }, (_, i) => play(first.address ?? "", `crowd${i}`));
+        const closes = await Promise.all(crowd.map(p => Promise.race([p.closed, sleep(10000).then(() => undefined)])));
+        await sleep(1500);
+        const joined = crowd.filter(p => p.joined !== undefined).length;
+        const full = closes.filter(c => c?.code === DisconnectCode.GameFull);
+        const others = closes.filter(c => c !== undefined && c.code !== DisconnectCode.GameFull);
+        const seen = Math.max(opener.player.maxAlive, ...crowd.map(p => p.maxAlive));
+        check(`forty joins at once with bots filling: at most 30 alive in any update (largest seen ${seen}; ${joined} joined, ${full.length} told the match is full)`,
+            seen <= 30 && seen >= 29 && joined + full.length === 40 && others.length === 0 && full.every(c => c?.reason === "This match is full."),
+            `others ${JSON.stringify(others.slice(0, 3))}`);
+        // Matchmaking sends no one into a full match: with one slot it says no game
+        const answers = await Promise.all(Array.from({ length: 10 }, () => getGame(server)));
+        check("matchmaking then has no place for more players in the full match",
+            answers.every(a => a.success === false && a.reason === "no_game_available"), JSON.stringify(answers[0]));
+        for (const p of [opener.player, ...crowd]) p.leave();
+    } finally {
+        await server.stop();
+    }
+
+    // Matchmaking itself: forty players ask at once; no game is handed more than it holds
+    const server2 = await startServer("limit30b", 19250, { map: "village", maxGames: 3, maxPlayersPerGame: 30 },
+        { TUNING: JSON.stringify({ match: { targetParticipants: 30, botFillDelay: 0, botFillInterval: 0.05 } }) });
+    try {
+        const answers = await Promise.all(Array.from({ length: 40 }, () => getGame(server2)));
+        const perGame = new Map<number, number>();
+        for (const a of answers) if (a.gameID !== undefined) perGame.set(a.gameID, (perGame.get(a.gameID) ?? 0) + 1);
+        const players = answers.map((a, i) => play(a.address ?? "", `asker${i}`));
+        await Promise.all(players.map(p => Promise.race([p.closed, until(() => p.joined !== undefined, 15000)])));
+        await sleep(3000);
+        const seen = Math.max(...players.map(p => p.maxAlive));
+        const joined = players.filter(p => p.joined !== undefined).length;
+        check(`forty asking matchmaking at once: no game handed more than 30 (${[...perGame.values()].join(", ")}), at most 30 alive in any update (${seen}), all ${joined} placed`,
+            [...perGame.values()].every(n => n <= 30) && seen <= 30 && joined === 40, JSON.stringify([...perGame]));
+        for (const p of players) p.leave();
+    } finally {
+        await server2.stop();
+    }
+}
+
+async function addressLimit(): Promise<void> {
+    console.log("\nA player over a per-address limit is told so");
+    const server = await startServer("address", 19260, { maxGames: 1, maxSimultaneousConnections: 2, maxJoinAttempts: { count: 6, duration: 60000 } });
+    try {
+        const g = await getGame(server);
+        const a = await joinedMode(g.address ?? "", "home1");
+        const b = await joinedMode(g.address ?? "", "home2");
+        const third = play(g.address ?? "", "home3");
+        const closed = await Promise.race([third.closed, sleep(5000).then(() => undefined)]);
+        check("a third socket from one address (limit 2) opens and is closed at once with 4005 and a plain reason",
+            closed?.code === DisconnectCode.TooManyFromAddress && /Too many players are connected from your network/.test(closed.reason)
+            && third.joined === undefined, JSON.stringify(closed));
+        const before = a.player.updates;
+        await sleep(1000);
+        check("the players already in the match play on (updates keep coming)",
+            a.player.updates > before + 20 && b.player.socket.readyState === WebSocket.OPEN, `${a.player.updates - before} updates`);
+        // The refused socket did not count: one leaves, and the next one gets in
+        b.player.leave();
+        await b.player.closed;
+        await sleep(200);
+        const c = await joinedMode(g.address ?? "", "home3");
+        check("once one leaves, the next player from that address gets in", c.teamMode === TeamMode.Solo, JSON.stringify(c.player.joined));
+        // Join attempts: six a minute; the seventh is told the same way
+        const tries: Player[] = [];
+        for (let i = 0; i < 3; i++) {
+            const t = play(g.address ?? "", `try${i}`);
+            tries.push(t);
+            await Promise.race([t.closed, sleep(1500)]);
+            t.leave();
+            await sleep(100);
+        }
+        const last = play(g.address ?? "", "try-last");
+        const lastClose = await Promise.race([last.closed, sleep(5000).then(() => undefined)]);
+        check("past the join attempts a minute, the socket is closed with 4005 too",
+            lastClose?.code === DisconnectCode.TooManyFromAddress, JSON.stringify(lastClose));
+        for (const p of [a.player, c.player]) p.leave();
+    } finally {
+        await server.stop();
+    }
+}
+
 async function main(): Promise<void> {
     const only = process.argv.slice(2);
     const runs: [string, () => Promise<void>][] = [
@@ -1034,7 +1469,12 @@ async function main(): Promise<void> {
         ["pinned", pinned],
         ["guards", guards],
         ["idle", idleSlots],
-        ["dead", deadWorkers]
+        ["dead", deadWorkers],
+        ["ready", readiness],
+        ["kept", keptPlaces],
+        ["keys", partyKeys],
+        ["size", sizeLimit],
+        ["address", addressLimit]
     ];
     for (const [name, run] of runs) {
         if (only.length && !only.includes(name)) continue;

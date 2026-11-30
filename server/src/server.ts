@@ -6,7 +6,7 @@ import { GameConstants } from "@common/constants";
 import { Badges } from "@common/definitions/badges";
 import { BUILD_ID_MAX_LENGTH, checkVersion, isSafeAscii, PLAYER_TOKEN_MAX_LENGTH, platformFromTag } from "@common/handshake";
 import { Skins } from "@common/definitions/items/skins";
-import { PunishmentMessage } from "@common/typings";
+import { LOBBY_LEAVE_CODE, PunishmentMessage } from "@common/typings";
 import os from "os";
 import { version } from "../../package.json";
 import { Analytics, type AnalyticsEvent } from "./analytics";
@@ -804,14 +804,14 @@ if (Cluster.isPrimary && require.main === module) {
                 player.team.handleMessage(player, parsed);
             },
 
-            close(socket: Bun.ServerWebSocket<CustomTeamPlayerContainer>, code: number, reason: string) {
+            close(socket: Bun.ServerWebSocket<CustomTeamPlayerContainer>, code: number) {
                 const { player } = socket.data;
                 // A socket that is no longer the member's (a kept place taken back on a new one)
                 if (!player || player.socket !== socket) return;
 
                 // A page that leaves on purpose says so; any other end may be a
                 // reload, for which the lobby keeps a leader's or a last member's place
-                const kind: LeaveKind = code === 1000 && reason === "left" ? "left" : "lost";
+                const kind: LeaveKind = code === LOBBY_LEAVE_CODE ? "left" : "lost";
                 player.team.memberLeft(player, kind);
             }
         }
