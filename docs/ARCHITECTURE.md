@@ -16,7 +16,7 @@ These did not hold, or need a qualifier:
 4. **Upstream's protocol check runs after the whole join packet is decoded.** A client with a different join layout could fail inside the decoder, never reach the check, and be dropped five seconds later with "JoinPacket not received". Fixed in this fork: the join packet starts with a frozen version prefix that is checked first.
 5. **Upstream's version mismatch has no reason code and no update screen.** The server closed the socket with code 1000 and the text `Invalid game version (expected X, was Y)`; the client matched that text, called `alert()` and reloaded. Fixed in this fork: close codes and an update screen.
 6. **There are no ad or analytics scripts to remove.** `client/index.html` loads one script, the game. What does point at upstream is listed under "Upstream infrastructure".
-7. **Bots have no AI.** The `gunsTest` plugin creates socketless players and parks them in a row holding guns. The only moving bots are in `tests/src/stressTest.ts`, which opens real WebSockets and sends random input. This fork adds the rules and the path finding for server-controlled players (see "Server-controlled players" and "Path finding").
+7. **Bots have no AI.** The `gunsTest` plugin creates socketless players and parks them in a row holding guns. The only moving bots are in `tests/src/stressTest.ts`, which opens real WebSockets and sends random input. This fork adds the rules, the path finding and a controller that drives zombies and bots (see "Server-controlled players", "The controller for zombies and bots" and "Path finding").
 8. **Keyboard and touch are not treated identically.** Movement is. Firing is not: the server repeats single-fire guns and melee attacks for a player who joined with the touch flag, and that flag is the client's own claim. See "One input contract" in `docs/PROTOCOL.md`.
 9. **Some gun audio has unclear provenance.** `client/public/audio/credits.txt` credits "Other gun sound effects" and two MG36 sounds to a third-party sound pack made for another game. This project uses nothing taken from other games, so these need replacing or clearing before launch. They are still in place.
 10. **Upstream ships a packet bug that team modes can trigger.** `KillPacket` writes a byte that its decoder skips when a self-downed player bleeds out, which misaligns that tick's message for every client. Solo is not affected. Details under "Hazards" in `docs/PROTOCOL.md`.
@@ -31,7 +31,7 @@ These did not hold, or need a qualifier:
 | `client/` | Vite + TypeScript + PixiJS 8 client. `index.html` is the whole menu and HUD; `src/scripts/` is the game. |
 | `client/public/img/game/` | About 1,800 SVG sprites and the spritesheet manifests. |
 | `client/vite/plugins/` | Build plugins: image spritesheets, audio spritesheets, translations, news posts. |
-| `server/src/ai/` | Server-controlled players: creating and removing bots and zombies (`participants.ts`), bot nicknames (`names.ts`), path finding and walking (`nav/`). Added by this fork. |
+| `server/src/ai/` | Server-controlled players: the controller that fills a match and decides what each zombie and bot does (`brain.ts`, `agent.ts`, `zombie.ts`, `bot.ts`, `placement.ts`), creating and removing bots and zombies (`participants.ts`), bot nicknames (`names.ts`), path finding and walking (`nav/`). Added by this fork. |
 | `server/src/data/tuning.ts` | Every tunable number of a village match, overridable when the server starts (see "Tuning"). Added by this fork. |
 | `tests/src/` | Definition and SVG validators, math unit tests, WebSocket stress test, and this fork's network and headless game tests (see "Tests added by this fork"). |
 
@@ -85,7 +85,7 @@ The origin check is `isOriginAllowed` in `net.ts`. It is called by the `api` wra
 ## How a match starts
 
 1. The primary creates game 0 at boot (`gameManager.newGame(0)`); its worker sets `allowJoin: true`.
-2. A player connects and sends a join packet (next section). `Game.activatePlayer` adds them to `livingPlayers`. Bots and zombies join the same way without a socket (see "Server-controlled players").
+2. A player connects and sends a join packet (next section). `Game.activatePlayer` adds them to `livingPlayers`. Bots and zombies join the same way without a socket (see "Server-controlled players"). On a map with an `ai` entry, such as the village, the first real player's join makes the controller place zombies and start filling the match with bots (see "The controller for zombies and bots").
 3. The start countdown begins when `Game.canStart` is true: the participants alive (`Game.aliveCount`: real players and bots, never zombies, or teams in team modes) reach `Config.minTeamsToStart` (default 2), and at least one real player is alive (`Game.hasLivingRealPlayer`). Bots alone therefore never start a match. The countdown lasts 3 seconds. When it runs out the match starts only if a real player is still alive: `_started = true`, `startedTime` is set, and the gas leaves its inactive stage (`Gas.advanceGasStage` in `server/src/gas.ts`, stages from the map's `gas.stages` or from `server/src/data/gasStages.ts`). If no real player is alive then, the countdown simply ends, and the next join that finds `canStart` true begins a new one. Participants dying during the countdown do not stop it. A player leaving or removed before the start cancels it when `canStart` becomes false (in team modes, when fewer than two participants are alive).
 4. Joining closes `spawnWindow` seconds after the game starts, minus 3. `spawnWindow` is 84 by default (the constant `GAME_SPAWN_WINDOW` in `server/src/data/gasStages.ts`), a map's `gameSpawnWindow` overrides it, and the village's `onGenerate` sets it to `Tuning.village.joinWindow` (25). `GameManager.findGame` then routes new players to another slot.
 5. Each tick checks the win condition: one participant (or one team) left and at least 5 seconds since the start. Zombies still walking about are skipped and win nothing. Winners get a `GameOver` packet, the game reports `over: true`, and one second later every socket is closed with "Game ended".
@@ -217,13 +217,13 @@ Events cover the player life cycle (`player_will_connect`, `player_did_connect`,
 
 The full event list is the `Events` object at the top of `server/src/pluginManager.ts`, with a comment per event. `PluginManager.loadPlugins` imports the names in `Config.plugins`.
 
-Shipped plugins: `juggernautPlugin`, `placeObjectPlugin`, `speedTogglePlugin`, `teleportPlugin`, `weaponSwapPlugin`, loaded when named in `Config.plugins`, and this fork's `matchLogPlugin`, which every game loads. `Navigation` (see "Path finding") loads a small plugin of its own in code to follow obstacle changes.
+Shipped plugins: `juggernautPlugin`, `placeObjectPlugin`, `speedTogglePlugin`, `teleportPlugin`, `weaponSwapPlugin`, loaded when named in `Config.plugins`, and this fork's `matchLogPlugin`, which every game loads. This fork's `AiPlugin` (`server/src/ai/brain.ts`) is loaded by the `Game` constructor on maps that ask for it (see "The controller for zombies and bots"). `Navigation` (see "Path finding") loads a small plugin of its own in code to follow obstacle changes, unless it is built with `{ subscribe: false }`, as the controller builds it.
 
 `game_tick` handlers run at the end of every tick, after the win check. Their time is measured apart from the tick and logged as `ai` (see "Update loop").
 
 ## Server-controlled players
 
-Bots and zombies are `Player` objects without a socket. They move, collide, fight, open doors and are drawn exactly like real players. They are driven by a server-side controller through `player.processInputs()`, the same path a network input takes. Nothing in the server creates them on its own yet: today only the tests call the functions below. Both are for solo mode only. In team modes the functions refuse, with one warning per game, and team modes are otherwise unchanged.
+Bots and zombies are `Player` objects without a socket. They move, collide, fight, open doors and are drawn exactly like real players. They are driven by a server-side controller through `player.processInputs()`, the same path a network input takes (see "The controller for zombies and bots"). The controller creates and removes them with the functions below, and the tests call them directly too. Both are for solo mode only. In team modes the functions refuse, with one warning per game, and team modes are otherwise unchanged.
 
 - A **bot** (`Player.isBot`: no socket and not a zombie) is a participant. It counts wherever a real player counts: players alive, the start, placement, the kill leader, the win.
 - A **zombie** (`Player.isZombie`, set once before the zombie is activated) is never a participant. It stays in `Game.livingPlayers`, so it is updated every tick, and is also kept in `Game.livingZombies`.
@@ -268,15 +268,166 @@ Both spawn functions return `undefined` in a team mode, when the game is over, o
 
 The client shows `zombieKills` in a counter beside the kill counter (`#zombie-kill-counter` in `client/index.html`, `UIManager.updateUI` in `client/src/scripts/managers/uiManager.ts`), hidden until the first value arrives, and as a `Zombies:` line on the game-over card.
 
-A spawn or removal of more than 255 players in one tick is cut off on the wire (the new and deleted player lists have a one-byte length), so many spawns should be spread over ticks.
+A spawn or removal of more than 255 players in one tick is cut off on the wire (the new and deleted player lists have a one-byte length), so many spawns should be spread over ticks. The controller spreads its own (`Tuning.ai.spawnsPerTick` and `Tuning.ai.removalsPerTick`).
 
 ### Stress clients
 
 `tests/src/stressTest.ts` connects WebSocket clients (70 by default) that wander, shoot, swap weapons and emote. Address, count, duration and the share of touch clients come from environment variables listed at the top of the file. To the server these are real players, not bots.
 
+## The controller for zombies and bots
+
+`AiPlugin` (`server/src/ai/brain.ts`) decides what every zombie and bot in one game does. It hands each decision to `player.processInputs`, the path a network input takes, so a bot or a zombie can do nothing a real player could not. It never touches the tick loop, physics or the network code. All of its work runs in its `game_tick` handler, which the tick log reports as `ai` (see "Update loop"). An **agent** is the controller's object for one zombie or bot (`Agent`, with the subclasses `ZombieAgent` and `BotAgent`).
+
+### Loading
+
+A map asks for the controller with the optional `ai` field of `MapDefinition` (`server/src/data/maps.ts`): `{ zombies, bots }`, two flags. `village` sets both. The `Game` constructor loads `AiPlugin` with `pluginManager.loadPlugin` when the map definition has an `ai` entry, after the map and the gas are built and before `game_created` is emitted. This is synchronous on purpose: the plugins named in `Config.plugins` are imported asynchronously (`PluginManager.loadPlugins`), and a controller loaded that way could miss the first player's join. On a map without `ai` nothing is loaded. With one flag off the controller creates no zombies or no bots (`AiPlugin.populate`). `AiPlugin.of(game)` returns a game's controller, and `adoptZombie` and `adoptBot` hand it players created elsewhere, which the tests use.
+
+### The life of a game
+
+1. Until a real player joins, the controller does nothing and holds nothing: no path finder, no agents.
+2. The first real player's join (`player_did_join` for a player with a socket, `AiPlugin._onRealPlayer`) wakes it. It builds the path finder (`AiPlugin.navigation`, a `Navigation` with `{ subscribe: false }`, which the plugin keeps up to date by passing on the four obstacle events itself), plans the spots of `zombies.initialCount` zombies (`planZombieSpots`) and queues them, and schedules the first bot `match.botFillDelay` seconds after the join.
+3. Each tick creates at most `ai.spawnsPerTick` zombies and bots together. Queued zombies come first, as long as fewer than `zombies.maxAlive` are alive. Then comes at most one bot (see "Filling and closing").
+4. The first bot makes two participants with a living real player, so the start countdown begins (see "How a match starts"). With the default values a lone real player's match starts about five seconds after the join, and its last bot arrives a moment later.
+5. Once the match has started, zombies walk in from the edge of the map (`zombies.trickle`): the first wave `startAfter` seconds after the start, then one wave every `interval` seconds, `perWave` zombies each, while fewer than `zombies.maxAlive` are alive. Each is created at a walkable point on open ground along the inner edge of the band where players start (`AiPlugin._edgeSpot`), at least `trickle.minDistance` units from every real player and out of their line of sight, and walks from there to a point in the next safe zone.
+6. The match ends by the game's own rules: the win check, or the empty-match close in `Game.tick`. The worker then builds a new `Game`, with a new controller.
+
+If every real player leaves before the match starts, the controller waits `match.closeWhenEmptyAfter` seconds (counted in `AiPlugin._population`), then empties the lobby (`AiPlugin._clearLobby`): it removes the bots and zombies with `removeAiPlayer`, `ai.removalsPerTick` per tick. After the last one it is as new: the path finder, the list of places and containers, the container claims, the names used and the bot count are dropped, and the next real player gets a fresh fill. A real player who joins while the lobby is being emptied gets the fresh fill as soon as it is empty. The game itself stays open to joins throughout.
+
+### Filling and closing
+
+Three tuning values make the fill rule: `match.targetParticipants` (20), `match.botFillDelay` (2 seconds) and `match.botFillInterval` (0.25 seconds). Starting `botFillDelay` seconds after the first real player joins, the controller adds one bot every `botFillInterval` seconds, as long as all of these hold:
+
+- the game takes joins (`Game.allowJoin`) and is not over,
+- at least one real player is connected, playing or watching (`Game.realPlayerCount`),
+- real players connected plus bots added so far is below `targetParticipants`.
+
+Only a bot that `spawnBot` returned counts as added. A join the game refused does not, and the next interval tries again. The next fill time is set before `spawnBot` is called, so a spawn that throws is retried once per interval, not every tick, and the rest of the population work (the zombie trickle) still runs on the ticks in between.
+
+The count is of bots added, not of bots alive. Real players who arrive during the fill take the places of bots not yet added: five real players get 15 bots. Bots already in the match stay when more real players arrive. A bot that dies is not replaced. A real player who leaves while the fill runs frees a place again. Filling stops for good when the count is reached or when joins close, which on the village is `Tuning.village.joinWindow` seconds after the start, minus 3 (see "How a match starts").
+
+Bots are placed by the map's spawn rule (the edge band on the village). Their names come from `BotNames` (`AiPlugin._botName`): never one name twice in a game, and once every name is in use a name with a number added.
+
+Two rules close a game that real players have left:
+
+| Case | What happens | Enforced by |
+| --- | --- | --- |
+| A started match with no real player connected (playing or watching) for `match.closeWhenEmptyAfter` seconds | The match is closed: `game_end`, `over: true`, the tick loop stops. | `Game.tick` |
+| A lobby that has not started, with no real player connected for `match.closeWhenEmptyAfter` seconds | Bots and zombies are removed and the controller is reset. The game stays open. | `AiPlugin._clearLobby`, started from `AiPlugin._population` |
+
+### Scheduling and what bounds the cost
+
+- **Decision rates.** Each agent decides `ai.decisionsPerSecond` times a second (10) while it is within `ai.farFromHumans` units (110) of a real player, otherwise `ai.slowDecisionsPerSecond` times (2). A dead real player counts at the position of the participant they watch (`AiPlugin._updateHumans` collects these each tick).
+- **Staggering.** Each agent has its own next decision time (`Agent.nextDecision`), drawn at random within one fast interval when it is adopted. Each decision moves it one interval on from the planned time, or to half an interval from now if it fell behind, so each tick handles a slice of the agents.
+- **Decisions brought forward.** A heard shot (at once), a bot's reaction time running out (exactly then), a walker that will reach a corner or the end of its stage before its next decision (`Agent.send`), and a path plan waiting for the budget (within one fast interval, `Agent.step`).
+- **Between decisions** the engine keeps the last input: movement, aim and a held attack.
+- **Bounds.** At most `ai.spawnsPerTick` creations (3) and `ai.removalsPerTick` removals (10) per tick. At most `ai.sightChecks` line of sight checks (4) per look for a participant or for loot. Path searches share `ai.pathsPerTick` slots per tick (see "The budget" under "Path finding"), and a far goal is walked to in stages of about `ai.travelLeg` units, each a short search. The input packet, the points for line of sight and the straight-walk checks are filled in place, and the back-away turns are a constant list, so these allocate nothing per decision.
+- **Exceptions.** Each agent's decision, the population step and the hearing step are each wrapped in a `try`. An uncaught exception in `game_tick` would stop the game's tick loop. An agent whose decision throws gets a neutral input (`Agent.standStill`: no walking, no attack, no actions) and the others carry on. Each one is counted in `AiPlugin.stats.errors`. The first is logged with its stack, then one line per hundred. The match goes on.
+- **Totals.** `AiPlugin.stats` holds the decisions made, the time spent in `game_tick` in all and its worst tick, the ticks and the errors.
+
+### Perception
+
+The engine's own visibility is not used. Players without a socket build no update packet, so their `visibleObjects` and `screenHitbox` are not kept up to date (see the rules table above), and a screen-sized square says nothing about walls. The controller looks for itself: squared distances over `Game.livingPlayers` first, then line of sight (`AiPlugin.canSee`, which calls `Navigation.hasLineOfSight`, the bullet rules with see-through windows) for candidates in range only, nearest first.
+
+`AiPlugin.nearestVisibleParticipant(viewer, range, current?, ratio?, notice?, botRange?, exempt?)` returns the nearest participant (a real player or a bot, never a zombie) within `range` that `viewer` can see. `current` is kept unless another visible one is closer than `ratio` times its distance. `notice`, when given, can rule out a candidate before its line of sight is checked (it gets the squared distance). Bots farther than `botRange` are not candidates at all, except `exempt` (bots pass their current attacker), so a crowd of far bots never uses up the capped checks before a real player is reached. It makes at most `ai.sightChecks` line of sight checks besides the one for `current`, and rules out at most twice that many candidates with `notice`.
+
+**Gunshots.** Every gun use (`inv_item_use` for a gun) is recorded with the shooter's position and layer, and `AiPlugin._hearShots` hands the tick's shots to the zombies (see "Zombies" below). Several shots by one shooter in one tick count once.
+
+**Container claims.** One bot per loot container: `claimContainer`, `releaseContainer` and `claimedByOther` keep a map from container to bot. A claim is released when the bot gives the container up, dies or is removed, a claim by a bot that is dead or gone counts for nothing, and the map is emptied when a lobby is cleared.
+
+### Files
+
+| File | Contents |
+| --- | --- |
+| `brain.ts` | `AiPlugin`: loading, population (first zombies, bot fill, trickle, emptying a lobby), scheduling, perception, hearing gunshots, container claims, catching exceptions, `AiStats`. |
+| `agent.ts` | `Agent`, what zombies and bots share: one player, one `PathFollower`, one input packet filled in place at every decision, the frozen data-less actions in `Actions`, goals (`setGoal` makes a new goal object only when the goal moved by more than a tolerance or changed layer, because the follower tells goals apart by identity), travel in stages of `ai.travelLeg` (`_planLeg`, `step`), `standStill` and `send`. |
+| `zombie.ts` | `ZombieAgent` and `ZombieState`. |
+| `bot.ts` | `BotAgent` and `BotTask`. |
+| `placement.ts` | `MapPlaces`: the buildings bots explore (`places`), `church`, `bunker`, `streets`, `edgeBand`, `placeAt`, `pointInside`. `openGround` (a walkable cell with a floor, no water and no stair). `planZombieSpots`. On the village the buildings come from `VillageRecords`. On any other map with `ai`, every ground-floor building with a roof (a scope hitbox) counts. |
+| `names.ts` | `BotNames`. |
+| `participants.ts`, `nav/` | Creating and removing players, path finding (see "Server-controlled players" and "Path finding"). |
+
+### Zombies
+
+`ZombieAgent` is in one of four states (`ZombieState`):
+
+| State | What it does | Speed |
+| --- | --- | --- |
+| `Idle` | Shambles between random walkable points within `zombies.wanderRadius` (12) of its **anchor**, less two grid cells, pausing `zombies.idlePause` (1 to 4 seconds) between them. | `idleSpeed` |
+| `Chase` | Walks to where it last saw its target and claws once the target is within `zombies.attackRange` (5, centre to centre) and in sight, facing it. | `chaseSpeed` |
+| `Search` | After a chase, walks to where it last saw the target, for at most `zombies.searchTime` seconds (8), then idles there. | `idleSpeed` |
+| `Investigate` | Walks to where a shot was fired, for at most `zombies.noiseMemory` seconds (10) after the latest shot it heard, then idles there. | `chaseSpeed` |
+
+Speeds are fractions of a player's walking speed set with `setZombieSpeed`: `zombies.idleSpeed` (0.3) and `zombies.chaseSpeed` (0.75). Health, claw damage and cooldown come from `spawnZombie` (see "Creating and removing them").
+
+- **Anchor.** The spot it was placed on, or for a zombie that walked in from the edge, the point in the zone it was sent to. A zombie that idles after a chase, a search or an investigation takes the place where it stands as its new anchor (`ZombieAgent.idleHere`).
+- **Sight.** At every decision, from any state, `nearestVisibleParticipant` within `zombies.sightRange` (20). A participant seen starts or continues a chase. The target is kept unless another is closer than `zombies.switchTargetRatio` (0.6) times its distance. A target that dies or leaves ends the chase at once. Not seeing the target for `zombies.loseSightAfter` seconds (6) turns the chase into a search. Zombies chase bots as well as real players, and never other zombies.
+- **Following the zone.** With `zombies.followZone` on, once the gas is active, an idle zombie whose anchor is outside the next safe zone takes a new anchor at a point within 0.7 of the next zone's radius from its centre (`AiPlugin.pointInZone`) and walks there at idle speed.
+- **Gunshots.** Only `Idle` and `Investigate` zombies hear. A zombie hears a shot fired within `zombies.noiseRange` units (60) of it. With `zombies.noiseReachesBunker` off (the default), every layer below the ground (the bunker and its stairs) is "below": a zombie below hears only shots fired below, and a zombie on the ground or above only shots fired there. Hearing (`ZombieAgent.hear`) turns the zombie toward the shot at once and sends it running there. An idle zombie that hears a shot enters `Investigate` and shows the `zombie_face` emote once. Another shot heard while it investigates moves its goal and renews its time, with no emote (`ZombieAgent.alerts` counts the alerts).
+- **Doors.** A closed door the follower reports in reach is hit: the zombie holds the attack facing it, and a melee hit opens a door. Zombies never send Interact and never break obstacles to get through.
+- **Giving up.** A goal the follower cannot reach is dropped and the zombie idles where it stands. An idle zombie whose wander point cannot be reached pauses for `idlePause.max` seconds and picks another.
+
+The comment at the top of `zombie.ts` does not mention that a search walks at idle speed or the rule for shots between the bunker and the surface.
+
+### Bots
+
+`BotAgent.decide` does the first of these that applies, and records it in `BotAgent.task` (`BotTask`):
+
+1. **Zone** (`_zoneGoal`). Once the gas is active: in the gas, farther from the next zone's centre than its radius, or, while the gas is advancing, farther than `bots.zoneMargin` (0.85) times that radius. The bot walks to a point toward the centre and a little to one side, between half of and all of `bots.zoneInner` (0.45) times the radius from the centre, chosen again at each gas stage. The radius used is at least `bots.zoneFloor` (0.5) times the current circle's radius: with the village's gas table this matters in the last circle, which closes to nothing, and the bots then spread over what is left of it instead of all heading for one point. On the way it shoots at an enemy it has reacted to and would fight, reloading an empty gun to do so, and otherwise only holds its best weapon, without reloading.
+2. **Fight** (`_fight`). An enemy (see "What a bot notices" below) whose reaction time is over and that it fights: every enemy, with a gun that can fire, and with none only those `_gunlessFights` picks.
+3. **Heal** (`_heal`). Health below `bots.healBelow` (55), no enemy it would fight, and a healing item to use.
+4. **Loot** (`_goLoot`). The wanted loot the last look around chose.
+5. **Break** (`_goBreak`). The loot container it has claimed.
+6. **Explore** (`_explore`).
+
+Then, in every decision: a breakable obstacle in its way is punched (`_hitBlocker`) before the weapon upkeep (`_upkeep`: hold the best gun, reload an empty gun it holds, fists when no gun can fire), so only one weapon is asked for. Every weapon request goes through `_equip`, and the first in a decision wins: two would both be sent, each restarting the switch delay. A door the follower reports in reach is opened with Interact, at most once every 0.8 seconds and not while attacking, and not while loot the bot can take lies nearer within the pick-up reach, because Interact takes the nearest thing it can and would pick that up instead (`_lootNearerThan`). The swing rule and the progress watch come last (below).
+
+The comment at the top of `bot.ts` gives the same order. It says a bot heals with no enemy in sight, where the code heals with no enemy it would fight. It does not mention `bots.botSightRange` or `bots.zoneFloor`.
+
+**What a bot notices** (`_perceive`, `_noticed`):
+
+- Participants: `nearestVisibleParticipant` within `bots.sightRange` (50), keeping its current enemy unless another is closer than 0.7 times its distance. A participant within `bots.sightIntoBuildings` (10) is always noticed, and so is whoever hit it within `bots.hitMemory` seconds (3). Beyond that, another bot is noticed only within `bots.botSightRange` (22), and a participant inside a roofed building the bot is not in (`MapPlaces.placeAt`) not at all. Real players are noticed at the full `sightRange`.
+- Zombies within `bots.zombieRange` (14) and in sight. A nearer one replaces the choice.
+- Whoever hit it within `hitMemory`, at any distance, as long as there is line of sight: `sightRange` does not cap this. The attacker replaces the choice when its squared distance is under 1.5 times the chosen one's, or always for a bot without a gun whose choice is one it would not act on.
+- A new enemy restarts the reaction time, and the bot decides again exactly when it runs out.
+- What counts as being hit (`BotAgent.hitBy`, from `player_did_piercing_damaged`): every hit by a real player, a gunshot or a zombie's claws. A punch from another bot counts only if that bot is fighting this one (its `enemy` is this bot and its task is `Fight`), so a bot swinging at a crate or a zombie starts no fight.
+
+**Without a gun that can fire** (`_gunlessFights`), a bot acts on: a zombie closer than `bots.fistRange` (8), an unarmed participant that close if the bot is a brawler or that participant hit it, a participant holding a gun closer than `bots.fleeRange` (30), and anyone who hit it. Each bot is a brawler with the chance `bots.brawlChance` (0.1), drawn once. It picks its enemy only among those it would act on (`_noticeGunless`), and a zombie or attacker it acts on wins over one it does not, whatever the distance, so someone it leaves alone standing nearer hides nobody. If there is none, it keeps the nearest one it leaves alone in mind, so the reaction time does not start over each time that one comes and goes. Anyone else it ignores and goes on healing, looting and exploring. In a fight it takes out its fists, walks at a zombie or unarmed enemy closer than `fistRange` and swings while within 5 units, and backs away from anyone else: straight away when 4 units that way are clear, else at a turn of 0.8 or 1.6 radians either way, else it explores.
+
+**With a gun** (`_fight`, `_shoot`, `_aim`, `_burst`):
+
+- The best gun (`_bestGun`) is the one that can fire now or after a reload, loaded ones first, then by a rough score (`gunScore`: tier first, then damage per second).
+- Each bot draws its own reaction time from `bots.reactionTime` (0.2 to 0.5 seconds) and its own aim factor from 1 minus to 1 plus `bots.aimErrorSpread` (0.3). It aims at where the enemy is, without leading, with a normally distributed error of `bots.aimError.standing` (5 degrees) or, against a target moving faster than 3 units a second, `aimError.moving` (11 degrees), times its factor.
+- It fires only when loaded and within `bots.maxFiringRange` (45) and the gun's range. Bursts: it holds the trigger for `bots.burst.fire` (0.7 to 1.4 seconds), then pauses for `burst.pause` (0.2 to 0.4 seconds). It stands still while the trigger is held. Between bursts it steps sideways now and then: each `bots.strafeTime` period (0.6 to 1.6 seconds) it strafes with the chance `bots.strafeChance` (0.6), never into a wall. It backs off from a zombie closer than 7 units while shooting.
+- Out of range it walks toward a participant. A zombie out of range it leaves alone and explores.
+- An empty gun in a fight is reloaded. With the enemy closer than `bots.reloadSafeDistance` (15) the bot backs away meanwhile, otherwise it strafes.
+
+**Healing** (`_heal`): items in the order medikit, gauze, tablets, cola. An adrenaline item is skipped while adrenaline is at 90% of its maximum or more, and a medikit while less than 50 health is missing and the bot has gauze. The bot stands still while the item works.
+
+**Loot** (`_scan`, `_want`): every `bots.lootScanInterval` seconds (0.5) the bot looks for the nearest loot it wants on its own layer within `bots.lootRange` (35), in line of sight or within 3 units, with at most `ai.sightChecks` line of sight checks. What it wants (`_want`, 0 means not at all):
+
+| Loot | Wanted when |
+| --- | --- |
+| Gun | A gun slot is empty, or the gun scores more than 500 above the worse of the two it has. With both slots holding guns that cannot fire, any other gun that is not of a kind it dropped in the last 60 seconds, most of all one it has ammunition for. |
+| Ammunition | It fits a gun the bot holds. |
+| Healing item | Any but the special ones. |
+| Helmet, vest, backpack | A higher level than the one worn. |
+| Scope | One it does not have. |
+
+It sends the Loot action within 2.6 units of the loot, or 4 when its path ends short of it, and gives the loot up for 30 seconds after three tries. The engine takes a gun with both slots full only while a gun is held, and the gun held is the one dropped. So the bot first holds the gun it will drop and sends the Loot action in a later decision, once the engine would take the gun it wants (`_lootTaken`). Other loot it can take lying nearer, such as that gun's own ammunition, is picked up out of the way, at most 4 pieces. The kind of gun dropped is not wanted back for 60 seconds.
+
+**Breaking containers** (`_goBreak`): with no loot wanted, the bot claims the nearest loot container on its layer within `lootRange` that no other living bot has claimed: one inside the building the bot is in, or any within 20 units. Containers (`AiPlugin.containers`) are obstacles with loot inside, at most `bots.containerMaxHealth` (250) health, not explosive, not indestructible and not doors. The bot walks to the container and punches only once the engine's melee hitbox for its fists, turned to the nearest point of the container's hitbox, reaches it (`_fistReaches`, `getMeleeHitbox`). It gives the container up for 60 seconds when the container stops losing health for `bots.hitGiveUp` seconds (2) of punching, when it has not lost health for three times `ai.breakWaitTime` seconds at all, or when it cannot be reached. When the container breaks the bot looks for loot at once.
+
+**Obstacles in the way** (`_hitBlocker`): bots plan paths without breaking through, so a breakable obstacle the follower reports in reach is one the bot is pressed against. It is punched, facing its nearest point, unless it is explosive. One that does not lose health for `hitGiveUp` seconds of punching is left alone for 10 seconds.
+
+**The swing rule** (`_swingClear`): a bot never swings its fists while another participant is inside the swing, which is the engine's melee hitbox widened by `bots.swingClearance` (1.5 units), unless that participant is the enemy it is fist fighting. Zombies in the swing do not stop it. This covers containers, obstacles in the way, zombies and fist fights. `BotAgent.swingsHeld` counts the swings held back.
+
+**Exploring** (`_explore`, `_pickPlace`): the bot heads for the nearest building it has not been in (the second nearest with a chance of 0.35), walks to random points inside it and looks around for `bots.lookAroundTime` (2 to 5 seconds), then picks the next. After every building it starts again. Entering the church, it decides with the chance `bots.enterBunkerChance` (0.15) to make the bunker its next place, and walks down the stairs and later back up. On a map without places it wanders to random points within 40 units.
+
+**Giving up** (`_watchProgress`): a bot that has not moved 3 units in `bots.giveUpAfter` seconds (5) while not fighting, healing or punching a container drops what it was going for: loot for 30 seconds, a container or a building for 60, and its zone point, wander point and goal. A goal the follower reports unreachable is dropped at once.
+
 ## Path finding
 
-`server/src/ai/nav/` finds paths for server-controlled players and walks them along. It reads the engine's world and changes nothing in it. One `Navigation` is built per game, after the map exists. Nothing in the server builds one yet, only the tests do. Each file explains itself in a comment at the top.
+`server/src/ai/nav/` finds paths for server-controlled players and walks them along. It reads the engine's world and changes nothing in it. One `Navigation` is built per game, after the map exists. The controller builds it on first use (`AiPlugin.navigation`), and the tests build their own. Each file explains itself in a comment at the top.
 
 | File | Contents |
 | --- | --- |
@@ -294,7 +445,7 @@ A spawn or removal of more than 255 players in one tick is cut off on the wire (
 - **Breakables** are obstacles with at most `Tuning.ai.breakableMaxHealth` health that are not indestructible, impenetrable, walls or trees: crates, barrels, fences. They are walls unless a search allows breaking, and then cost `Tuning.ai.breakableCost` per cell.
 - **Water** never blocks. Each unit walked in it counts as `Tuning.ai.waterCost` units, so paths prefer bridges.
 - **Stairs** are walked as the engine walks them. Stepping onto a stair cell moves the walker to the layer the stair puts it on (`stairTo`). The engine switches layer only once the body touches the stair's hitbox, and the old layer's walls block until then, so a step onto a stair cell that is not free on the current layer is allowed only after an exact check that the body reaches the stair (cached until an obstacle changes).
-- **Changes.** By default `Navigation` loads a plugin (`NavigationUpdates`) on `obstacle_did_destroy`, `obstacle_did_damage`, `obstacle_did_interact` and `obstacle_did_generate`, and redraws only the cells under that obstacle, again after a door's opening delay. With `{ subscribe: false }` the caller calls `obstacleChanged` itself.
+- **Changes.** By default `Navigation` loads a plugin (`NavigationUpdates`) on `obstacle_did_destroy`, `obstacle_did_damage`, `obstacle_did_interact` and `obstacle_did_generate`, and redraws only the cells under that obstacle, again after a door's opening delay. With `{ subscribe: false }` the caller calls `obstacleChanged` itself, as `AiPlugin` does from the same four events.
 - **Line of sight** (`hasLineOfSight`) follows the bullet rules of `BaseBullet.updateAndGetCollisions` and `Bullet.update`: what a bullet would stop on blocks sight, and `noCollisions` obstacles (bushes, tables) do not. Intact windows are see-through while `Tuning.ai.seeThroughWindows` is on, although they stop bullets. A stair carries the line to another layer where it crosses it, as it carries a bullet. Players never block sight.
 - Players do not collide with each other, so two walkers never block each other's way.
 
@@ -318,24 +469,114 @@ A spawn or removal of more than 255 players in one tick is cut off on the wire (
 
 | Section | What it holds |
 | --- | --- |
-| `match` | How a match fills with bots and when an empty one closes (`closeWhenEmptyAfter`). |
-| `zombies` | Their numbers, health, speeds, claw damage and cooldown, senses, gas immunity and how they trickle in. |
-| `bots` | Their sight, reaction time, aim error, firing range, healing, looting and zone keeping. |
-| `ai` | How often the controller decides, and every path finding value (`pathCellSize` to `seeThroughWindows`). |
+| `match` | How a match fills with bots and when an empty one closes. |
+| `zombies` | Their numbers, health, speeds, claws, senses, placement, gas immunity, following the zone and how they trickle in. |
+| `bots` | Their sight, reaction time, aim, bursts, fist fights, fleeing, healing, looting, breaking, exploring and zone keeping. |
+| `ai` | How often the controller decides and what bounds its work, and every path finding value (`pathCellSize` to `seeThroughWindows`). |
 | `village` | The village's join window, edge spawn band, gas table, gas start radius, final gas point, filler counts and tree-line spacing. |
 
-Today the code reads `match.closeWhenEmptyAfter`, the zombie values that `spawnZombie` and damage use (`health`, `chaseSpeed`, `hitDamage`, `hitCooldown`, `gasImmune`), the path finding values in `ai`, and all of `village`. The rest are for the controller that will drive bots and zombies.
+Every value in these sections is read by the code. `village` is described under "The village map", the path finding values of `ai` under "Path finding", and what the controller does with the rest under "The controller for zombies and bots". The defaults:
+
+**`match`**
+
+| Name | Default | Unit | What it does |
+| --- | --- | --- | --- |
+| `targetParticipants` | 20 | players | Real players plus bots added that a match is filled up to. Zombies do not count. |
+| `botFillDelay` | 2 | seconds | Wait after the first real player joins before the first bot. |
+| `botFillInterval` | 0.25 | seconds | Time between two bots while a match fills. |
+| `closeWhenEmptyAfter` | 15 | seconds | A started match, or a lobby, with no real player connected for this long is closed, or emptied. |
+
+**`zombies`**
+
+| Name | Default | Unit | What it does |
+| --- | --- | --- | --- |
+| `initialCount` | 35 | zombies | Placed when the first real player joins. |
+| `maxAlive` | 45 | zombies | No more alive at once. |
+| `health` | 40 | health | A zombie's maximum health. |
+| `chaseSpeed` | 0.75 | walking speed | Chasing and running to a shot. |
+| `idleSpeed` | 0.3 | walking speed | Idle, searching and walking to a new anchor. |
+| `hitDamage` | 8 | health | One claw hit, before armour. |
+| `hitCooldown` | 0.9 | seconds | Time between two hits by one zombie. |
+| `sightRange` | 20 | units | A participant this close and in sight is chased. |
+| `loseSightAfter` | 6 | seconds | A chase ends after this long without sight of the target. |
+| `noiseRange` | 60 | units | An idle or investigating zombie this close to a shot hears it. |
+| `noiseMemory` | 10 | seconds | How long a zombie heads for the latest shot it heard. |
+| `wanderRadius` | 12 | units | How far an idle zombie strays from its anchor. |
+| `idlePause` | 1 to 4 | seconds | Pause between two shambles, drawn from the range. |
+| `attackRange` | 5 | units | Clawing starts this close, centre to centre. |
+| `switchTargetRatio` | 0.6 | fraction | Another participant replaces the target only when closer than this times the target's distance. |
+| `searchTime` | 8 | seconds | Longest walk to where the target was last seen. |
+| `noiseReachesBunker` | false | | Whether a shot carries between the layers below the ground and the rest. |
+| `placement.bunker` | 2 | zombies | Placed in the bunker under the church. |
+| `placement.insideShare` | 0.25 | fraction | Of the others, placed inside the larger buildings. |
+| `placement.streetShare` | 0.35 | fraction | Of the others, placed on a street. The rest go just outside a building. |
+| `placement.nearBuilding` | 14 | units | "Just outside" means at most this far from a building's footprint. |
+| `placement.spacing` | 9 | units | Kept between two placed zombies. |
+| `placement.edgeClearance` | 24 | units | Kept between a placed zombie and the inner edge of the band where players start. |
+| `placement.playerClearance` | 40 | units | Kept between a placed zombie and every living player. |
+| `gasImmune` | true | | Zombies take no gas damage. |
+| `followZone` | true | | Idle zombies outside the next safe zone move into it. |
+| `trickle.startAfter` | 45 | seconds | After the start, before the first zombie walks in. |
+| `trickle.interval` | 10 | seconds | Between two waves. |
+| `trickle.perWave` | 1 | zombies | Per wave. |
+| `trickle.minDistance` | 90 | units | A zombie walking in is created at least this far from every real player. |
+
+**`bots`**
+
+| Name | Default | Unit | What it does |
+| --- | --- | --- | --- |
+| `sightRange` | 50 | units | How far a bot notices participants (loot uses `lootRange`). |
+| `botSightRange` | 22 | units | How far a bot notices another bot that has not hit it. |
+| `reactionTime` | 0.2 to 0.5 | seconds | Delay between noticing an enemy and acting, drawn once per bot. |
+| `aimError.standing`, `aimError.moving` | 5, 11 | degrees | Standard deviation of the aiming error against a standing and a moving target. |
+| `aimErrorSpread` | 0.3 | fraction | Each bot's aiming error is the one above times a factor from 1 minus to 1 plus this. |
+| `burst.fire`, `burst.pause` | 0.7 to 1.4, 0.2 to 0.4 | seconds | Holding the trigger, then pausing. |
+| `strafeTime` | 0.6 to 1.6 | seconds | How long one sideways choice lasts in a fight. |
+| `strafeChance` | 0.6 | chance | That a strafe period moves sideways rather than standing. |
+| `zombieRange` | 14 | units | Zombies closer than this are noticed as enemies. |
+| `fistRange` | 8 | units | Without a gun, zombies and unarmed participants closer than this may be punched. |
+| `fleeRange` | 30 | units | Without a gun, an armed participant closer than this is backed away from. |
+| `brawlChance` | 0.1 | chance | That a bot, without a gun, starts fist fights with unarmed participants. Drawn once per bot. |
+| `sightIntoBuildings` | 10 | units | A participant inside a roofed building the bot is not in is noticed only this close. |
+| `swingClearance` | 1.5 | units | Added to the fist's reach when checking that nobody else is in the swing. |
+| `hitGiveUp` | 2 | seconds | Punching something whose health does not go down for this long is given up. |
+| `reloadSafeDistance` | 15 | units | A bot reloading in a fight backs away while the enemy is closer than this. |
+| `hitMemory` | 3 | seconds | How long whoever hit the bot stays noticed and answered. |
+| `containerMaxHealth` | 250 | health | Containers sturdier than this are not broken open. |
+| `lootScanInterval` | 0.5 | seconds | Between two looks around for loot. |
+| `lookAroundTime` | 2 to 5 | seconds | Time spent inside a building. |
+| `giveUpAfter` | 5 | seconds | Without moving 3 units for this long, the bot drops what it was going for. |
+| `zoneInner` | 0.45 | fraction | A bot going into the zone heads for a point at most this fraction of the zone's radius from its centre. |
+| `zoneFloor` | 0.5 | fraction | The next zone's radius is taken as at least this fraction of the current circle's radius. |
+| `maxFiringRange` | 45 | units | No firing beyond this. |
+| `healBelow` | 55 | health | Heals below this when no enemy it would fight is about. |
+| `lootRange` | 35 | units | How far a bot goes for loot and containers. |
+| `zoneMargin` | 0.85 | fraction | While the gas advances, a bot farther than this fraction of the next zone's radius from its centre heads in. |
+| `enterBunkerChance` | 0.15 | chance | That a bot entering the church goes down into the bunker next. |
+
+**`ai`**, the controller's values (the path finding values are described under "Path finding"):
+
+| Name | Default | Unit | What it does |
+| --- | --- | --- | --- |
+| `decisionsPerSecond` | 10 | per second | Decisions of each agent near a real player. |
+| `slowDecisionsPerSecond` | 2 | per second | Decisions of each agent far from every real player. |
+| `farFromHumans` | 110 | units | Beyond this from every real player an agent decides at the slow rate. |
+| `spawnsPerTick` | 3 | players | Zombies and bots created in one tick at most. |
+| `removalsPerTick` | 10 | players | Zombies and bots removed in one tick at most when a lobby is emptied. |
+| `sightChecks` | 4 | checks | Line of sight checks one look for a participant or for loot may make. |
+| `travelLeg` | 90 | units | A farther goal on the same layer is walked to in stages of about this length. |
 
 **Overrides.** `Tuning` is built once per process at start: a copy of `DefaultTuning`, then the server config's `tuning` key, then the `TUNING` environment variable (JSON), each a partial copy of the object, for example `TUNING='{"zombies":{"initialCount":50}}'`. Only the values named change, and a list (such as the gas table) is replaced whole. A name that does not exist, a value whose type differs from the default (a list for a list, a number for a number) or invalid JSON is ignored. The entries of a list are not checked, so a malformed gas table is applied as given. The main server logs `Tuning overrides: ...` for what was applied and one `Tuning override ignored (...)` warning per problem when it starts (`TuningOverrides` and `TuningProblems`, logged in `server/src/server.ts`). Values are read when the code that uses them runs or is loaded. The village map definition reads its spawn and gas values when `server/src/data/maps.ts` is loaded, so all of them come from the start-up overrides.
 
 ## Tests added by this fork
 
-All run from `tests/`. The headless ones build games in-process, without sockets or ports. `aiRulesTest`, `navTest`, `villageMatch` and `villageBunker` run on a virtual clock, and `villageCheck` stops each game's tick loop instead. `aiRulesTest`, `villageCheck`, `villageMatch` and `villageBunker` always seed `Math.random`. `navTest` seeds it for some checks and for `pairs` with seeds, and for a whole run with `NAV_SEED`.
+All run from `tests/`. The headless ones build games in-process, without sockets or ports. `aiRulesTest`, `aiTest`, `navTest`, `villageMatch` and `villageBunker` run on a virtual clock (except `aiTest`'s `cost` check), and `villageCheck` stops each game's tick loop instead. `aiRulesTest`, `aiTest`, `villageCheck`, `villageMatch` and `villageBunker` always seed `Math.random`. `navTest` seeds it for some checks and for `pairs` with seeds, and for a whole run with `NAV_SEED`.
 
 | Command | What it checks |
 | --- | --- |
 | `bun src/networkTest.ts` | Starts its own servers and checks the handshake, reason codes, origin allow-list, identity, match log and input parity. |
 | `bun src/aiRulesTest.ts` | The rules for bots and zombies, in 39 checks in ten numbered groups: who counts and when a match starts, killing and being killed by zombies, winning and placement, loot, damage and the gas, the zombie's health, skin, claws and speed, the `zombieKills` field on the wire, update packets for socketless players, tick times, and the countdown, kill streak, spectating, removal, empty-match and rank cases. Check 9 measures real tick times in a child process: `TIMING_SECONDS` sets the length of each of its two runs (default 8), and `0` skips it. |
+| `bun src/aiTest.ts [checks...]` | The controller for zombies and bots, in 22 checks, listed below. With no names it runs them all. |
 | `bun src/navTest.ts [mode]` | Path finding through the real engine. With no argument, the buildings and the scenario checks. `buildings [ids...]` walks into every room of each building on its own map, `map <map> [ids...]` every building of a map (for example `map village`), `pairs [map] [count] [seeds...]` random walks across a map, `checks` the scenario checks (doors, crates, stairs, labels, budget, give-up cases) and the timings, `all` all of these with pairs on four seeds. `NAV_SEED` makes a run repeatable. |
 | `bun src/villageCheck.ts [parts]` | The village map: `generation` (five seeds, no overlaps, all on land, nothing in a doorway, the same fixed layout every time), `loot` (each role holds in every match, `--loot-seeds <n>` for more than ten matches), `gas` (100 seeds, nested circles, a final point in the core on open ground), `reach` (a flood fill of the ground floor reaches both sides of every door), `art` (every frame the village asks for is in the normal sheets), `spawns` (210 edge spawns in the band, clear and spaced), `picture` (a top-down SVG, and PNG when `qlmanage` exists, written to `--out <dir>`). No part named runs them all. |
 | `bun src/villageMatch.ts [players] [seed]` | Plays a whole village match (default 30 players, seed 1) with simple stand-in players: the match starts, every gas circle lies inside the one before, the zone closes in the core, one player wins. The same seed gives the same match. |
@@ -343,6 +584,56 @@ All run from `tests/`. The headless ones build games in-process, without sockets
 | `bun src/stressTest.ts` | Load test over real WebSockets, configured by the environment variables at the top of the file. |
 | `bun src/protocolExamples.ts` | Prints, decodes and checks the byte dumps used in `docs/PROTOCOL.md`. |
 | `bun src/deployCheck.ts <url>` | Checks a running deployment from the outside (see `docs/DEPLOY.md`). |
+
+### The controller checks
+
+`tests/src/aiTest.ts` checks the controller headless. Most checks play on the `village` map. Checks that stage one situation play on the small `lootTest` map (256 units square), which has no `ai` entry, and load `AiPlugin` themselves: `gunless`, `brawl`, `blocker`, `crowd`, `shadow`, `answer`, `botsight`, `duels` and parts of `loot` and `limits`. Each check runs in a child process of its own (`--check <name>`), so each gets a fresh server module with its own tuning, passed in the `TUNING` environment variable, and its own seeds. Game time runs on a virtual clock, so minutes of play take seconds. The `cost` check alone runs in real time, because the virtual clock under-reports the work. A "real player" in these checks is a player created with a stand-in socket object, so the game counts it as real. Bots and zombies are the controller's own. The run prints one line per result (and tables for some checks) and exits non-zero if any fails.
+
+```
+cd tests && bun src/aiTest.ts                 # every check
+cd tests && bun src/aiTest.ts noise duels     # some of them
+```
+
+| Check | What it proves |
+| --- | --- |
+| `start` | A lone real player gets a full match that starts within 15 seconds, and five real players get five fewer bots, with no name twice. |
+| `idle` | Zombies are placed as planned and idle within their wander radius. |
+| `chase` | A zombie chases and hits a player in sight, and gives up after losing it. |
+| `noise` | A shot pulls in idle zombies within earshot, with the emote, and nobody beyond. |
+| `doors` | A zombie inside a building hits a closed door open to get to a shot outside. |
+| `zone` | Zombies trickle in from the edge out of sight, and idle ones follow the zone. |
+| `buildings` | Bots enter and leave every building and nobody stays stuck. It runs with `enterBunkerChance` 1, so every bot that visits the church wants the bunker. |
+| `match` | One idle real player plus bots and zombies play to a winner. It prints the participants alive every 30 seconds, the fist kills in the first 60 seconds, when the last bot died and whether the real player won. |
+| `gunless` | A bot without a gun ignores a far armed enemy and loots and heals, backs off a near one and answers a hit. |
+| `brawl` | Unarmed bots start fist fights only when they are brawlers. |
+| `shadow` | A bot without a gun is not blinded by someone it leaves alone standing nearer, a hit is answered from beyond its sight range, and while still being shot it keeps backing away. |
+| `answer` | A punch from a bot that was hitting something else is not answered. One from a real player, or from a bot fighting this one, is. |
+| `botsight` | A bot notices another bot only at close range unless hit by it, and a real player at its full sight range. |
+| `endgame` | In the last circle the bots spread over what is left of it instead of gathering on one point. |
+| `crowd` | Bots do not crowd one crate, and never swing their fists while someone else is in reach of them. |
+| `blocker` | A bot holding a loaded gun punches through a crate in its way without flipping weapons. |
+| `sight` | A bot outside a building notices someone inside only up close, or after being hit by them. |
+| `loot` | Opening a door never picks up loot instead, a gun swap takes the gun meant, and a bot with two empty guns takes another. |
+| `errors` | An exception in one agent's decision or in the controller's own work is caught and counted, the first is logged with its stack, the failing agent stands still, the others carry on, and the match still ends by the rules (a match that ends with nobody alive counts). |
+| `limits` | Sight checks per look are capped and far bots do not use them up, a refused or failing bot join is handled, and the sight and walk checks reuse their points. |
+| `duels` | An average human beats a bot in at least 60% of duels, and the bot wins some. The check plays the human: it reacts 0.25 seconds after the duel begins, aims at the bot's current position with a normally distributed error of 4 degrees, holds the trigger and stands still. |
+| `closing` | An empty started match ends `closeWhenEmptyAfter` seconds after the last real player left, and an empty lobby is cleared and refills. |
+| `cost` | Real time, 30 participants and 40 zombies: the average of tick plus `ai` stays under a third of 25 ms, the worst tick plus the worst `ai` under 25 ms, and no tick goes over budget. The figures come from the game's own tick log. |
+
+Environment variables it reads:
+
+| Variable | Default | Effect |
+| --- | --- | --- |
+| `TUNING_EXTRA` | none | JSON tuning merged over each check's own, for trying other values, for example `TUNING_EXTRA='{"bots":{"healBelow":40}}'`. |
+| `COST_SECONDS` | 120 | Length of the `cost` run in real seconds. |
+| `DUELS` | 200 | Number of duels in `duels`. |
+| `DUEL_GUN` | `ak47` | The gun both sides hold in `duels`. |
+| `BUILDING_SEEDS` | `51,52,53,54` | Seeds of the matches in `buildings`. |
+| `MATCH_SEEDS` | `61` | Seeds of the matches in `match`. |
+| `MATCH_DEATHS` | unset | When set, `match` lists every death of a participant: when, who, by whom and with what. |
+| `AI_DEBUG` | unset | When set, `zone` prints each idle zombie whose anchor is outside the zone. |
+
+Each child writes a server config of its own to a temporary folder and points `SERVER_CONFIG` at it (the `village` map, solo, no match log), sets `NODE_ENV` to `production` and clears `MATCH_LOG`. `TUNING` set in the parent's environment is replaced by each check's own.
 
 ## Mobile controls
 
