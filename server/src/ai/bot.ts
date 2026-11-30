@@ -167,6 +167,8 @@ export class BotAgent extends Agent {
     // ---- loot
     private _loot?: Loot;
     private _lootTries = 0;
+    /** Pieces of other loot picked up out of the way of the loot wanted (see `_goLoot`). */
+    private _lootCleared = 0;
     private _container?: Obstacle;
     private _containerHealth = 0;
     private _containerSince = 0;
@@ -881,6 +883,7 @@ export class BotAgent extends Agent {
         if (best !== this._loot) {
             this._loot = best;
             this._lootTries = 0;
+            this._lootCleared = 0;
         }
         if (best !== undefined) return;
 
@@ -927,16 +930,34 @@ export class BotAgent extends Agent {
             if (def.defType === DefinitionType.Gun) {
                 const inv = p.inventory;
                 if (inv.weapons[0] !== undefined && inv.weapons[1] !== undefined) {
-                    // The action takes the nearest loot within reach, not this one: get closer
-                    // first, or the gun given up would be swapped for something else
-                    if (this._lootTaken() !== loot) {
-                        this._move.angle = Math.atan2(loot.position.y - p.position.y, loot.position.x - p.position.x);
-                        return undefined;
-                    }
                     // Swap out the worse gun (the one held is the one dropped)
                     const s0 = gunScore((inv.weapons[0] as GunItem).definition) + (this._canFire(0) ? 10000 : 0);
                     const s1 = gunScore((inv.weapons[1] as GunItem).definition) + (this._canFire(1) ? 10000 : 0);
                     const drop = s0 <= s1 ? 0 : 1;
+                    // The engine takes a gun with both slots full only while a gun is held: hold the
+                    // one to drop first, and judge what the action would take from the next decision
+                    if (inv.activeWeaponIndex !== drop) {
+                        this._equip(drop);
+                        this._lootTries--;
+                        return undefined;
+                    }
+                    // The action takes the nearest loot within reach, not this one. Something else
+                    // the bot can take (ammunition beside the gun, say) is picked up out of the
+                    // way; otherwise get closer, or the gun given up would be swapped for that
+                    const taken = this._lootTaken();
+                    if (taken !== loot) {
+                        if (
+                            taken !== undefined && taken.definition.defType !== DefinitionType.Gun
+                            && taken.canInteract(p) === true && ++this._lootCleared <= 4
+                        ) {
+                            this._lootTries--;
+                            this._equip(drop);
+                            this.actions.push(Actions.loot);
+                            return undefined;
+                        }
+                        this._move.angle = Math.atan2(loot.position.y - p.position.y, loot.position.x - p.position.x);
+                        return undefined;
+                    }
                     // Not wanted back for a while
                     this._forget((inv.weapons[drop] as GunItem).definition, now, 60);
                     this._equip(drop);
