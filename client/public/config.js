@@ -11,4 +11,9 @@
 //   webUrl     Public web address of the game, used in team invite links.
 //   platform   "ios" or "android", set by native shells only.
 //   updateUrl  Store page to open when a native shell has to be updated.
+//   shellUpdate  How a native shell gets a newer client: "reload" (the default:
+//              the page reloads itself, as on the web) or "store" (the page
+//              asks the player to update the app and offers updateUrl).
+//   regions    Addresses to ask for the server list when apiUrl does not
+//              answer: [{ id: "eu", apiUrl: "https://eu.example.com" }, ...].
 window.__GAME_CONFIG__ = Object.assign({}, window.__GAME_CONFIG__);
