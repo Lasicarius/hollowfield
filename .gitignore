@@ -47,6 +47,8 @@ server/identity.secret
 server/logs/
 # Private art overlay (purchased art never enters the public repo); see docs/ART.md
 art-overlay/
+# The same when it is a link to a folder elsewhere, which the pattern above does not match
+art-overlay
 
 # Local Railway target for deploy/railway-up.sh
 deploy/railway.local.env
