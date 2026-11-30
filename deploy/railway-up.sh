@@ -12,7 +12,11 @@
 # Optional: RAILWAY_ENVIRONMENT (default production), ART_OVERLAY_DIR, DEPLOY_DIR,
 # ALLOW_UNPUSHED=1 (deploy a commit that is not on a remote yet),
 # DEPLOY_REF=<commit, tag or branch> (deploy that commit instead of HEAD, for
-# example to go back to an earlier build; the working tree is not touched).
+# example to go back to an earlier build; the working tree is not touched),
+# BUILD_ID=<id> (reuse a build id instead of stamping a new one, so several
+# services serve one client build; it must start with the commit's short id),
+# DEPLOY_SKIP_EXPORT=1 (upload the export already in DEPLOY_DIR, which must
+# carry the same build id; deploy/railway-regions.sh uses it).
 # The two required values can also live in deploy/railway.local.env (git-ignored).
 #
 # Every deploy appends one line to deploy/deploys.log (git-ignored; DEPLOY_RECORD
@@ -21,7 +25,12 @@
 set -eu
 
 ROOT=$(git rev-parse --show-toplevel)
-[ -f "$ROOT/deploy/railway.local.env" ] && . "$ROOT/deploy/railway.local.env"
+# Values already in the environment win over the file
+given_project=${RAILWAY_PROJECT_ID:-}
+given_service=${RAILWAY_SERVICE:-}
+if [ -f "$ROOT/deploy/railway.local.env" ]; then . "$ROOT/deploy/railway.local.env"; fi
+if [ -n "$given_project" ]; then RAILWAY_PROJECT_ID=$given_project; fi
+if [ -n "$given_service" ]; then RAILWAY_SERVICE=$given_service; fi
 
 : "${RAILWAY_PROJECT_ID:?set RAILWAY_PROJECT_ID (see deploy/railway.local.env)}"
 : "${RAILWAY_SERVICE:?set RAILWAY_SERVICE}"
@@ -47,7 +56,18 @@ if [ "${ALLOW_UNPUSHED:-0}" != "1" ] && [ -z "$(git -C "$ROOT" branch -r --conta
 fi
 
 SHA=$(git -C "$ROOT" rev-parse --short=8 "$COMMIT")
-BUILD_ID="$SHA-$(date +%s)"
+if [ -n "${BUILD_ID:-}" ]; then
+    # One build id across several services: the same commit, named the same way
+    case "$BUILD_ID" in
+        "$SHA"-[0-9][0-9][0-9][0-9][0-9][0-9][0-9][0-9][0-9][0-9]) ;;
+        *)
+            echo "BUILD_ID must be $SHA-<unix seconds> (this commit's short id and the time of the first deploy); got $BUILD_ID" >&2
+            exit 1
+            ;;
+    esac
+else
+    BUILD_ID="$SHA-$(date +%s)"
+fi
 OUT=${DEPLOY_DIR:-"$ROOT/../.deploy-export"}
 RECORD=${DEPLOY_RECORD:-"$ROOT/deploy/deploys.log"}
 
@@ -57,20 +77,28 @@ record() {
         "$RAILWAY_SERVICE/$RAILWAY_ENVIRONMENT" "$1" >> "$RECORD"
 }
 
-rm -rf "$OUT"
-mkdir -p "$OUT"
-git -C "$ROOT" archive "$COMMIT" | tar -x -C "$OUT"
-printf '%s\n' "$BUILD_ID" > "$OUT/.build-id"
-
-if [ -n "${ART_OVERLAY_DIR:-}" ]; then
-    if [ ! -d "$ART_OVERLAY_DIR" ]; then
-        echo "ART_OVERLAY_DIR does not exist: $ART_OVERLAY_DIR" >&2
+if [ "${DEPLOY_SKIP_EXPORT:-0}" = "1" ]; then
+    if [ "$(cat "$OUT/.build-id" 2>/dev/null)" != "$BUILD_ID" ]; then
+        echo "DEPLOY_SKIP_EXPORT=1 but $OUT does not hold build $BUILD_ID" >&2
         exit 1
     fi
-    cp -R "$ART_OVERLAY_DIR" "$OUT/art-overlay"
-    echo "Art overlay: $(find "$OUT/art-overlay" -name '*.svg' | wc -l | tr -d ' ') sprites"
+    echo "Reusing the export in $OUT (build $BUILD_ID)"
 else
-    echo "Art overlay: none (repository art only)"
+    rm -rf "$OUT"
+    mkdir -p "$OUT"
+    git -C "$ROOT" archive "$COMMIT" | tar -x -C "$OUT"
+    printf '%s\n' "$BUILD_ID" > "$OUT/.build-id"
+
+    if [ -n "${ART_OVERLAY_DIR:-}" ]; then
+        if [ ! -d "$ART_OVERLAY_DIR" ]; then
+            echo "ART_OVERLAY_DIR does not exist: $ART_OVERLAY_DIR" >&2
+            exit 1
+        fi
+        cp -R "$ART_OVERLAY_DIR" "$OUT/art-overlay"
+        echo "Art overlay: $(find "$OUT/art-overlay" -name '*.svg' | wc -l | tr -d ' ') sprites"
+    else
+        echo "Art overlay: none (repository art only)"
+    fi
 fi
 
 echo "Deploying $SHA as build $BUILD_ID to $RAILWAY_SERVICE ($RAILWAY_ENVIRONMENT)"
