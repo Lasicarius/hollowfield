@@ -577,6 +577,18 @@ function demoExpertRange({ rangeMod }: { readonly rangeMod: number }): number {
     return rangeMod;
 }
 
+/**
+ * What to tell a player whose game socket was accepted and closed at once with
+ * one of these codes; undefined for any other code.
+ */
+function refusalMessage(code: number): TranslationKeys | undefined {
+    switch (code) {
+        case DisconnectCode.TooManyFromAddress: return "msg_too_many_from_network";
+        case DisconnectCode.GameFull: return "msg_match_full";
+        default: return undefined;
+    }
+}
+
 export const Game = new (class Game {
     private _socket?: WebSocket;
 
@@ -966,10 +978,12 @@ export const Game = new (class Game {
 
     /**
      * Opens the game socket. `onRefused` runs when the socket closes without ever
-     * opening (the game refused the join, or could not be reached); a party member's
-     * join uses it to go back to the lobby with a message.
+     * opening (the game refused the join, or could not be reached), or when the game
+     * accepted it only to close it at once with a reason of its own (a full match,
+     * too many players from one network); a party member's join uses it to go back
+     * to the lobby with a message, the second time with the message to show.
      */
-    connect(address: string, onRefused?: () => void): void {
+    connect(address: string, onRefused?: (message?: TranslationKeys) => void): void {
         this.error = false;
 
         if (this.gameStarted) return;
@@ -977,6 +991,8 @@ export const Game = new (class Game {
         this._socket = new WebSocket(address);
         this._socket.binaryType = "arraybuffer";
         let opened = false;
+        /** Whether the game has sent anything: a refusal closes the socket before it does */
+        let answered = false;
 
         this._socket.onopen = (): void => {
             opened = true;
@@ -1068,6 +1084,7 @@ export const Game = new (class Game {
 
         // Handle incoming messages
         this._socket.onmessage = (message: MessageEvent<ArrayBuffer>): void => {
+            answered = true;
             const stream = new PacketStream(message.data);
             let iterationCount = 0;
             const splits = [0, 0, 0, 0, 0, 0, 0] satisfies DataSplit;
@@ -1103,6 +1120,24 @@ export const Game = new (class Game {
 
             if (!opened && onRefused !== undefined) {
                 onRefused();
+                return;
+            }
+
+            // Accepted only to be refused at once, with a code that says why: back to the
+            // menu (or the party's lobby) with that said plainly, in the player's language
+            const refusal = answered ? undefined : refusalMessage(e.code);
+            if (refusal !== undefined) {
+                ui.btnSpectate.addClass("btn-disabled");
+                setInPlay(false);
+                releaseBackGuard();
+                void this.endGame().then(() => {
+                    if (onRefused !== undefined) {
+                        onRefused(refusal);
+                        return;
+                    }
+                    ui.splashMsgText.html(translate(refusal));
+                    ui.splashMsg.show();
+                });
                 return;
             }
 

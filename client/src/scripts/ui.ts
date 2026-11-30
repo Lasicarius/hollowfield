@@ -11,7 +11,7 @@ import { Scopes, type ScopeDefinition } from "@common/definitions/items/scopes";
 import { Skins, type SkinDefinition } from "@common/definitions/items/skins";
 import { Modes, type ModeName } from "@common/definitions/modes";
 import { SpectatePacket } from "@common/packets/spectatePacket";
-import { CustomTeamMessages, type CustomTeamMessage, type CustomTeamPlayerInfo, type PunishmentMessage } from "@common/typings";
+import { CustomTeamMessages, LOBBY_LEAVE_CODE, type CustomTeamMessage, type CustomTeamPlayerInfo, type PunishmentMessage } from "@common/typings";
 import { ExtendedMap } from "@common/utils/misc";
 import { DefinitionType, type ReferenceTo, type ReifiableDef } from "@common/utils/objectDefinitions";
 import { pickRandomInArray } from "@common/utils/random";
@@ -91,6 +91,15 @@ let inviteUrl: string | undefined;
 const lobbyAttempts = new LobbyAttempts();
 /** The leader pressed Start and the answer has not come yet. */
 let lobbyStarting = false;
+/**
+ * This player's key to the party's match, from the lobby's Started message: the
+ * game lets a party member in only with it, once.
+ */
+let partyKey: string | undefined;
+/** What this page last told the lobby about having the files a match needs */
+let reportedLoaded: boolean | undefined;
+/** The leader's Start is waiting for members still loading: until when, and the countdown's timer */
+let lobbyWait: { readonly until: number, readonly timer: number } | undefined;
 
 /** A wait for the files a match needs says "slow connection" after this long without progress (ms). */
 const MATCH_FILES_STALL = 20_000;
@@ -650,7 +659,10 @@ export async function setUpUI(): Promise<void> {
         ui.btnStartGame
             .toggle(joinedTeam && (globalIsLeader || canJoinStarted || startWaiting))
             .toggleClass("btn-disabled", lobbyStarting || startWaiting);
-        if (!startWaiting) ui.btnStartGame.text(translate(globalIsLeader ? "party_start" : "party_join_match"));
+        // While the Start waits for friends still loading, pressing it again starts at once
+        if (!startWaiting) {
+            ui.btnStartGame.text(translate(!globalIsLeader ? "party_join_match" : lobbyWait !== undefined ? "party_start_now" : "party_start"));
+        }
         lobbyWaiting.toggle(joinedTeam && !globalIsLeader && !canJoinStarted && !startWaiting);
         copyUrl.toggleClass("btn-disabled", inviteUrl === undefined);
         shareUrl.toggle(inviteUrl !== undefined && typeof navigator.share === "function");
@@ -687,11 +699,47 @@ export async function setUpUI(): Promise<void> {
         ui.splashUi.css({ filter: "", pointerEvents: "" });
     };
 
-    /** The party's match could not be joined (it filled, closed or is gone). */
-    const partyJoinFailed = (): void => {
+    /**
+     * The party's match could not be joined (it filled, closed or is gone). `message`
+     * says why when the game said so (too many players from this network).
+     */
+    const partyJoinFailed = (message?: TranslationKeys): void => {
         pendingPartyStart = undefined;
         ui.splashMsg.hide();
-        backToMenu(globalIsLeader ? "party_join_failed_leader" : "party_join_failed");
+        backToMenu(message ?? (globalIsLeader ? "party_join_failed_leader" : "party_join_failed"));
+    };
+
+    /** Tells the lobby whether this page has everything a match needs, when that changed. */
+    const reportLoaded = (): void => {
+        if (teamSocket?.readyState !== WebSocket.OPEN || !joinedTeam) return;
+        const loaded = matchFilesReady();
+        if (loaded === reportedLoaded) return;
+        reportedLoaded = loaded;
+        teamSocket.send(JSON.stringify({ type: CustomTeamMessages.Loaded, loaded } satisfies CustomTeamMessage));
+    };
+
+    /**
+     * Shows that the leader's Start waits for friends still loading, with the seconds
+     * left; `waitMs` undefined ends it.
+     */
+    const showLobbyWait = (waitMs: number | undefined, notLoaded: number): void => {
+        const wasWaiting = lobbyWait !== undefined;
+        if (lobbyWait !== undefined) window.clearInterval(lobbyWait.timer);
+        lobbyWait = undefined;
+        if (waitMs === undefined) {
+            if (wasWaiting) setLobbyStatus(undefined);
+            return;
+        }
+        const until = Date.now() + waitMs;
+        const paint = (): void => {
+            const seconds = String(Math.max(0, Math.ceil((until - Date.now()) / 1000)));
+            lobbyStatus
+                .text(translate(globalIsLeader ? "party_waiting_leader" : "party_waiting_member", { count: String(notLoaded), seconds }))
+                .removeClass("error")
+                .show();
+        };
+        lobbyWait = { until, timer: window.setInterval(paint, 1000) };
+        paint();
     };
 
     const matchFilesReady = (): boolean => spritesheetsLoaded && Boot.progress.isComplete("match");
@@ -772,6 +820,10 @@ export async function setUpUI(): Promise<void> {
     };
     // After the waits have given their buttons back (they listen too)
     Boot.onMatchFailed(() => window.setTimeout(showMatchFailed, 0));
+
+    // The lobby hears as soon as this page has what a match needs
+    Boot.onMatchProgress(reportLoaded);
+    void Promise.all([spritesheetLoadPromise(), SoundManager.ready()]).then(reportLoaded);
 
     const joinGame = async(): Promise<void> => {
         if (
@@ -876,6 +928,8 @@ export async function setUpUI(): Promise<void> {
         const params = new URLSearchParams();
 
         if (partyCode) params.set("teamID", partyCode);
+        // The key the lobby gave this player for the party's match
+        if (partyCode && partyKey !== undefined) params.set("key", partyKey);
 
         const devPass = GameConsole.getBuiltInCVar("dv_password");
         if (devPass) params.set("password", devPass);
@@ -1023,7 +1077,7 @@ export async function setUpUI(): Promise<void> {
 
     const renderLobbyPlayers = (players: readonly CustomTeamPlayerInfo[], viewerIsLeader: boolean): void => {
         const list = ui.createTeamPlayers.empty();
-        for (const { id, isLeader, name, skin, badge, nameColor } of players) {
+        for (const { id, isLeader, name, skin, badge, nameColor, loaded, away } of players) {
             const card = $<HTMLDivElement>("<div class=\"create-team-player-container\"></div>").attr("data-id", id);
 
             if (isLeader) {
@@ -1044,6 +1098,16 @@ export async function setUpUI(): Promise<void> {
             const nameText = $("<span class=\"create-team-player-name\"></span>").text(name);
             if (typeof nameColor === "number") nameText.css("color", new Color(nameColor).toHex());
             nameLine.append(nameText);
+            // A friend whose page is still loading, or gone for a moment (a reload)
+            if (away === true || loaded === false) {
+                nameLine.append(
+                    $("<span class=\"create-team-player-state\"></span>")
+                        .text(translate(away === true ? "party_member_away" : "party_member_loading"))
+                        .css({ marginLeft: "0.4em", fontSize: "0.8em", opacity: 0.75 })
+                );
+                card.addClass(away === true ? "away" : "loading");
+                if (away === true) card.css("opacity", 0.6);
+            }
 
             const badgeDef = badge ? Badges.fromStringSafe(badge) : undefined;
             if (badgeDef) {
@@ -1153,17 +1217,26 @@ export async function setUpUI(): Promise<void> {
                     setLobbyStatus(undefined);
                     updateLobbyControls();
                     link?.resolve(inviteUrl);
+                    // Whether this page can play yet: a leader's Start waits for it if not
+                    reportedLoaded = undefined;
+                    reportLoaded();
                     break;
                 }
                 case CustomTeamMessages.Update: {
-                    const { players, isLeader } = data;
+                    const { players, isLeader, waitMs } = data;
                     globalIsLeader = isLeader;
                     lobbyStarting = false;
                     renderLobbyPlayers(players, isLeader);
+                    showLobbyWait(
+                        typeof waitMs === "number" ? waitMs : undefined,
+                        players.filter(p => p.loaded === false && p.away !== true).length
+                    );
                     updateLobbyControls();
                     break;
                 }
                 case CustomTeamMessages.Started: {
+                    partyKey = typeof data.key === "string" ? data.key : undefined;
+                    showLobbyWait(undefined, 0);
                     void onPartyStarted();
                     break;
                 }
@@ -1199,6 +1272,9 @@ export async function setUpUI(): Promise<void> {
             lobbyStarting = false;
             inviteUrl = undefined;
             pendingPartyStart = undefined;
+            partyKey = undefined;
+            reportedLoaded = undefined;
+            showLobbyWait(undefined, 0);
             link?.reject();
             // A party join still waiting for its files is not wanted any more
             cancelPendingJoin();
@@ -1243,7 +1319,8 @@ export async function setUpUI(): Promise<void> {
         const socket = teamSocket;
         teamSocket = undefined;
         if (socket !== undefined) {
-            socket.close(); // its close handler tidies up
+            // Left on purpose: the lobby keeps no place for this page
+            socket.close(LOBBY_LEAVE_CODE); // its close handler tidies up
             return;
         }
         // Still waiting for the token: nothing is open yet
