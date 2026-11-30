@@ -307,13 +307,13 @@ export class NavGrid {
         grid: LayerGrid,
         hitbox: Hitbox,
         blocker: Blocker,
-        owner: Obstacle | undefined,
+        source: Obstacle | undefined,
         clip: CellRect | undefined
     ): CellRect | undefined {
         if (hitbox.type === HitboxType.Group) {
             let out: CellRect | undefined;
             for (const child of hitbox.hitboxes) {
-                const r = this._drawHitbox(grid, child, blocker, owner, clip);
+                const r = this._drawHitbox(grid, child, blocker, source, clip);
                 if (r) out = out ? union(out, r) : r;
             }
             return out;
@@ -343,9 +343,9 @@ export class NavGrid {
                 probe.position.y = cy;
                 if (!probe.collidesWith(hitbox)) continue;
                 blockers[c] |= blocker;
-                if (owner !== undefined) {
-                    if (blocker === Blocker.Door) grid.doors.set(c, owner);
-                    else if (blocker === Blocker.Break) grid.breakables.set(c, owner);
+                if (source !== undefined) {
+                    if (blocker === Blocker.Door) grid.doors.set(c, source);
+                    else if (blocker === Blocker.Break) grid.breakables.set(c, source);
                 }
             }
         }
@@ -497,9 +497,15 @@ export class NavGrid {
         }
     }
 
-    /** Bytes held by the grid (not counting the search's scratch arrays). */
+    /**
+     * Bytes held by the grid (not counting the search's scratch arrays). The door
+     * and breakable maps are estimated at 80 bytes an entry, about what a `Map`
+     * entry costs in the engines this runs on.
+     */
     get memoryBytes(): number {
-        return this.layers.length * this.cells * 3;
+        let entries = 0;
+        for (const grid of this.layers) entries += grid.doors.size + grid.breakables.size;
+        return this.layers.length * this.cells * 3 + entries * 80;
     }
 }
 
