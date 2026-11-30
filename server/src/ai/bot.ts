@@ -321,6 +321,14 @@ export class BotAgent extends Agent {
             move.attack = false;
             this.swingsHeld++;
         }
+        // A fist swing already under way lands the melee hit delay after it started, facing
+        // wherever the bot faces then: turning before it lands would aim it at whoever stands
+        // there, unchecked. Keep facing the way it was checked for until it has landed
+        if (p.inventory.activeWeaponIndex === 2) {
+            const fist = p.activeItem;
+            const def = fist.definition;
+            if (def.defType === DefinitionType.Melee && now - fist.lastUse < (def.hitDelay ?? 50)) move.rotation = p.rotation;
+        }
 
         this._watchProgress(now);
         this.send(move.angle, move.attack, move.rotation, move.distance);
