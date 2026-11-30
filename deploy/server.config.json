@@ -5,7 +5,7 @@
     "map": "village",
     "teamMode": "solo",
     "spawn": { "mode": "default" },
-    "maxPlayersPerGame": 80,
+    "maxPlayersPerGame": 30,
     "maxGames": 5,
     "ipHeader": "X-Real-IP",
     "maxSimultaneousConnections": 64,
