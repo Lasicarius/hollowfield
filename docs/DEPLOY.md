@@ -101,9 +101,9 @@ Run exactly **one** replica. With two, in one region or in two, matchmaking and 
 | `TRUST_PROXY` | `0`, or `x-real-ip` on Railway | Whose word to take for a player's address, which the per-address limits use. `0`: the socket address, for NGINX facing the internet directly. `x-real-ip`: the `X-Real-IP` header, for platforms whose edge sets it. `xff-last`: the last entry of `X-Forwarded-For`, for exactly one trusted proxy in front. Never trust a header that the proxy in front does not overwrite: a client can send its own. |
 | `SERVER_CONFIG` | `/app/server/config.json` | Path of a different server config file (map, team mode, limits). |
 | `SERVER_MAP` | the config file's `map`, `village` in the image | Runs another map without editing the config file, for example `normal` or `singleBuilding:barn`. Read in `server/src/utils/config.ts`. The mode follows from the map, and the client loads that mode's sprites. |
-| `TUNING` | unset | JSON with a partial copy of `DefaultTuning` (`server/src/data/tuning.ts`): match filling, zombies, bots, path finding, the village's gas and spawns. It wins over the config file's `tuning` key, value by value. For example `TUNING='{"village":{"joinWindow":40}}'`. At start the server logs `Tuning overrides: ...` for what it applied and one `Tuning override ignored (...)` warning for each unknown name, wrong type or invalid JSON. |
+| `TUNING` | unset | JSON with a partial copy of `DefaultTuning` (`server/src/data/tuning.ts`): match filling, zombies, bots, path finding, the village's gas and spawns. It wins over the config file's `tuning` key, value by value. For example `TUNING='{"village":{"joinWindow":40}}'`. At start the server logs `Tuning overrides: ...` for what it applied and one `Tuning override ignored (...)` warning for each unknown name, value whose type differs from the default, or invalid JSON. The entries of a list are not checked, so a malformed gas table is applied as given. |
 
-The game rules live in the server config file. The image uses `deploy/server.config.json`: the `village` map, solo, the map's own spawn rule (`"spawn": { "mode": "default" }`, so the village's edge spawns apply), a cap on participants per game (`maxPlayersPerGame`: real players and bots count, zombies do not), 5 games, and **no roles**. The numbers of a village match (gas, join window, spawn band, zombies, bots) are in `server/src/data/tuning.ts` and can be changed with the config file's `tuning` key or `TUNING`, without a rebuild. `server/config.example.json` defines developer roles with well-known passwords; never deploy it as it is.
+The game rules live in the server config file. The image uses `deploy/server.config.json`: the `village` map, solo, the map's own spawn rule (`"spawn": { "mode": "default" }`, so the village's edge spawns apply), a cap on participants per game (`maxPlayersPerGame`: real players and bots count, zombies do not), 5 games, and **no roles**. The numbers of a village match (gas, join window, spawn band, zombies, bots) are in `server/src/data/tuning.ts` and can be changed without a rebuild through `TUNING`, or through a config file mounted at the path in `SERVER_CONFIG`. A `tuning` key in `deploy/server.config.json` is copied into the image at build time, so changing it needs a rebuild. `server/config.example.json` defines developer roles with well-known passwords; never deploy it as it is.
 
 ## Option B: a server you manage (no container)
 
@@ -256,7 +256,7 @@ cd tests && API_URL=https://staging.example.com ORIGIN=https://staging.example.c
   BOT_COUNT=40 DURATION=120 TOUCH_SHARE=0.5 PASSIVE=true bun src/stressTest.ts
 ```
 
-The load test needs the server's per-address limits to admit that many connections from one machine; `deploy/server.config.json` allows 64.
+When the image's participant cap (`maxPlayersPerGame`) is below 40, the clients fill more than one game, and each game logs its own tick line. The load test needs the server's per-address limits to admit that many connections from one machine; `deploy/server.config.json` allows 64.
 
 The server logs one line per game every five seconds:
 
