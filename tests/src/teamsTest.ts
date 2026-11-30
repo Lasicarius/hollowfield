@@ -656,6 +656,75 @@ async function main(): Promise<void> {
         );
         endGame(game);
     }
+    {
+        // A party wiped early, with ten bots still alive, watches the bot that goes on to win:
+        // the final card keeps the place the party finished in, not the place left at the win
+        const game = newGame(15);
+        const a = addRealPlayer(game, "A", "partyA", Vec(100, 100)).player;
+        const b = addRealPlayer(game, "B", "partyA", Vec(110, 100)).player;
+        const bots = Array.from({ length: 10 }, (_, i) => bot(game, `bot ${i}`, 200 + i * 30, 300));
+        run(4000);
+        run(6000);
+        hit(a, bots[0]);
+        hit(b, bots[0]);
+        const deathRanks = [ranksOf(a).at(-1), ranksOf(b).at(-1)];
+        const placed = Math.min(...deathRanks.map(r => r ?? 1));
+        watch(a, bots[9]);
+        watch(b, bots[9]);
+        for (let i = 0; i < 9; i++) hit(bots[i], bots[9]);
+        ticks(2);
+        check(
+            "11e a party wiped with ten bots left, watching the bot that wins, keeps the place it finished in on the final card",
+            game.over && a.dead && b.dead && placed > 2 && lastCard(a)?.rank === placed && lastCard(b)?.rank === placed,
+            `over ${game.over}, ranks at death A ${deathRanks[0]} B ${deathRanks[1]}, all cards A ${ranksOf(a)} B ${ranksOf(b)}`
+        );
+        endGame(game);
+    }
+    {
+        // A dead party member who stays on the game-over screen (not watching anyone) is told
+        // that the team won
+        const game = newGame(16);
+        const w1 = addRealPlayer(game, "W1", "partyW", Vec(100, 100)).player;
+        const w2 = addRealPlayer(game, "W2", "partyW", Vec(104, 100)).player;
+        const x = bot(game, "X", 300, 100);
+        run(4000);
+        run(6000);
+        hit(w2, x);
+        quiet(() => w2.piercingDamage({ amount: 1000, source: DamageSources.BleedOut }));
+        const lostFirst = w2.dead && w2.spectating === undefined && (lastCard(w2)?.rank ?? 1) > 1;
+        hit(x, w1);
+        ticks(2);
+        check(
+            "11f a dead member of the winning team who is not watching anyone gets the win (rank 1) with the team's card",
+            game.over && lostFirst && lastCard(w2)?.rank === 1 && (lastCard(w2)?.teammates ?? []).length === 2,
+            `over ${game.over}, losing card first ${lostFirst}, all cards ${ranksOf(w2)}`
+        );
+        endGame(game);
+    }
+    {
+        // A member of a full party of four reloads mid-match (and so dies) and comes back with
+        // the same code: it lands in its own party, next to it, and cannot be hurt by it
+        const game = newGame(17, "village");
+        const party = Array.from({ length: 4 }, (_, i) => addRealPlayer(game, `P${i}`, "party4").player);
+        for (let i = 0; i < 300 && !started(game); i++) run(100);
+        run(20000);
+        const teamBefore = party[3].team;
+        quiet(() => game.removePlayer(party[3]));
+        run(1000);
+        const back = addRealPlayer(game, "P3 again", "party4").player;
+        const near = party.slice(0, 3).filter(p => !p.dead)
+            .map(p => Math.hypot(back.position.x - p.position.x, back.position.y - p.position.y));
+        const closest = Math.min(...near);
+        const before = back.health;
+        hit(back, party[0], 30);
+        check(
+            "11g a member of a party of four who reconnects mid-match rejoins the party's team, near it, and the party cannot hurt it",
+            started(game) && back.team === teamBefore && back.teamID === party[0].teamID && closest <= 12.5
+            && back.health === before && (back.team?.players.length ?? 0) <= 4,
+            `team ids ${party[0].teamID} vs ${back.teamID}, ${closest.toFixed(1)} units from the nearest member, health ${before} -> ${back.health}, team size ${back.team?.players.length}`
+        );
+        endGame(game);
+    }
 
     // ================================================================== 12. kill credit and zombies
     {

@@ -392,6 +392,10 @@ export class Player extends BaseGameObject.derive(ObjectCategory.Player) {
     private _modifiers = GameConstants.player.defaultModifiers();
 
     killedBy?: Player;
+
+    /** The rank on the first losing game-over card this player was sent (the place it finished in) */
+    placement?: number;
+
     downedBy?: {
         readonly player: Player
         readonly item?: InventoryItem
@@ -3495,6 +3499,7 @@ export class Player extends BaseGameObject.derive(ObjectCategory.Player) {
         // Rank 1 means a win to the client, so someone who did not win never gets
         // it (a lone player killed by a zombie before the match starts would)
         const losingRank = Numeric.max(this.game.aliveCount + 1, 2);
+        if (!won) this.placement ??= losingRank;
 
         const packet = GameOverPacket.create({
             rank: won ? 1 as const : losingRank,
@@ -3506,9 +3511,13 @@ export class Player extends BaseGameObject.derive(ObjectCategory.Player) {
         for (const spectator of this.spectators) {
             if (won && this.game.isTeamMode && (spectator.team === undefined || spectator.team !== this.team)) {
                 // Watching another team win is not a win: the watcher gets its own
-                // team's losing card
+                // team's losing card, with the place that team finished in (its last
+                // member's), not the place left at the win
+                const ranks = (spectator.team?.players ?? [spectator])
+                    .map(member => member.placement)
+                    .filter(rank => rank !== undefined);
                 spectator.sendPacket(GameOverPacket.create({
-                    rank: losingRank,
+                    rank: ranks.length ? Math.min(...ranks) : losingRank,
                     teammates: card(spectator.team?.players ?? [spectator])
                 }));
                 continue;

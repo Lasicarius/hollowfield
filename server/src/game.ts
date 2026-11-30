@@ -796,6 +796,18 @@ export class Game implements GameData {
                 this.pluginManager.emit("player_did_win", player);
             }
 
+            // A dead member of the winning team who is not watching anyone (a watcher
+            // gets the card above) still learns that the team won
+            if (this.isTeamMode) {
+                for (const team of new Set([...this._winners].map(player => player.team))) {
+                    for (const member of team?.players ?? []) {
+                        if (member.dead && !member.disconnected && member.spectating === undefined) {
+                            member.sendGameOverPacket(true);
+                        }
+                    }
+                }
+            }
+
             this.pluginManager.emit("game_end", this);
 
             this.setGameData({ allowJoin: false, over: true });
@@ -943,6 +955,15 @@ export class Game implements GameData {
 
             if (teamID) {
                 team = this.customTeams.get(teamID);
+
+                // A member who left (a page reload kills them) no longer holds a place:
+                // without this a full party could never take them back
+                if (team !== undefined) {
+                    for (const member of [...team.players]) {
+                        if (member.disconnected) this._leaveTeam(member);
+                    }
+                    if (!this.teams.has(team)) team = undefined;
+                }
 
                 if (
                     !team // team doesn't exist
