@@ -293,6 +293,23 @@ class SoundManagerClass {
         }
     }
 
+    /**
+     * The decoded audio this page holds: seconds of sound and their size in bytes
+     * (32-bit samples per channel). For the performance readout.
+     */
+    decodedAudio(): { seconds: number, bytes: number } {
+        let seconds = 0;
+        let bytes = 0;
+        const sounds = (PixiSound.sound as unknown as { _sounds: Record<string, PixiSound.Sound> })._sounds;
+        for (const id in sounds) {
+            const buffer = (sounds[id].media as { buffer?: AudioBuffer | null } | undefined)?.buffer;
+            if (!buffer) continue;
+            seconds += buffer.duration;
+            bytes += buffer.length * buffer.numberOfChannels * 4;
+        }
+        return { seconds, bytes };
+    }
+
     has(name: string): boolean {
         return PixiSound.sound.exists(name);
     }

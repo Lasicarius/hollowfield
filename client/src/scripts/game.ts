@@ -62,7 +62,7 @@ import { autoPickup, fetchServerData, finalizeUI, resetPlayButtons, setUpUI, tea
 import { EMOTE_SLOTS, FORCE_MOBILE, LAYER_TRANSITION_DELAY, PERK_MESSAGE_FADE_TIME, PIXI_SCALE, UI_DEBUG_MODE } from "./utils/constants";
 import { throwLandingDistance } from "./utils/throwPreview";
 import { DebugRenderer } from "./utils/debugRenderer";
-import { FrameGate, FrameRecorder, formatFrameSummary, gateTicker } from "./utils/frameStats";
+import { FrameGate, PerfRecorder, formatFrameSummary, formatPerfDetails, gateTicker } from "./utils/frameStats";
 import { setUpNetGraph } from "./utils/graph/netGraph";
 import { Identity } from "./utils/identity";
 import { guardBackDuringMatch, releaseBackGuard } from "./utils/backGuard";
@@ -692,9 +692,39 @@ export const Game = new (class Game {
      * Frame times of the current match, recorded only when `pf_frame_stats` is on
      * or the page was opened with `?perf=1` (read once, the address is left alone).
      */
-    readonly frameRecorder = new FrameRecorder();
+    readonly perf = new PerfRecorder();
     readonly frameStatsFromUrl = new URLSearchParams(window.location.search).get("perf") === "1";
     private _recordFrames = false;
+    private _lastPerfSample = 0;
+
+    /**
+     * The counts of the performance readout, taken about once a second while it records.
+     * Walking the scene costs well under a millisecond, once a second.
+     */
+    private _samplePerfCounts(now: number): void {
+        if (now - this._lastPerfSample < 1000) return;
+        this._lastPerfSample = now;
+        let all = 0;
+        let drawn = 0;
+        const walk = (container: Container, shown: boolean): void => {
+            all++;
+            const visible = shown && container.visible && container.renderable && !container.culled;
+            if (visible) drawn++;
+            for (const child of container.children) walk(child, visible);
+        };
+        walk(this.pixi.stage, true);
+        const counts = this.perf.counts;
+        counts.displayObjects.add(all);
+        counts.drawnObjects.add(drawn);
+        counts.gameObjects.add(this.objects.size);
+        counts.particles.add(ParticleManager.particles.size);
+        counts.bullets.add(this.bullets.size);
+        const sound = SoundManager.decodedAudio();
+        counts.soundSeconds.add(sound.seconds);
+        counts.soundMB.add(sound.bytes / 1048576);
+        const heap = (performance as { memory?: { usedJSHeapSize?: number } }).memory?.usedJSHeapSize;
+        if (heap !== undefined) counts.heapMB.add(heap / 1048576);
+    }
 
     /**
      * Resolves when the UI font is in, or after 30 s with the fallback font (the stylesheet,
@@ -869,6 +899,19 @@ export const Game = new (class Game {
             });
 
             pixi.ticker.add(this.render.bind(this));
+
+            // The readout's "frame work": the whole of a rendered frame (the game's own
+            // per-frame work and the renderer's), measured inside the frame-rate cap below
+            const tickerUpdate = pixi.ticker.update.bind(pixi.ticker);
+            pixi.ticker.update = (currentTime?: number): void => {
+                if (!this._recordFrames) {
+                    tickerUpdate(currentTime);
+                    return;
+                }
+                const started = performance.now();
+                tickerUpdate(currentTime);
+                this.perf.frameWork.add(performance.now() - started);
+            };
 
             // Frame-rate cap with touch controls: 90 and 120 Hz phones otherwise render every
             // refresh, which costs battery and heat for little gain. Whole refreshes are skipped
@@ -1085,6 +1128,7 @@ export const Game = new (class Game {
         // Handle incoming messages
         this._socket.onmessage = (message: MessageEvent<ArrayBuffer>): void => {
             answered = true;
+            const started = this._recordFrames ? performance.now() : 0;
             const stream = new PacketStream(message.data);
             let iterationCount = 0;
             const splits = [0, 0, 0, 0, 0, 0, 0] satisfies DataSplit;
@@ -1099,6 +1143,7 @@ export const Game = new (class Game {
 
             const msgLength = message.data.byteLength;
             this.netGraph.receiving.addEntry(msgLength, splits);
+            if (this._recordFrames) this.perf.updateWork.add(performance.now() - started);
         };
 
         const ui = UIManager.ui;
@@ -1285,8 +1330,16 @@ export const Game = new (class Game {
         // A back gesture during the match must not leave the page
         guardBackDuringMatch();
 
-        this.frameRecorder.reset();
+        this.perf.reset();
+        this._lastPerfSample = 0;
         this._recordFrames = this.frameStatsFromUrl || GameConsole.getBuiltInCVar("pf_frame_stats");
+        // For measuring scripts: the readout so far, at any moment of the match
+        if (this._recordFrames) {
+            (window as { __perf?: unknown }).__perf = {
+                summary: () => this.perf.summary(),
+                resolution: () => this.pixi.renderer.resolution
+            };
+        }
         UIManager.showFrameStats(undefined);
 
         ui.killLeaderLeader.html(translate("msg_waiting_for_leader"));
@@ -1452,7 +1505,10 @@ export const Game = new (class Game {
         const delta = this.pixi.ticker.deltaMS;
 
         // elapsedMS is the real time since the last rendered frame (deltaMS is capped at 100 ms)
-        if (this._recordFrames) this.frameRecorder.add(this.pixi.ticker.elapsedMS);
+        if (this._recordFrames) {
+            this.perf.frameTimes.add(this.pixi.ticker.elapsedMS);
+            this._samplePerfCounts(performance.now());
+        }
 
         // execute timeouts
         const now = Date.now();
@@ -1532,13 +1588,14 @@ export const Game = new (class Game {
         const gl = (renderer as { gl?: WebGLRenderingContext }).gl;
         const highRes = wantHighRes && (gl === undefined || gl.getParameter(gl.MAX_TEXTURE_SIZE) >= 4096);
 
-        const text = formatFrameSummary(this.frameRecorder.summary(), {
+        const summary = this.perf.summary();
+        const text = formatFrameSummary(summary.frames, {
             devicePixelRatio: window.devicePixelRatio || 1,
             renderResolution: renderer.resolution,
             atlas: highRes ? "high-res" : "low-res",
             canvasWidth: this.pixi.canvas.width,
             canvasHeight: this.pixi.canvas.height
-        });
+        }) + "\n" + formatPerfDetails(summary);
         console.log(text);
         if (showOnScreen) UIManager.showFrameStats(text);
     }

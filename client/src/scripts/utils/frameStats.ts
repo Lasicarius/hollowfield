@@ -1,7 +1,8 @@
 /**
- * Frame-time statistics for the optional end-of-match frame-rate readout
- * (client variable `pf_frame_stats`, or `?perf=1` in the address), and the frame-rate
- * cap used with touch controls (client variable `mb_max_fps`).
+ * Frame-time statistics for the optional end-of-match performance readout
+ * (client variable `pf_frame_stats`, or `?perf=1` in the address), the frame-rate
+ * cap used with touch controls (client variable `mb_max_fps`), and the other small
+ * rules that keep a match smooth and its memory bounded.
  *
  * Pure arithmetic with no browser dependencies, so it can be unit-tested.
  */
@@ -89,6 +90,133 @@ export class FrameRecorder {
     summary(): FrameSummary | undefined {
         if (this._times === undefined) return undefined;
         return summarizeFrameTimes(this._times, this._count);
+    }
+
+    /** The recorded values read as durations of work (average and 95th percentile). */
+    work(): WorkSummary | undefined {
+        if (this._times === undefined) return undefined;
+        return summarizeWork(this._times, this._count);
+    }
+}
+
+/** What the performance readout counts once a second. */
+export const PERF_COUNTS = ["displayObjects", "drawnObjects", "gameObjects", "particles", "bullets", "soundSeconds", "soundMB", "heapMB"] as const;
+export type PerfCount = typeof PERF_COUNTS[number];
+
+export interface PerfSummary {
+    readonly frames: FrameSummary | undefined
+    /** Time spent handling each update message (decoding included). */
+    readonly update: WorkSummary | undefined
+    /** Time spent on each rendered frame: the game's own per-frame work and the renderer's. */
+    readonly frame: WorkSummary | undefined
+    readonly counts: Record<PerfCount, { readonly avg: number, readonly max: number, readonly last: number }>
+}
+
+/**
+ * Everything the performance readout records over one match: frame times, the time
+ * spent per update and per frame, and the counts sampled once a second. Nothing is
+ * allocated until the first value comes in, and each call is a store into a typed array.
+ */
+export class PerfRecorder {
+    readonly frameTimes = new FrameRecorder();
+    readonly updateWork = new FrameRecorder();
+    readonly frameWork = new FrameRecorder();
+    readonly counts = Object.fromEntries(PERF_COUNTS.map(key => [key, new CountSampler()])) as Record<PerfCount, CountSampler>;
+
+    reset(): void {
+        this.frameTimes.reset();
+        this.updateWork.reset();
+        this.frameWork.reset();
+        for (const sampler of Object.values(this.counts)) sampler.reset();
+    }
+
+    summary(): PerfSummary {
+        return {
+            frames: this.frameTimes.summary(),
+            update: this.updateWork.work(),
+            frame: this.frameWork.work(),
+            counts: Object.fromEntries(PERF_COUNTS.map(key => {
+                const sampler = this.counts[key];
+                return [key, { avg: sampler.average, max: sampler.max, last: sampler.last }];
+            })) as PerfSummary["counts"]
+        };
+    }
+}
+
+/** The second line of the readout: where the time goes and what is held. */
+export function formatPerfDetails(summary: PerfSummary): string {
+    const work = (label: string, w: WorkSummary | undefined): string => w === undefined
+        ? `${label} -`
+        : `${label} ${round(w.avgMs, 2)} ms avg, ${round(w.p95Ms, 2)} ms p95`;
+    const c = summary.counts;
+    const count = (label: string, key: PerfCount, digits = 0): string =>
+        `${label} ${round(c[key].avg, digits)} avg / ${round(c[key].max, digits)} max`;
+    return [
+        work("update", summary.update),
+        work("frame work", summary.frame),
+        count("display objects", "displayObjects"),
+        count("drawn", "drawnObjects"),
+        count("particles", "particles"),
+        count("bullets", "bullets"),
+        `decoded sound ${round(c.soundSeconds.last, 0)} s, ${round(c.soundMB.last, 1)} MB (max ${round(c.soundMB.max, 1)} MB)`,
+        c.heapMB.max === 0 ? "heap -" : `heap ${round(c.heapMB.last, 1)} MB (max ${round(c.heapMB.max, 1)} MB)`
+    ].join(" · ");
+}
+
+/** Average and 95th percentile of a list of durations in milliseconds. */
+export interface WorkSummary {
+    readonly count: number
+    readonly avgMs: number
+    readonly p95Ms: number
+}
+
+/**
+ * Summarises durations (ms) such as the time spent on each update or each frame.
+ * Values that are not finite or negative are ignored. `undefined` when none is left.
+ */
+export function summarizeWork(times: ArrayLike<number>, count = times.length): WorkSummary | undefined {
+    const end = Math.min(count, times.length);
+    const kept = new Float64Array(end);
+    let n = 0;
+    let total = 0;
+    for (let i = 0; i < end; i++) {
+        const t = times[i];
+        if (!Number.isFinite(t) || t < 0) continue;
+        kept[n++] = t;
+        total += t;
+    }
+    if (n === 0) return undefined;
+    const sorted = kept.subarray(0, n).sort();
+    return {
+        count: n,
+        avgMs: total / n,
+        // nearest rank
+        p95Ms: sorted[Math.min(n - 1, Math.ceil(0.95 * n) - 1)]
+    };
+}
+
+/** Average and largest value of a quantity sampled now and then (objects alive, memory held). */
+export class CountSampler {
+    private _samples = 0;
+    private _total = 0;
+    private _max = 0;
+    private _last = 0;
+
+    get samples(): number { return this._samples; }
+    get average(): number { return this._samples === 0 ? 0 : this._total / this._samples; }
+    get max(): number { return this._max; }
+    get last(): number { return this._last; }
+
+    add(value: number): void {
+        if (!Number.isFinite(value)) return;
+        if (this._samples === 0 || value > this._max) this._max = value;
+        this._samples++;
+        this._total += value;
+        this._last = value;
+    }
+
+    reset(): void {
+        this._samples = this._total = this._max = this._last = 0;
     }
 }
 
