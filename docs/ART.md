@@ -149,4 +149,25 @@ Trees keep an identity so a forest is not one colour: oak rust-orange, birch pal
 
 **Purchased art**
 
-Purchased packs are reference only. They are shaded and textured, so nothing from them is used as it is, and nothing from them enters this repository. An object that upstream lacks is redrawn by hand as a flat SVG in the style above (6 to 15 shapes, ink outline, palette colours, sized against `pickup_truck.svg`) and saved in the private overlay. Five such sprites are staged there for the village map: `wreck_car_1`, `wreck_car_2`, `wreck_car_burnt`, `wreck_van`, `wreck_helicopter`. They are packed into every sheet when the overlay is present, and nothing references them until an obstacle definition is added. A definition that needs one must also get a plain placeholder sprite of the same name and size in this repository, so the public build still runs without the overlay.
+Purchased packs are reference only. They are shaded and textured, so nothing from them is used as it is, and nothing from them enters this repository. An object that upstream lacks is redrawn by hand as a flat SVG in the style above (6 to 15 shapes, ink outline, palette colours, sized against `pickup_truck.svg`) and saved in the private overlay. A definition that uses such a sprite also gets a plain placeholder of the same frame name and the same `width` and `height` in this repository, so the public build runs without the overlay and the overlay's file replaces the placeholder by frame name (see "The art overlay"). The five wrecked vehicles of the village map work this way (next section).
+
+## Sprites added for the village
+
+The `village` map (`server/src/data/villageMap.ts`) uses upstream buildings and props that the `normal` sheet did not pack before, and a few new frames. `client/public/img/game/manifests/normal.txt` now also lists, under two comments of its own:
+
+- Buildings: the `barn`, `carport` and `village_church` folders, `medical_camp/medical_camp_office_floor.svg` and `medical_camp/medical_camp_office_ceiling.svg`, and the whole `hay_shed` and `hay_shed_fall` folders (only `hay_shed_ceiling_2.svg` was listed before).
+- Decals: `vaccine_syringe_residue.svg`.
+- Obstacles: the `barn_door`, `gun_mount_dual_rsh12`, `hay_bale`, `large_medical_bed`, `pickup_truck`, `small_medical_bed`, `toolbox` and five `wreck_*` folders.
+
+That is 41 more frames in the `normal` sheet (1,041 to 1,082, counting `shared.txt`).
+
+New frames in this repository:
+
+| Frame | File | What it is |
+| --- | --- | --- |
+| `village_church_ceiling` | `buildings/village_church/village_church_ceiling.svg` | The church roof, drawn for this project at half size (670 x 940) and placed by the `village_church` definition at scale 2. Its floor reuses `small_bunker_entrance_floor` for the stairwell; the rest of the floor is drawn by the definition's `graphics`. |
+| `wreck_car_1`, `wreck_car_2`, `wreck_car_burnt`, `wreck_van`, `wreck_helicopter` | `obstacles/<id>/<id>.svg` | Plain placeholders (a few flat rectangles) for the five wrecked-vehicle obstacles appended to `Obstacles`. Each has the size of the finished art: `wreck_car_1` and `wreck_car_burnt` 521.64 x 234.36, `wreck_car_2` 521.64 x 279.72, `wreck_van` 604.8 x 264.6, `wreck_helicopter` 907.2 x 642.6. The hand-drawn versions are in the private overlay and replace these by frame name; `replacement_file` in `docs/ASSET_MAP.csv` marks them. |
+
+Outside the spritesheets, the HUD gained `client/public/img/misc/zombie_icon.svg`: a white silhouette drawn for this project, the icon of the zombie-kill counter (`#zombie-kill-counter` in `client/index.html`), next to the skull of the kill counter and without alt text like its neighbours. The asset map lists only frames under `img/game/`, so it has no row for it.
+
+The `zombie` skin uses its own `zombie_base` and `zombie_fist` frames. The `zombie_claws` melee weapon has no image of its own (`image: undefined`): it is drawn as the two fists, and the kill feed shows the `fists` frame (`killfeedFrame`).
