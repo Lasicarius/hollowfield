@@ -192,9 +192,11 @@ describe("haptics", () => {
         expect(haptics.play("tap")).toBe(true);
         expect(haptics.play("select")).toBe(true);
         expect(haptics.play("win")).toBe(true);
+        // a death: felt as a hit taken, although play has just stopped
+        expect(haptics.play("hurt", true)).toBe(true);
         play.on = true;
         expect(haptics.play("hurt")).toBe(true);
-        expect(felt).toEqual(["tap", "select", "win", "hurt"]);
+        expect(felt).toEqual(["tap", "select", "win", "hurt", "hurt"]);
     });
 
     test("nothing while the page is away", () => {

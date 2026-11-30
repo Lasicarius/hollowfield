@@ -4,7 +4,8 @@
  * Sources: the phone HUD announces its presses as `game:haptic` events on `document`
  * (`touchHud.ts`: `tap`, `select`); the game's own objects call {@link Haptics.play} for
  * a hit taken (`hurt`), a hit landed (`hit`), an explosion close by (`explosion`); a kill
- * is read from the player's own kill counters; the end screen of a won match gives `win`.
+ * is read from the player's own kill counters; the end screen gives `win` for a won match
+ * and `hurt` for a death (what killed the player may arrive after play has stopped).
  * Everything comes from what the client already has: its packets and its objects.
  *
  * Inside the iOS app each one becomes a `haptic` message (the app plays it natively).
@@ -93,12 +94,15 @@ export class HapticsEngine {
     /** The page is hidden or the app is in the background: nothing is felt. */
     setAway(away: boolean): void { this._away = away; }
 
-    /** Plays `kind` if everything allows it; true if it went out. */
-    play(kind: HapticKind): boolean {
+    /**
+     * Plays `kind` if everything allows it; true if it went out. `atEnd`: the moment that
+     * ends the player's part in the match (a death), felt although play has just stopped.
+     */
+    play(kind: HapticKind, atEnd = false): boolean {
         const out = this.out;
         if (this._away || (out.toShell === undefined && out.vibrate === undefined)) return false;
         if (!out.enabled()) return false;
-        if (IN_PLAY_ONLY.has(kind) && !out.inPlay()) return false;
+        if (IN_PLAY_ONLY.has(kind) && !atEnd && !out.inPlay()) return false;
         if (!this._limiter.allow(out.now?.() ?? Date.now(), kind)) return false;
         if (out.toShell !== undefined) {
             out.toShell(kind);
@@ -150,8 +154,8 @@ export const Haptics = {
     },
 
     /** Plays a moment of the match; does nothing before `init` (a desktop never calls it). */
-    play(kind: HapticKind): void {
-        engine?.play(kind);
+    play(kind: HapticKind, atEnd = false): void {
+        engine?.play(kind, atEnd);
     },
 
     setAway(away: boolean): void {

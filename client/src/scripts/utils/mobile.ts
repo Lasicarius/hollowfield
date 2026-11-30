@@ -125,7 +125,7 @@ export function matchBegan(socket: WebSocket | undefined): void {
 /** The end screen: the player died, or won. */
 export function matchOver(won: boolean): void {
     MatchStates.over();
-    if (won) Haptics.play("win");
+    Haptics.play(won ? "win" : "hurt", true);
 }
 
 /** The player watches someone else (reported with every update while it lasts). */
