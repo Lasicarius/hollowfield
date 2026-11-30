@@ -1411,7 +1411,7 @@ export const LootTables: Record<ModeName, Record<string, LootTable>> = {
             { item: "hand_saw", weight: 0.2 },
             { item: "crowbar", weight: 0.3 },
             { item: "gauze", count: 2, weight: 0.4 },
-            { item: NullString, weight: 1.5 }
+            { item: NullString, weight: 5 }
         ],
         // A camp in the woods: bandages, ammunition and a blade
         village_camp: [
@@ -1423,7 +1423,7 @@ export const LootTables: Record<ModeName, Record<string, LootTable>> = {
             { item: "hatchet", weight: 0.3 },
             { item: "basic_pack", weight: 0.2 },
             { item: "g19", weight: 0.15 },
-            { item: NullString, weight: 1.5 }
+            { item: NullString, weight: 3 }
         ],
         // A checkpoint or a crash site: armour, ammunition, grenades, now and then a good gun
         village_military: [
@@ -1436,7 +1436,7 @@ export const LootTables: Record<ModeName, Record<string, LootTable>> = {
             { item: "smoke_grenade", weight: 0.3 },
             { table: "village_wreck_helicopter_guns", weight: 0.25 },
             { item: "medikit", weight: 0.15 },
-            { item: NullString, weight: 1 }
+            { item: NullString, weight: 2.5 }
         ],
         // A storage yard: ordinary finds and ammunition
         village_yard: [
@@ -1448,7 +1448,7 @@ export const LootTables: Record<ModeName, Record<string, LootTable>> = {
             { item: "basic_vest", weight: 0.2 },
             { item: "basic_pack", weight: 0.2 },
             { item: "g19", weight: 0.2 },
-            { item: NullString, weight: 1.5 }
+            { item: NullString, weight: 3.5 }
         ],
         // A fishing hut or a shack: little, a find or two in the whole hut
         village_shack: [

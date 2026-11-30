@@ -575,7 +575,9 @@ function obstacleFrames(d: ObstacleDefinition): string[] {
         if (!def.indestructible && !def.noResidue) frames.push(def.frames?.residue ?? `${def.idString}_residue`);
         for (const key of ["opened", "activated", "powered"]) if (def.frames?.[key]) frames.push(def.frames[key]);
     }
-    if (!def.noHitEffect) frames.push(...particleFrames(def.frames?.particle ?? `${def.idString}_particle`, def.particleVariations));
+    // Nothing can hit an obstacle nothing collides with, or a stair's invisible collider: no particles
+    const unhittable = def.noCollisions === true || (def.isStair === true && def.invisible === true);
+    if (!def.noHitEffect && !unhittable) frames.push(...particleFrames(def.frames?.particle ?? `${def.idString}_particle`, def.particleVariations));
     return frames;
 }
 

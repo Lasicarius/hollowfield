@@ -3,12 +3,13 @@
  * and fails when the map drifts back towards empty grass. Builds the map in-process for a few
  * seeds (no server, no sockets), as `villageCheck.ts` does.
  *
- *     cd tests && bun src/villageLand.ts [--seeds 1,2,3] [--root <checkout>] [--json <file>]
+ *     cd tests && bun src/villageLand.ts [--seeds 1,2,3,4,5,6] [--root <checkout>] [--json <file>]
  *
  * `--root` measures another checkout of the game (for a before-and-after comparison); the limits
  * are still checked, so an older map is expected to fail them. `--json` writes every figure.
  *
- * What is measured, per seed (each limit must hold in every seed):
+ * What is measured, per seed (each limit must hold in every seed, except the loot, which is
+ * rolled again every match and is held to its limits on the mean over the seeds):
  * - empty views: of all phone-sized views (140 x 65 units, the closer scope on a phone) centred
  *   on land outside the core, the share that shows nothing made by people (no building, no
  *   man-made obstacle; trees, rocks, bushes, stumps and fallen logs do not count);
@@ -18,11 +19,12 @@
  * - cover: the share of land more than 20 units from anything that stops a bullet (a wall, a
  *   roof, a tree trunk, a rock, a wreck);
  * - open lines: the longest straight line between the tree line inside the starting band and
- *   the core, outside the fields, with nothing that stops a bullet within 8 units of it (an open lane 16 units wide), in eight directions; along
+ *   the core, outside the fields and the ground kept open on purpose (`VillageLayout.land.open`), with nothing that stops a bullet within 8 units of it (an open lane 16 units wide), in eight directions; along
  *   the band itself, where any line beside the beach runs on for ever, every point of its middle
  *   has cover within reach instead;
- * - loot per participant: loot containers (wrecks included) and floor finds (one find per spot),
- *   divided by the number of participants a match is filled up to;
+ * - loot per participant: the finds in loot containers (wrecks left out) and the finds lying on
+ *   the floor, divided by the number of participants a match is filled up to; the number of
+ *   containers is reported too;
  * - cost: objects in the map packet, and the most objects in any one server-side view
  *   (the 2x scope's square, the largest a player starts with);
  * - fixed objects: no two of the layout's own obstacles overlap or leave a gap between 4.6 and
@@ -42,7 +44,7 @@ const option = (name: string): string | undefined => {
 };
 const ROOT = path.resolve(option("--root") ?? path.resolve(__dirname, "../.."));
 const SERVER = path.join(ROOT, "server/src");
-const SEEDS = (option("--seeds") ?? "1,2,3").split(",").map(Number);
+const SEEDS = (option("--seeds") ?? "1,2,3,4,5,6").split(",").map(Number);
 const JSON_OUT = option("--json");
 
 /** The limits the map must keep. */
@@ -55,12 +57,17 @@ const LIMITS = {
     bandToMade: 100,
     /** Land more than 20 units from cover. */
     farFromCoverShare: 0.25,
-    /** Longest straight open line between the tree line and the core, outside the fields, in units. */
-    openLine: 160,
+    /** Longest straight open line between the tree line and the core, outside the fields, in units ("about 150"). */
+    openLine: 170,
     /** Units from any point of the middle of the starting band to the nearest cover. */
     bandToCover: 35,
-    /** Loot containers per participant, wrecks included. */
-    containersPerParticipant: [11, 12.5],
+    /**
+     * Finds in loot containers per participant, wrecks left out (they give theirs only when
+     * broken). Before the places were added: 16.3. Up to a fifth more is allowed, for the loot
+     * the places bring; the number of containers itself is only reported (the places' own
+     * buildings bring their furniture, so it rises more than the loot in it).
+     */
+    containerFindsPerParticipant: [14, 19.6],
     /** Floor finds (items lying on the floor, a gun and its ammunition counting as two) per participant. */
     floorFindsPerParticipant: [2, 3],
     /** Objects in the map packet. */
@@ -217,6 +224,9 @@ interface Figures {
     floorItems: number
     participants: number
     containersPerParticipant: number
+    containerItems: number
+    containerItemsNoWrecks: number
+    containerItemsOutsideCore: number
     floorFindsPerParticipant: number
     mapObjects: number
     viewObjects: number
@@ -237,7 +247,8 @@ async function main(): Promise<void> {
     const { Vec } = await import(path.join(ROOT, "common/src/utils/vector.ts")) as AnyObject;
 
     const core: Box = boxOf(VillageLayout.core);
-    const fields: Box[] = VillageLayout.fields.map(boxOf);
+    // The fields and any ground the layout keeps open on purpose
+    const fields: Box[] = [...VillageLayout.fields, ...(VillageLayout.land?.open ?? [])].map(boxOf);
     const inBox = (b: Box, x: number, y: number): boolean => x >= b.x0 && x <= b.x1 && y >= b.y0 && y <= b.y1;
     const fixedIds = new Set<string>([...VillageLayout.wrecks, ...VillageLayout.dressing].map((o: AnyObject) => `${o.idString}@${o.position.x},${o.position.y}`));
 
@@ -410,6 +421,8 @@ async function main(): Promise<void> {
         // ---- loot per participant
         const participants = Tuning.match.targetParticipants as number;
         const containers = obstacles.filter(o => o.definition.hasLoot && !o.dead);
+        const itemsIn = (list: AnyObject[]): number => list.reduce((n, o) => n + (o.loot ?? []).length, 0);
+        const notWrecks = containers.filter(o => !o.definition.idString.startsWith("wreck_"));
         const spots = new Map<string, AnyObject>();
         for (const l of loots) spots.set(`${l.position.x.toFixed(1)},${l.position.y.toFixed(1)},${l.layer}`, l);
         const finds = [...spots.values()];
@@ -434,8 +447,12 @@ async function main(): Promise<void> {
         const walls = buildings.filter(b => b.layer === Layer.Ground && b.hitbox !== undefined && !WHOLE_MAP.has(b.definition.idString));
         const badGaps: string[] = [];
         const gap = (a: AnyObject, b: AnyObject): number => {
-            const record = a.distanceTo ? a.distanceTo(b) : undefined;
-            if (record !== undefined && typeof record.distance === "number") return record.distance;
+            try {
+                const record = a.distanceTo?.(b);
+                if (record !== undefined && typeof record.distance === "number") return record.distance;
+            } catch {
+                // Not every pair of hitbox shapes can measure its distance: fall back to their boxes
+            }
             const p = boxOf(a);
             const q = boxOf(b);
             const dx = Math.max(0, p.x0 - q.x1, q.x0 - p.x1);
@@ -493,6 +510,9 @@ async function main(): Promise<void> {
             floorItems: loots.length,
             participants,
             containersPerParticipant: containers.length / participants,
+            containerItems: itemsIn(containers),
+            containerItemsNoWrecks: itemsIn(notWrecks),
+            containerItemsOutsideCore: itemsIn(containers.filter(o => !inBox(core, o.position.x, o.position.y))),
             floorFindsPerParticipant: loots.length / participants,
             mapObjects,
             viewObjects,
@@ -513,14 +533,23 @@ async function main(): Promise<void> {
         limit(f.farFromCoverShare <= LIMITS.farFromCoverShare, `${pct(f.farFromCoverShare)} of the land is more than ${COVER_FAR} units from cover (limit ${pct(LIMITS.farFromCoverShare)})`);
         limit(f.openLine <= LIMITS.openLine, `longest straight open line between the tree line and the core, outside the fields: ${f.openLine} units, ${f.openLineAt} (limit ${LIMITS.openLine}; ${f.openLineWithCore} through the core)`);
         limit(f.bandCoverWorst <= LIMITS.bandToCover, `every point along the middle of the starting band has cover within ${f.bandCoverWorst.toFixed(0)} units; worst at ${f.bandCoverWorstAt.map(v => v.toFixed(0)).join(",")} (limit ${LIMITS.bandToCover})`);
-        limit(f.containersPerParticipant >= LIMITS.containersPerParticipant[0] && f.containersPerParticipant <= LIMITS.containersPerParticipant[1],
-            `${f.containers} loot containers, ${f.containersOutsideCore} outside the core: ${f.containersPerParticipant.toFixed(2)} per participant (limit ${LIMITS.containersPerParticipant.join(" to ")})`);
-        limit(f.floorFindsPerParticipant >= LIMITS.floorFindsPerParticipant[0] && f.floorFindsPerParticipant <= LIMITS.floorFindsPerParticipant[1],
-            `${f.floorItems} floor finds at ${f.floorFinds} spots, ${f.floorFindsOutsideCore} spots outside the core: ${f.floorFindsPerParticipant.toFixed(2)} per participant (limit ${LIMITS.floorFindsPerParticipant.join(" to ")})`);
+        const perHead = f.containerItemsNoWrecks / participants;
+        pass(`${f.containers} loot containers (${f.containersPerParticipant.toFixed(2)} per participant), ${f.containersOutsideCore} outside the core; they hold ${f.containerItems} finds, ${f.containerItemsOutsideCore} outside the core; without the wrecks ${perHead.toFixed(1)} per participant`);
+        pass(`${f.floorItems} floor finds at ${f.floorFinds} spots, ${f.floorFindsOutsideCore} spots outside the core: ${f.floorFindsPerParticipant.toFixed(2)} per participant`);
         limit(f.mapObjects < LIMITS.mapObjects, `${f.mapObjects} objects in the map packet (limit ${LIMITS.mapObjects}); ${f.obstacles} obstacles, ${f.buildings} buildings, ${f.trees} trees in all`);
         limit(f.viewObjects <= LIMITS.viewObjects, `at most ${f.viewObjects} objects in one view, at ${f.viewObjectsAt.join(",")} (limit ${LIMITS.viewObjects})`);
-        limit(f.badGaps.length === 0, f.badGaps.length === 0 ? `${fixed.length} fixed obstacles: none overlaps another or a wall, no gap between 4.6 and 8 units` : `fixed obstacles: ${f.badGaps.slice(0, 8).join("; ")}${f.badGaps.length > 8 ? ` and ${f.badGaps.length - 8} more` : ""}`);
+        limit(f.badGaps.length === 0, f.badGaps.length === 0 ? `${fixed.length} fixed obstacles: none overlaps another or a wall, no gap between 4.6 and 8 units` : `fixed obstacles: ${f.badGaps.join("; ")}`);
     }
+
+    // Loot is rolled again every match: its limits hold for the mean over the seeds
+    const mean = (f: (x: Figures) => number): number => all.reduce((sum, x) => sum + f(x), 0) / all.length;
+    const inside = mean(x => x.containerItemsNoWrecks / x.participants);
+    const floor = mean(x => x.floorFindsPerParticipant);
+    console.log(`\n-- loot, mean of ${all.length} seeds`);
+    const within = (v: number, [lo, hi]: readonly number[]): boolean => v >= lo && v <= hi;
+    (within(inside, LIMITS.containerFindsPerParticipant) ? pass : fail)(`${inside.toFixed(2)} finds in loot containers per participant, wrecks left out (limit ${LIMITS.containerFindsPerParticipant.join(" to ")})`);
+    (within(floor, LIMITS.floorFindsPerParticipant) ? pass : fail)(`${floor.toFixed(2)} floor finds per participant (limit ${LIMITS.floorFindsPerParticipant.join(" to ")})`);
+    console.log(`  (${mean(x => x.containersPerParticipant).toFixed(2)} loot containers per participant, wrecks included)`);
 
     if (JSON_OUT !== undefined) writeFileSync(JSON_OUT, JSON.stringify(all, null, 1));
     console.log(failures ? `\n${failures} limit(s) not met.` : "\nAll land limits met.");

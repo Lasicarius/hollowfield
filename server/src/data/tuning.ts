@@ -362,10 +362,15 @@ export const DefaultTuning = {
          */
         gasFinal: { clearance: 10, attempts: 200 },
         /**
-         * Random filler placed after the buildings, as counts of objects per match. Trees, rocks
-         * and bushes go anywhere inside the tree line; crates, barrels and boxes go in the village core.
+         * Random filler placed after everything fixed, as counts of objects per match by kind of
+         * area (the areas are in `VillageLand`, server/src/data/villageMap.ts):
+         * - `woodTrees`: trees in each wood, scaled by the wood's own share;
+         * - `outcropRocks`: rocks in each rock outcrop;
+         * - `openTrees`, `rocks`, `bushes`: a thin scatter anywhere inside the tree line;
+         * - `crates`, `barrels`, `superBarrels`, `boxes`: loot and cover in the village core (more
+         *   crates and barrels stand at the places and along the tracks, in fixed spots).
          */
-        filler: { trees: 45, rocks: 30, bushes: 30, crates: 14, barrels: 8, superBarrels: 2, boxes: 8 },
+        filler: { woodTrees: 30, outcropRocks: 5, openTrees: 22, rocks: 14, bushes: 26, crates: 6, barrels: 5, superBarrels: 2, boxes: 3 },
         /** Game units between neighbouring trees of the tree line around the edge of the land. */
         treeLineStep: 17
     }
