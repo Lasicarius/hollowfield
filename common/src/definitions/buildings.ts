@@ -1983,7 +1983,7 @@ const shed = (num: number, ceilingTint: number): BuildingDefinition => ({
 export const VillageStreetLayout = {
     /** The main street runs west to east through the centre, from the bridge over the creek. */
     main: RectangleHitbox.fromRect(608, 22, Vec(78, 0)),
-    /** West of the creek the street goes on as a gravel track to the farm. */
+    /** West of the creek the street goes on as a gravel track along the front of the barn. */
     farmTrack: RectangleHitbox.fromRect(98, 16, Vec(-333, 0)),
     /** The paved square at the centre, in front of the church. */
     square: RectangleHitbox.fromRect(100, 100, Vec(0, 0)),
@@ -2013,9 +2013,9 @@ const villageStreetDashes = (): Array<{ color: number, hitbox: RectangleHitbox }
 
 /** Ploughed fields: dark earth with rows of dry crops. Each entry is a field centre and size. */
 export const VillageFields: ReadonlyArray<{ readonly center: Vector, readonly width: number, readonly height: number }> = [
-    { center: Vec(-336, -95), width: 120, height: 90 },
+    { center: Vec(-336, -217), width: 120, height: 90 },
     { center: Vec(-336, 110), width: 120, height: 110 },
-    { center: Vec(-30, 300), width: 110, height: 70 }
+    { center: Vec(-336, 233), width: 120, height: 70 }
 ];
 
 const villageFieldGraphics = (): Array<{ color: number, hitbox: RectangleHitbox }> =>

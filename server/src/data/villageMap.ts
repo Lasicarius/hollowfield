@@ -125,7 +125,7 @@ export const VillageLayout = {
         eastLane: streetOffset(VillageStreetLayout.eastLane)
     },
 
-    /** Ploughed fields around the farm, in map coordinates. */
+    /** Ploughed fields north and south of the farm, in map coordinates. */
     fields: VillageFields.map(({ center, width, height }) => RectangleHitbox.fromRect(width, height, Vec.add(CENTER, center))),
 
     buildings: [
@@ -145,8 +145,9 @@ export const VillageLayout = {
         { idString: "mobile_home", role: "house", position: Vec(309, 470), orientation: 0 },
         { idString: "green_house", role: "house", position: Vec(309, 600), orientation: 1 },
         { idString: "blue_house", role: "house", position: Vec(600, 690), orientation: 3 },
-        // The farm, across the creek on the western edge.
-        { idString: "barn", role: "farm", label: "Farm", position: Vec(160, 300), orientation: 3 },
+        // The farm, across the creek on the western edge: the barn's doors open onto the farm track,
+        // with fields to the north and south of it.
+        { idString: "barn", role: "farm", label: "Farm", position: Vec(160, 442), orientation: 3 },
         // The only bridge over the creek, carrying the main street
         { idString: "small_bridge", position: CREEK_BRIDGE, orientation: 1 },
         // Streets and fields: ground colour only.
@@ -166,8 +167,8 @@ export const VillageLayout = {
     /** Fixed dressing that is not cover in the streets: the farm's silo, hay and fences, a police barricade. */
     dressing: [
         { idString: "silo", position: Vec(150, 210), rotation: 0 },
-        { idString: "hay_bale", position: Vec(160, 400), rotation: 0 },
-        { idString: "hay_bale", position: Vec(205, 430), rotation: 1 },
+        { idString: "hay_bale", position: Vec(215, 238), rotation: 0 },
+        { idString: "hay_bale", position: Vec(128, 358), rotation: 1 },
         { idString: "hay_bale", position: Vec(150, 610), rotation: 0 },
         { idString: "hay_bale", position: Vec(210, 650), rotation: 1 },
         { idString: "sandbags", position: Vec(600, 372), rotation: 0 },
