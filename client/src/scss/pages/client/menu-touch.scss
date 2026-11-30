@@ -45,7 +45,7 @@ $tall: "(orientation: landscape) and (min-height: 380px)";
     display: contents;
 }
 
-// The build line and the links share the bottom edge; in windows of about 500 to 700 px the
+// The build line and the links share the bottom edge; in windows of about 500 to 760 px the
 // two collided. There the build line goes on its own line above the links.
 @media screen and (min-width: 501px) and (max-width: 760px) and (min-height: 501px) {
     #splash-version {
@@ -956,6 +956,7 @@ $tall: "(orientation: landscape) and (min-height: 380px)";
                     }
 
                     .create-team-kick {
+                        z-index: 2;
                         top: -10px;
                         right: -6px;
                         font-size: 16px;
@@ -1119,10 +1120,13 @@ $tall: "(orientation: landscape) and (min-height: 380px)";
         justify-content: center;
         align-items: center;
         gap: 8px;
-        padding: 8px;
+        // the HUD's status row (gas, players, kills) stays visible along the top
+        padding: 40px 8px 8px;
         box-sizing: border-box;
         overflow: hidden;
         background: rgba(20, 18, 13, 0.74);
+        // the HUD box ends at the safe area: the screen around it is dimmed as well
+        box-shadow: 0 0 0 100vmax rgba(20, 18, 13, 0.74);
         text-shadow: none;
 
         #chicken-dinner {
@@ -1343,6 +1347,14 @@ $tall: "(orientation: landscape) and (min-height: 380px)";
     @media #{$short} {
         html.touch-device #game-over-overlay {
             gap: 6px;
+            padding-top: 34px;
+
+            // the headline and the placement side by side
+            #game-over-top-screen {
+                display: flex;
+                align-items: center;
+                gap: 20px;
+            }
 
             #chicken-dinner {
                 display: none !important;
