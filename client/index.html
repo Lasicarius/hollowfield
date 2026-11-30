@@ -350,20 +350,19 @@
 
         <!-- Alive & kill counters, kill leader & killfeed -->
         <div class="ui-leaderboard">
-          <!-- Kill leader -->
-          <div id="ui-kill-leader">
-            <div id="kill-leader-leader-container">
-              <span id="kill-leader-leader" translation="msg_waiting_for_leader"></span>
-              <i
-                class="fa-solid fa-crown"
-                style="margin-left: 5px; margin-right: 5px"
-              ></i>
-              <span id="kill-leader-kills-counter">0</span>
-            </div>
-          </div>
-
           <!-- Alive & kill counters -->
           <div id="counter-holder">
+            <!-- Kill leader: kept just left of the counters, however many of them are showing -->
+            <div id="ui-kill-leader">
+              <div id="kill-leader-leader-container">
+                <span id="kill-leader-leader" translation="msg_waiting_for_leader"></span>
+                <i
+                  class="fa-solid fa-crown"
+                  style="margin-left: 5px; margin-right: 5px"
+                ></i>
+                <span id="kill-leader-kills-counter">0</span>
+              </div>
+            </div>
             <!-- Shown the first time the server sends a zombie-kill count, so it never appears on maps without zombies -->
             <div class="counter" id="zombie-kill-counter" style="display: none">
               <img src="./img/misc/zombie_icon.svg" />

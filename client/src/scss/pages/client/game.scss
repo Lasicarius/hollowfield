@@ -359,7 +359,9 @@
     display: flex;
     position: absolute;
     top: 15px;
-    right: 150px;
+    // Placed against the left edge of the row of counters, so it moves over
+    // when another counter (kills, zombie kills) appears in that row
+    right: calc(100% + 40px);
     margin-left: auto;
     width: max-content;
     background: palette.$transparent_bg;
@@ -368,7 +370,7 @@
     gap: 10px;
     @media screen and (max-width: variables.$screen_large) {
         top: 0;
-        right: 102px;
+        right: calc(100% + 5px);
         padding: 4px 5px 4px 8px;
         gap: 5px;
         height: 26px;
@@ -397,7 +399,7 @@
 
     @media screen and (max-width: variables.$screen_medium) {
         padding: 0 4px 0 4px;
-        right: 70px;
+        right: calc(100% + 4px);
         height: 22px;
 
         #kill-leader-leader-container {
@@ -417,6 +419,8 @@
     #counter-holder {
         display: flex;
         align-items: center;
+        // The kill leader box is positioned against this row
+        position: relative;
 
         @media screen and (max-width: variables.$screen_large) {
             display: flex;
