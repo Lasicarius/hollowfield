@@ -1,0 +1,223 @@
+// Phones and tablets only.
+//
+// Every rule below sits under `(any-pointer: coarse)` and one of the classes that
+// `scripts/utils/mobile.ts` puts on <html> when the client detects a touch device:
+//   html.touch-device    the page and the menu (phone or tablet)
+//   html.touch-controls  the in-game HUD (touch controls in use; UI scale is 1)
+// A desktop browser matches neither, so nothing here changes the desktop layout.
+//
+// The page is drawn edge to edge (`viewport-fit=cover` in index.html); the HUD and the
+// menu are kept inside the safe area through the inset variables, which never go below
+// 12px so controls also stay clear of the gesture areas at the screen edges.
+
+:root {
+    --inset-top: max(env(safe-area-inset-top, 0px), 12px);
+    --inset-right: max(env(safe-area-inset-right, 0px), 12px);
+    --inset-bottom: max(env(safe-area-inset-bottom, 0px), 12px);
+    --inset-left: max(env(safe-area-inset-left, 0px), 12px);
+}
+
+$tap: 44px; // smallest tap target (Apple's guideline; Android's 48dp is close to it)
+
+@media (any-pointer: coarse) {
+    // ---- The page: no zoom, no scrolling of the page itself, no pull-to-refresh ----
+
+    html.touch-device,
+    html.touch-device body {
+        height: 100%;
+        // the dynamic viewport height follows the address bar as it shows and hides
+        height: 100dvh;
+        overscroll-behavior: none;
+        // keeps panning (the menus scroll) but drops double-tap zoom
+        touch-action: manipulation;
+        -webkit-text-size-adjust: 100%;
+        text-size-adjust: 100%;
+    }
+
+    // No callout (save image, open link) on a long press during play
+    html.touch-device #game,
+    html.touch-device #game *,
+    html.touch-device #rotate-overlay {
+        -webkit-touch-callout: none;
+    }
+
+    // ---- Rotate prompt: a phone held upright during a match ----
+
+    html.touch-device #rotate-overlay {
+        position: fixed;
+        inset: 0;
+        z-index: 100000;
+        flex-direction: column;
+        align-items: center;
+        justify-content: center;
+        gap: 16px;
+        padding: var(--inset-top) var(--inset-right) var(--inset-bottom) var(--inset-left);
+        background: #2b2a22;
+        color: #ffffff;
+        text-align: center;
+        touch-action: none;
+        user-select: none;
+        -webkit-user-select: none;
+
+        i {
+            font-size: 64px;
+            animation: rotate-overlay-turn 2s ease-in-out infinite;
+        }
+
+        p {
+            max-width: 280px;
+            margin: 0;
+            font-size: 18px;
+            font-weight: 600;
+        }
+    }
+
+    // A match is running while the canvas carries `active` (added when joined,
+    // removed when the player is back on the menu)
+    @media (orientation: portrait) {
+        html.touch-device body:has(#game-canvas.active) #rotate-overlay {
+            display: flex;
+        }
+    }
+
+    // ---- Menu: inside the safe area, thumb-sized controls ----
+
+    html.touch-device #splash-ui {
+        padding: var(--inset-top) var(--inset-right) var(--inset-bottom) var(--inset-left);
+    }
+
+    // was 100vw, which would push the panes past the right inset
+    html.touch-device #splash-modals {
+        width: 100%;
+    }
+
+    html.touch-device #splash-version {
+        left: var(--inset-left);
+        bottom: var(--inset-bottom);
+    }
+
+    html.touch-device #splash-partners {
+        right: var(--inset-right);
+        bottom: var(--inset-bottom);
+    }
+
+    html.touch-device #language-dropdown {
+        transform: none;
+        top: var(--inset-top);
+        right: var(--inset-right) !important;
+
+        #btn-language {
+            width: auto;
+            min-height: $tap;
+            padding: 0 14px;
+        }
+
+        .dropdown-content {
+            top: 100%;
+        }
+    }
+
+    html.touch-device #splash-ui .btn,
+    html.touch-device #splash-ui select,
+    html.touch-device #splash-options #btn-server-select,
+    html.touch-device #splash-options #username-input {
+        min-height: $tap;
+    }
+
+    html.touch-device #splash-socials .btn {
+        min-width: $tap;
+        min-height: $tap;
+    }
+
+    // Pause menu and the team lobby, as they are today
+    html.touch-device #game-menu .btn,
+    html.touch-device #create-team-menu .btn {
+        min-height: $tap;
+    }
+
+    // ---- In-game HUD: inside the safe area, thumb-sized controls ----
+
+    // The HUD root is one box inset from the screen edges; the canvas stays full screen.
+    // Its inline width and height come from the UI scale code, which is always 1 with
+    // touch controls, so they are replaced here.
+    html.touch-controls #game-ui {
+        left: var(--inset-left);
+        top: var(--inset-top);
+        width: calc(100% - var(--inset-left) - var(--inset-right)) !important;
+        height: calc(100% - var(--inset-top) - var(--inset-bottom)) !important;
+    }
+
+    // Joystick zones fill the inset HUD box, not the whole screen (was 100vw x 100vh)
+    html.touch-controls #joysticks-containers {
+        width: 100%;
+        height: 100%;
+    }
+
+    html.touch-controls #mobile-options button {
+        width: $tap;
+        min-width: $tap;
+        min-height: $tap;
+        font-size: 20px;
+    }
+
+    html.touch-controls #weapons-container .inventory-slot {
+        min-height: $tap;
+    }
+
+    html.touch-controls #healing-items-container .item-slot {
+        min-height: $tap;
+        min-width: 64px;
+    }
+
+    html.touch-controls #scopes-container .inventory-slot {
+        min-width: $tap;
+        min-height: $tap;
+    }
+
+    // Tap the clip count to reload
+    html.touch-controls #weapon-clip-ammo {
+        min-height: $tap;
+        min-width: $tap;
+    }
+
+    html.touch-controls #interact-message {
+        min-height: $tap;
+    }
+
+    html.touch-controls #c4-detonate-btn,
+    html.touch-controls #btn-close-minimap,
+    html.touch-controls #spectating-container .btn {
+        min-height: $tap;
+        min-width: $tap;
+    }
+
+    // End of match: the buttons at full size instead of scaled to 0.6 (27px tall)
+    html.touch-controls #game-over-overlay {
+        overflow-y: auto;
+        touch-action: pan-y;
+        justify-content: center;
+        justify-content: safe center;
+    }
+
+    html.touch-controls #game-over-buttons-holder {
+        transform: none;
+        bottom: auto;
+        flex-wrap: wrap;
+        justify-content: center;
+
+        .btn {
+            min-height: $tap;
+        }
+    }
+}
+
+// Shown only by the rule above; never on a desktop
+#rotate-overlay {
+    display: none;
+}
+
+@keyframes rotate-overlay-turn {
+    0%, 20% { transform: rotate(0deg); }
+    50%, 70% { transform: rotate(-90deg); }
+    100% { transform: rotate(0deg); }
+}

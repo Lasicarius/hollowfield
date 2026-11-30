@@ -7,6 +7,7 @@
 @use "client/console.scss";
 @use "client/debugMenu.scss";
 @use "dialog.scss";
+@use "client/touch.scss";
 
 body {
   background: palette.$grass_bg;

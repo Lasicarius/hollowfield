@@ -5,7 +5,7 @@
     <meta charset="UTF-8" />
     <meta
       name="viewport"
-      content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no"
+      content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no, viewport-fit=cover"
     />
 
     <title>%BRAND_NAME% - %BRAND_TAGLINE%</title>
@@ -604,6 +604,12 @@
 
       <!-- Game canvas, where the rendering happens -->
       <canvas id="game-canvas"></canvas>
+    </div>
+
+    <!-- Asks to rotate a phone held upright during a match; shown by the stylesheet only (touch.scss) -->
+    <div id="rotate-overlay" aria-live="polite">
+      <i class="fa-solid fa-mobile-screen-button"></i>
+      <p translation="msg_rotate"></p>
     </div>
 
     <!-- "Pause" menu -->

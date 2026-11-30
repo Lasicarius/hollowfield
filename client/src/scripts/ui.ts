@@ -33,6 +33,7 @@ import { EMOTE_SLOTS, UI_DEBUG_MODE } from "./utils/constants";
 import { Crosshairs, getCrosshair } from "./utils/crosshairs";
 import { Identity } from "./utils/identity";
 import { html, requestFullscreen } from "./utils/misc";
+import { setUpMobile } from "./utils/mobile";
 import { spritesheetLoadPromise } from "./utils/pixi";
 import { Store, StoreKeys } from "./utils/storage";
 import { mustUpdate, ownVersion } from "./utils/updateScreen";
@@ -368,6 +369,7 @@ export async function finalizeUI(): Promise<void> {
 // biome-ignore lint/suspicious/useAwait: there's a lot going on in this function
 export async function setUpUI(): Promise<void> {
     const ui = UIManager.ui;
+    setUpMobile();
 
     if (UI_DEBUG_MODE) {
         ui.c4Button.show();
