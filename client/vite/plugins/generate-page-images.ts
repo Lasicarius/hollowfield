@@ -17,7 +17,9 @@
  * - `public/img/backgrounds/menu.jpg`: the main menu draws this picture over its
  *   background colour when the file exists. Until a picture is chosen for it,
  *   it is a plain fill of that same colour, so the menu looks the same and the
- *   request is not a 404.
+ *   request is not a 404;
+ * - `public/img/backgrounds/menu-wide.png`: the 1600 x 900 village behind the menu
+ *   on phones and tablets, from the same sprites as the share picture.
  *
  * Everything is rasterised with the repository's own sprite packer, the same way
  * `generate-brand-icons.ts` does it. The outputs are committed; the build does
@@ -162,6 +164,59 @@ function sharePicture(): string {
 }
 
 renderPng(sharePicture(), path.join(PUBLIC, "img/brand/share.png"));
+
+/**
+ * The picture behind the menu on phones and tablets: the village seen from above, wider
+ * than the share picture and with nothing in the middle, since the menu draws its own
+ * content over it under a dark veil. The edges carry the roofs and trees, so that any
+ * phone's crop of it still shows the village; the middle is ground, the trail and a
+ * few figures.
+ */
+function menuPicture(): string {
+    const width = 1600;
+    const height = 900;
+    const layers: string[] = [];
+    const s = 0.6;
+
+    layers.push(`<rect width="${width}" height="${height}" fill="${colors.grass}"/>`);
+    layers.push(`<path d="M-20 640 C 300 560 560 700 860 610 S 1300 470 1620 520 L 1620 600 C 1320 560 1120 720 860 705 S 300 650 -20 730 Z" fill="${colors.trail}"/>`);
+    layers.push(`<path d="M980 -20 C 940 160 1040 300 900 470 L 980 480 C 1110 310 1020 160 1070 -20 Z" fill="${colors.trail}"/>`);
+
+    layers.push(place("buildings/village_church/village_church_ceiling.svg", 150, 250, 2 * s * 0.6, 90));
+    layers.push(place("buildings/barn/barn_ceiling.svg", 1450, 200, s * 0.8, -6));
+    layers.push(place("buildings/hay_shed/hay_shed_ceiling_1.svg", 1240, 800, s * 1.1, 6));
+    layers.push(place("buildings/carport/carport_ceiling.svg", 420, 960, s * 0.55, 0));
+
+    layers.push(place("obstacles/pickup_truck/pickup_truck.svg", 640, 470, s * 0.75, -12));
+    layers.push(place("obstacles/hay_bale/hay_bale.svg", 1120, 430, s * 0.8, 20));
+    layers.push(place("obstacles/hay_bale/hay_bale.svg", 1185, 500, s * 0.8, -10));
+    layers.push(place("obstacles/barrel/barrel.svg", 470, 600, s * 0.8));
+    layers.push(place("obstacles/rock/rock_2.svg", 1560, 640, s));
+    layers.push(place("obstacles/rock/rock_4.svg", 760, 820, s * 0.9));
+
+    layers.push(player("survivor", 700, 650, -10, s * 1.25));
+    layers.push(player("survivor", 790, 700, 10, s * 1.25));
+    layers.push(player("survivor", 620, 720, 200, s * 1.25));
+    layers.push(player("zombie", 980, 600, 175, s * 1.25));
+    layers.push(player("zombie", 1060, 660, 190, s * 1.25));
+    layers.push(player("zombie", 940, 330, 120, s * 1.25));
+    layers.push(player("zombie", 1320, 560, 185, s * 1.25));
+    layers.push(player("zombie", 380, 700, 15, s * 1.25));
+
+    layers.push(place("obstacles/bush/bush.svg", 1010, 160, s * 1.1));
+    layers.push(place("obstacles/bush/bush.svg", 540, 830, s));
+    layers.push(place("obstacles/bush/bush.svg", 1380, 880, s * 0.9));
+    layers.push(place("obstacles/oak_tree_normal/oak_tree_leaves_1.svg", 420, 60, s * 1.05, 20));
+    layers.push(place("obstacles/pine_tree/pine_tree.svg", 760, 40, s));
+    layers.push(place("obstacles/birch_tree_normal/birch_tree_leaves_1.svg", 1580, 420, s * 0.9, -30));
+    layers.push(place("obstacles/oak_tree_normal/oak_tree_leaves_2.svg", 40, 760, s * 0.95, 70));
+    layers.push(place("obstacles/pine_tree/pine_tree.svg", 1050, 900, s * 0.85, 40));
+    layers.push(place("obstacles/oak_tree_normal/oak_tree_leaves_1.svg", 1230, 20, s * 0.9, -40));
+
+    return `<svg xmlns="http://www.w3.org/2000/svg" width="${width}" height="${height}" viewBox="0 0 ${width} ${height}">${layers.join("")}</svg>`;
+}
+
+renderPng(menuPicture(), path.join(PUBLIC, "img/backgrounds/menu-wide.png"));
 
 // ------------------------------------------------------------------ favicon
 
