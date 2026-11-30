@@ -8,7 +8,7 @@ Paths are relative to the repository root. "u8", "u16", "u24", "u32" are unsigne
 
 This document describes **`GameConstants.protocolVersion` = 1002** (`common/src/constants.ts`).
 
-This fork numbers its protocol from 1001. Upstream Suroi was at 77 when we forked and counts upward one at a time, so the two ranges cannot meet: an upstream client and one of ours can never look compatible by coincidence. Our versions differ from upstream 77 in the Join packet (see "Join"), in the Update packet's player data (the `zombieKills` field) and in the `Skins`, `Melees`, `Emotes`, `Obstacles` and `Buildings` lists (see "Changes by version"). Every other packet is byte-for-byte upstream's.
+This fork numbers its protocol from 1001. Upstream Suroi was at 77 when we forked and counts upward one at a time, so the two ranges cannot meet: an upstream client and one of ours can never look compatible by coincidence. Our versions differ from upstream 77 in the Join packet (see "Join"), in the Update packet's player data (the `zombieKills` field) and in the `Skins`, `Melees`, `Loots` (built from them), `Emotes`, `Obstacles` and `Buildings` lists (see "Changes by version"). Every other packet is byte-for-byte upstream's.
 
 The version number covers everything a peer must agree on to decode a byte: the primitive encodings in `common/src/utils/byteStream.ts` and `suroiByteStream.ts`, the packet layouts in `common/src/packets/`, the object serializers in `common/src/utils/objectsSerializations.ts`, the bullet serializer in `common/src/utils/baseBullet.ts`, and the contents and order of every definition list that is written as an index (see "Definition references").
 
@@ -24,14 +24,12 @@ The version travels as the first two bytes of the Join packet and in the JSON of
 
 **When to bump.** Add one to `protocolVersion` in the same commit as any of these: a change to a packet layout, a primitive encoding or an object serializer; an entry added to, removed from or moved within any definition list; a change to a definition field that a serializer reads to decide a layout; a merge from upstream that includes any of the above. Do not bump for changes that only one side can see (server logic, client rendering, sprites, sounds, translations). A bump makes every older client show its update screen, so batch protocol changes into one release where possible.
 
-**Changes by version.** The comment on `protocolVersion` keeps the same list.
+**Changes by version.** The comment on `protocolVersion` in `common/src/constants.ts` gives a shorter list. It leaves out the `Emotes` change, which follows from the `Melees` one, and the `zombie` skin's flags, which change no layout.
 
 | Version | What changed |
 | --- | --- |
 | 1001 | The Join packet starts with the frozen prefix (version, platform, build id) and carries the anonymous player token. `survivor` and `zombie` appended to `Skins`. |
 | 1002 | `zombie_claws` appended to `Melees` (index 26). `Loots` concatenates the item lists with Melees third, so `zombie_claws` is `Loots` index 118 and every `Loots` entry from 118 up (all throwables, healing items, armours, backpacks, scopes, skins and perks) moved up by one. `Loots` has 290 entries. `Emotes` contains one emote per gun, melee and throwable (`common/src/definitions/emotes.ts`), so it gained `zombie_claws` at index 230 and the nine throwable emotes moved up by one (240 entries). Five wrecked vehicles appended at the end of `Obstacles` (indices 491 to 495) and `village_church`, `village_streets` and `village_fields` at the end of `Buildings` (228 to 230). No existing index in those two lists moved. Player data gained the optional `zombieKills` field (see "Player data"). The `zombie` skin gained `noDrop`, `noSwap`, `hideEquipment` and a new `SkinDefinition` field `zombie`. No serializer reads these, so they change behaviour, not layout. |
-
-The comment on `protocolVersion` does not mention the `Emotes` change, which follows from the `Melees` one.
 
 **What may never change, in any version.** A client that is years out of date must still be told to update, so these are frozen: the wire byte of the Join packet (3), the Join prefix (see "Join"), the meaning of the `DisconnectCode` close codes, and the `protocolVersion` and `clientBuildId` fields of the HTTP API.
 
@@ -128,7 +126,7 @@ The custom team lobby for duo and squad modes. JSON text messages, types in `Cus
 
 Not an endpoint, but part of the contract with whatever reads results later. For every real player the game writes one JSON object per line to the file named by `matchLog` (default `server/logs/matches.jsonl`), from `server/src/plugins/matchLogPlugin.ts`:
 
-`time` (ISO 8601), `region`, `game`, `map`, `teamMode`, `playerId` (the anonymous id, or `null`), `name`, `platform` (tag), `input` (`"touch"` or `"keyboard+mouse"`), `build`, `outcome` (`"won"`, `"died"` or `"left"`), `rank` (1 is the winner), `kills`, `zombieKills`, `realPlayers`, `bots`, `damageDone`, `damageTaken`, `timeAlive` (seconds), `cause` and, when another identified real player got the kill, `killerId`. No IP address is written.
+`time` (ISO 8601), `region`, `game`, `map`, `teamMode`, `playerId` (the anonymous id, or `null`), `name`, `platform` (tag), `input` (`"touch"` or `"keyboard+mouse"`), `build`, `outcome` (`"won"`, `"died"` or `"left"`), `rank` (1 for a win, else `aliveCount + 1` when the player died or left. Unlike the GameOver packet it is not raised to 2, so a player who dies or leaves when no other participant is alive, for example one killed by a zombie before the match starts, is logged with rank 1 and the outcome `died` or `left`), `kills`, `zombieKills`, `realPlayers`, `bots`, `damageDone`, `damageTaken`, `timeAlive` (seconds), `cause` and, when another identified real player got the kill, `killerId`. No IP address is written.
 
 - `kills` counts participants only: real players and bots. Zombies killed are in `zombieKills` and never in `kills`.
 - `realPlayers` and `bots` are how many real players (this one included) and bots had joined the match when the line was written (`Game.realPlayersJoined`, `Game.botsJoined`), counting those who had already left. Zombies are not counted.
@@ -736,7 +734,7 @@ Float [0, 1], 2 bytes: completion ratio of the current stage.
 
 #### New players
 
-u8 count, then per player: id u16, name (player name, 1 to 16 bytes), decorations u8 (bit 1 has colour, bit 0 has badge), nameColor u24 if bit 1 (RGB), badge `Badges` index (1) if bit 0. The first Update a player receives lists every player in the game; later ones list players who joined that tick. Bots and zombies are listed like anyone else; every zombie has the name `Zombie`.
+u8 count, then per player: id u16, name (player name, 1 to 16 bytes), decorations u8 (bit 1 has colour, bit 0 has badge), nameColor u24 if bit 1 (RGB), badge `Badges` index (1) if bit 0. The first Update a player receives lists every player in the game; later ones list players who joined that tick. Bots and zombies are listed like anyone else. Every zombie has the name `Zombie`.
 
 #### Deleted players
 
