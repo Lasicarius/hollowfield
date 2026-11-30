@@ -462,6 +462,180 @@ async function main(): Promise<void> {
             endGame(game);
         }
 
+        // ---------------------------------------------------------------- 10. edge cases of the rules above
+        {
+            const started = (game: GameT): boolean => game.startedTime !== Number.MAX_VALUE;
+
+            // The only real player dies during the start countdown: bots alone never start
+            for (const by of ["zombie", "bot"] as const) {
+                const game = newGame(by === "zombie" ? 20 : 21);
+                const human = addRealPlayer(game, "human", Vec(100, 100));
+                spawnBot(game, "bot a", at(200, 200));
+                spawnBot(game, "bot b", at(240, 200));
+                const attacker = by === "zombie" ? spawnZombie(game, at(110, 100)) as PlayerT : spawnBot(game, "bot c", at(110, 100)) as PlayerT;
+                const timerRunning = game.startTimeout !== undefined;
+                advance(1000);
+                human.player.damage({ amount: 1000, source: attacker, weaponUsed: attacker.activeItem });
+                advance(6000);
+                const startedAlone = started(game);
+                addRealPlayer(game, "late human", Vec(300, 300));
+                advance(4000);
+                check(
+                    `10a the only real player killed by a ${by} during the countdown: bots alone do not start; the next real player does`,
+                    timerRunning && human.player.dead && !startedAlone && started(game),
+                    `timer was running ${timerRunning}, started with bots alone ${startedAlone}, started after a real player joined ${started(game)}`
+                );
+                endGame(game);
+            }
+
+            // As before, participants dying during the countdown do not stop it while a real player lives
+            {
+                const game = newGame(27);
+                const human = addRealPlayer(game, "human", Vec(100, 100));
+                const bots = [spawnBot(game, "bot a", at(200, 200)) as PlayerT, spawnBot(game, "bot b", at(240, 200)) as PlayerT];
+                advance(1000);
+                for (const bot of bots) bot.damage({ amount: 1000, source: human.player, weaponUsed: human.player.activeItem });
+                const wins: PlayerT[] = [];
+                game.pluginManager.loadPlugin(class extends GamePlugin {
+                    protected override initListeners(): void {
+                        this.on("player_did_win", player => { wins.push(player); });
+                    }
+                });
+                advance(10000);
+                check(
+                    "10a the countdown still runs out when bots die during it while a real player lives: the survivor wins",
+                    started(game) && game.over && wins.length === 1 && wins[0] === human.player,
+                    `started ${started(game)}, over ${game.over}, winners ${wins.map(w => w.name).join(",")}`
+                );
+                endGame(game);
+            }
+
+            // Zombie kills do not count for the weapon: no kill streak, no on-kill effects
+            {
+                const game = newGame(22);
+                const human = addRealPlayer(game, "human", Vec(100, 100));
+                const bot = spawnBot(game, "bot", at(200, 200)) as PlayerT;
+                spawnBot(game, "bot 2", at(240, 200));
+                advance(4000);
+                const weapon = human.player.activeItem;
+                const before = weapon.stats.kills;
+                for (let i = 0; i < 5; i++) {
+                    const zombie = spawnZombie(game, at(110 + i, 100)) as PlayerT;
+                    zombie.damage({ amount: 1000, source: human.player, weaponUsed: weapon });
+                }
+                const afterZombies = weapon.stats.kills;
+                ticks(2);
+                game.packets.length = 0;
+                bot.damage({ amount: 1000, source: human.player, weaponUsed: weapon });
+                const kill = game.packets.find(p => p.type === PacketType.Kill) as { killstreak?: number } | undefined;
+                check(
+                    "10b killing zombies leaves the weapon's kill count alone: the next real kill is a streak of 1",
+                    afterZombies === before && weapon.stats.kills === before + 1 && kill?.killstreak === 1 && human.player.zombieKills === 5,
+                    `${weapon.definition.idString} kills ${before} -> ${afterZombies} after 5 zombies -> ${weapon.stats.kills} after a bot; killstreak ${kill?.killstreak}`
+                );
+                endGame(game);
+            }
+
+            // A spectator of a bot that dies and is removed moves on by itself
+            {
+                const game = newGame(23);
+                const human = addRealPlayer(game, "human", Vec(100, 100));
+                const watched = spawnBot(game, "watched", at(150, 100)) as PlayerT;
+                const others = [spawnBot(game, "other", at(250, 250)) as PlayerT, spawnBot(game, "third", at(300, 250)) as PlayerT];
+                const zombie = spawnZombie(game, at(150, 140)) as PlayerT;
+                advance(4000);
+                human.player.damage({ amount: 1000, source: watched, weaponUsed: watched.activeItem });
+                ticks(2);
+                advance(300);
+                human.player.spectate({ type: PacketType.Spectate, spectateAction: 0 /* BeginSpectating */ } as never);
+                ticks(2);
+                const wasWatching = human.player.spectating === watched;
+                human.messages.length = 0;
+                watched.damage({ amount: 1000, source: zombie, weaponUsed: zombie.activeItem });
+                ticks(4);
+                const now = human.player.spectating;
+                const ids = decode(human.messages)
+                    .filter(p => p.type === PacketType.Update)
+                    .map(u => (u.playerData as { id?: { id: number, spectating: boolean } } | undefined)?.id)
+                    .filter(id => id !== undefined);
+                check(
+                    "10c a spectator of a bot that is removed is moved to a living participant, never a zombie",
+                    wasWatching && now !== undefined && others.includes(now) && !now.dead && now.spectators.has(human.player)
+                    && watched.spectators.size === 0 && ids.at(-1)?.id === now.id && ids.at(-1)?.spectating === true,
+                    `was watching ${wasWatching}, now ${now?.name ?? "nobody"}, wire says ${JSON.stringify(ids.at(-1))}`
+                );
+                endGame(game);
+            }
+
+            // Despawning living zombies and bots credits nobody
+            {
+                const game = newGame(24);
+                const human = addRealPlayer(game, "human", Vec(100, 100));
+                const bot = spawnBot(game, "bot", at(200, 200)) as PlayerT;
+                const untouched = spawnBot(game, "untouched", at(260, 200)) as PlayerT;
+                spawnBot(game, "bot 3", at(300, 200));
+                advance(4000);
+                const zombie = spawnZombie(game, at(110, 100)) as PlayerT;
+                zombie.damage({ amount: 5, source: human.player, weaponUsed: human.player.activeItem });
+                bot.damage({ amount: 5, source: human.player, weaponUsed: human.player.activeItem });
+                game.packets.length = 0;
+                removeAiPlayer(game, zombie);
+                const zombieGone = !game.grid.pool.getCategory(ObjectCategory.Player).has(zombie) && !game.livingZombies.has(zombie);
+                const killsFromZombie = game.packets.filter(p => p.type === PacketType.Kill).length;
+                removeAiPlayer(game, untouched);
+                const untouchedGone = !game.grid.pool.getCategory(ObjectCategory.Player).has(untouched);
+                const killsFromUntouched = game.packets.filter(p => p.type === PacketType.Kill).length;
+                removeAiPlayer(game, bot);
+                const kill = game.packets.find(p => p.type === PacketType.Kill) as { attackerId?: number, creditedId?: number, kills?: number } | undefined;
+                ticks(2);
+                check(
+                    "10d despawning a living zombie or bot credits nobody: no kill, no zombie kill",
+                    human.player.zombieKills === 0 && human.player.kills === 0
+                    && zombieGone && killsFromZombie === 0 && untouchedGone && killsFromUntouched === 0
+                    && kill !== undefined && kill.attackerId === undefined && kill.creditedId === undefined
+                    && !game.grid.pool.getCategory(ObjectCategory.Player).has(bot) && game.aliveCount === 2,
+                    `zombieKills ${human.player.zombieKills}, kills ${human.player.kills}, zombie gone at once ${zombieGone}, untouched bot gone at once ${untouchedGone}, kill packets ${killsFromZombie}/${killsFromUntouched}, hit bot's kill packet ${JSON.stringify(kill && { attackerId: kill.attackerId, creditedId: kill.creditedId })}, alive ${game.aliveCount}`
+                );
+                endGame(game);
+            }
+
+            // A started match with only bots left is closed
+            {
+                const game = newGame(25);
+                const human = addRealPlayer(game, "human", Vec(100, 100));
+                spawnBot(game, "bot a", at(200, 200));
+                spawnBot(game, "bot b", at(240, 200));
+                spawnZombie(game, at(60, 160));
+                advance(4000);
+                game.removePlayer(human.player);
+                const after = Tuning.match.closeWhenEmptyAfter * 1000;
+                advance(after - 1000);
+                const openBefore = !game.over;
+                advance(2000);
+                check(
+                    "10e a started match with no real player left closes after match.closeWhenEmptyAfter",
+                    started(game) && openBefore && game.over && game.realPlayerCount === 0 && game.aliveCount === 2,
+                    `open 1 s before ${openBefore}, over 1 s after ${game.over}, bots alive ${game.aliveCount}`
+                );
+                endGame(game);
+            }
+
+            // Rank 1 is only ever a win
+            {
+                const game = newGame(26);
+                const human = addRealPlayer(game, "human", Vec(100, 100));
+                const zombie = spawnZombie(game, at(110, 100)) as PlayerT;
+                advance(1000);
+                human.player.damage({ amount: 1000, source: zombie, weaponUsed: zombie.activeItem });
+                check(
+                    "10f a lone player killed by a zombie before the start is not told they won",
+                    human.player.dead && gameOverRank(human.player) === 2,
+                    `rank ${gameOverRank(human.player)}`
+                );
+                endGame(game);
+            }
+        }
+
         // ---------------------------------------------------------------- 5. loot, friendly fire, gas
         {
             const game = newGame(5);
