@@ -57,6 +57,10 @@ import { cleanUsername, modeFromMap } from "./utils/misc";
 import { verifyPlayerToken, versionInfo } from "./utils/net";
 import { MapIndicator } from "./objects/mapIndicator";
 
+/** How far from a living team-mate a player joining a team starts, in units, on maps with the edge spawn. */
+const TEAM_SPAWN_MIN_DISTANCE = 6;
+const TEAM_SPAWN_MAX_DISTANCE = 12;
+
 export class Game implements GameData {
     public readonly id: number;
 
@@ -148,8 +152,51 @@ export class Game implements GameData {
         }
     })<Team>();
 
-    private _nextTeamID = -1;
-    get nextTeamID(): number { return ++this._nextTeamID; }
+    /**
+     * The id for a new team: the lowest from 1 to 255 that no team of this game and no
+     * player still on the map holds. 0 means "no team" on the wire (zombies), and ids are
+     * sent as one byte, so ids of teams that are gone are reused rather than counting up.
+     * Only a free id is returned; the caller adds the team to `teams` at once.
+     */
+    get nextTeamID(): number {
+        const taken = new Set<number>();
+        for (const team of this.teams.valueArray) taken.add(team.id);
+        for (const team of this.customTeams.values()) taken.add(team.id);
+        // A dead player keeps its team's id (its grenade may still be in the air)
+        for (const player of this.grid.pool.getCategory(ObjectCategory.Player)) {
+            if (player.teamID !== undefined) taken.add(player.teamID);
+        }
+        for (let id = 1; id <= 255; id++) {
+            if (!taken.has(id)) return id;
+        }
+        // Never expected: more than 255 teams and bodies at once. Share an id with a body.
+        for (let id = 1; id <= 255; id++) {
+            if (!this.teams.valueArray.some(team => team.id === id)) return id;
+        }
+        return 255;
+    }
+
+    /**
+     * Puts a player without a team into a new team of its own (a bot in a team game).
+     * Call before `activatePlayer`, so the joined packet and the start count it.
+     * Does nothing outside team modes or for a player that already has a team.
+     */
+    giveOwnTeam(player: Player): void {
+        if (!this.isTeamMode || player.team !== undefined) return;
+        const team = new Team(this.nextTeamID, false);
+        this.teams.add(team);
+        player.team = team;
+        player.teamID = team.id;
+        team.addPlayer(player);
+    }
+
+    /** Removes `player` from its team, and the team from the game once it is empty. */
+    private _leaveTeam(player: Player): void {
+        const team = player.team;
+        if (team === undefined) return;
+        team.removePlayer(player);
+        if (!team.players.length) this.teams.delete(team);
+    }
 
     readonly customTeams: globalThis.Map<string, Team> = new globalThis.Map<string, Team>();
 
@@ -233,34 +280,34 @@ export class Game implements GameData {
     /**
      * After every player has moved and taken its gas hit: the held hit is dropped
      * only if its player is now the one participant alive (everyone else in the gas
-     * died to theirs). Otherwise, because someone left the gas or survived the hit
-     * after all, it lands as it would have, and the match ends as it would have.
+     * died to theirs), or in team modes if its team is the one team left. Otherwise,
+     * because someone left the gas or survived the hit after all, it lands as it
+     * would have, and the match ends as it would have.
      */
     private _settleHeldGasHit(): void {
         const player = this.gasSpared;
         const amount = this._heldGasHit;
         this.gasSpared = this._heldGasHit = undefined;
         if (player === undefined || amount === undefined || player.dead) return;
-        if (this.aliveCount <= 1 && this.livingPlayers.has(player)) return;
+        if (this.livingTeamCount <= 1 && this.livingPlayers.has(player)) return;
         player.piercingDamage({ amount, source: DamageSources.Gas });
     }
 
-    /** The participants a solo match named its winners; nothing hurts them until the game stops. */
+    /** The participants a match named its winners; nothing hurts them until the game stops. */
     private readonly _winners = new Set<Player>();
 
-    /** Whether `player` has won this solo match: from then on it takes no damage. */
+    /** Whether `player` has won this match: from then on it takes no damage. */
     hasWon(player: Player): boolean {
         return this._winners.has(player);
     }
 
     /**
-     * Whether a solo match must still name a winner: the same conditions the win
+     * Whether a match must still name a winner: the same conditions the win
      * check in `tick` waits for (started, not over, past its first 5 seconds).
      */
     private get _mustNameWinner(): boolean {
         return this._started
             && !this.over
-            && !this.isTeamMode
             && (Config.minTeamsToStart ?? 2) > 1
             && this.now - this.startedTime > 5000;
     }
@@ -271,15 +318,23 @@ export class Game implements GameData {
      * joined first) has its hit held back, so the win check names it the winner.
      * This is decided before anyone moves; `_settleHeldGasHit` lands the hit after
      * all if not everyone else died.
+     *
+     * In team modes the same holds for teams: it is enough that every standing
+     * player's hit is lethal, since a team whose standing players all fall is
+     * wiped (a hit that would down a player leaves it with no standing team-mate
+     * by then). Downed players are never the one spared.
      */
     private _pickGasSpared(): Player | undefined {
-        if (!this._mustNameWinner || this.aliveCount < 2) return undefined;
+        if (!this._mustNameWinner || this.livingTeamCount < 2) return undefined;
 
         let spared: Player | undefined;
         for (const player of this.livingPlayers) {
             if (player.isZombie) continue;
             const amount = player.gasDamageThisTick();
-            if (player.invulnerable || amount < player.health + player.shield) return undefined;
+            if (player.invulnerable) return undefined;
+            // Nobody is downed outside team modes
+            if (player.downed) continue;
+            if (amount < player.health + player.shield) return undefined;
             if (
                 spared === undefined
                 || player.health > spared.health
@@ -297,17 +352,34 @@ export class Game implements GameData {
 
     /**
      * Whether `player`'s death, about to happen, is called off because it would
-     * leave a solo match with no participant alive: the player keeps 1 health and
-     * the win check names it the winner. Never for a zombie, a player who has left
-     * or is being removed, before the match has started or after it is over.
+     * leave the match with no participant alive (in team modes: no team alive):
+     * the player keeps 1 health and the win check names it the winner. Never for a
+     * zombie, a player who has left or is being removed, a downed player (its
+     * bleed-out or finishing blow), before the match has started or after it is over.
      */
     sparesLastParticipant(player: Player, source: unknown): boolean {
         return !player.isZombie
             && !player.disconnected
+            && !player.downed
             && source !== DamageSources.Disconnect
             && this._mustNameWinner
             && this.livingPlayers.has(player)
-            && this.aliveCount <= 1;
+            && (this.isTeamMode ? !this._anyTeamOutlives(player) : this.aliveCount <= 1);
+    }
+
+    /**
+     * Whether a team would still be alive after `player` died: another team with a
+     * participant alive, or a standing team-mate (downed team-mates die with the
+     * last standing one).
+     */
+    private _anyTeamOutlives(player: Player): boolean {
+        const team = player.team;
+        for (const other of this.livingPlayers) {
+            if (other === player || other.isZombie) continue;
+            if (team === undefined || other.team !== team) return true;
+            if (!other.downed && !other.disconnected) return true;
+        }
+        return false;
     }
 
     private _started = false;
@@ -327,6 +399,21 @@ export class Game implements GameData {
      */
     get aliveCount(): number {
         return this.livingPlayers.size - this.livingZombies.size;
+    }
+
+    /**
+     * Teams with a participant alive (downed players count as alive). Outside team
+     * modes every participant is its own team, so this is `aliveCount`; in team modes
+     * a participant without a team counts on its own.
+     */
+    get livingTeamCount(): number {
+        if (!this.isTeamMode) return this.aliveCount;
+        const teams = new Set<Team | Player>();
+        for (const player of this.livingPlayers) {
+            if (player.isZombie) continue;
+            teams.add(player.team ?? player);
+        }
+        return teams.size;
     }
 
     /**
@@ -692,11 +779,7 @@ export class Game implements GameData {
             this._started
             && !this.over
             && (Config.minTeamsToStart ?? 2) > 1
-            && (
-                this.isTeamMode
-                    ? this.aliveCount <= (this.teamMode as number) && new Set([...this.livingPlayers].filter(p => !p.isZombie).map(p => p.teamID)).size <= 1
-                    : this.aliveCount <= 1
-            )
+            && (this.isTeamMode ? this.livingTeamCount <= 1 : this.aliveCount <= 1)
             && this.now - this.startedTime > 5000
         ) {
             for (const player of this.livingPlayers) {
@@ -707,9 +790,9 @@ export class Game implements GameData {
                 player.attacking = false;
                 player.sendEmote(player.loadout.emotes[6], true);
                 player.sendGameOverPacket(true);
-                // A solo winner stays alive for the second until the game ends: a
-                // death now would send it a second, losing game-over packet
-                if (!this.isTeamMode) this._winners.add(player);
+                // A winner stays alive for the second until the game ends: a death
+                // now would send it a second, losing game-over packet
+                this._winners.add(player);
                 this.pluginManager.emit("player_did_win", player);
             }
 
@@ -829,8 +912,14 @@ export class Game implements GameData {
     /**
      * Creates a player for a new connection, or a server-side one when `socket` is
      * undefined. The player is not in the game until `activatePlayer` runs.
+     *
+     * In team modes a socket that carries a team code joins the team of that code
+     * (a new one if it has none yet, is full, or has nobody left alive); a socket
+     * without a code gets a team of its own, never someone else's. A player without
+     * a socket gets no team here: a bot is given its own with `giveOwnTeam`, and a
+     * zombie never has one.
      * @param at An exact place to put the player, skipping the spawn search. Only for
-     * players without a socket (see `ai/participants.ts`); they also get no team.
+     * players without a socket (see `ai/participants.ts`).
      */
     addPlayer(socket?: Bun.ServerWebSocket<PlayerSocketData>, at?: { readonly position: Vector, readonly layer?: Layer }): Player | undefined {
         const rejectedBy = this.pluginManager.emit("player_will_connect");
@@ -849,8 +938,8 @@ export class Game implements GameData {
         let spawnLayer;
 
         let team: Team | undefined;
-        if (this.isTeamMode) {
-            const { teamID, autoFill } = socket?.data ?? {};
+        if (this.isTeamMode && socket !== undefined) {
+            const { teamID, autoFill } = socket.data;
 
             if (teamID) {
                 team = this.customTeams.get(teamID);
@@ -864,17 +953,8 @@ export class Game implements GameData {
                     this.customTeams.set(teamID, team);
                 }
             } else {
-                const vacantTeams = this.teams.valueArray.filter(
-                    team =>
-                        team.autoFill
-                        && team.players.length < (this.teamMode as number)
-                        && team.hasLivingPlayers()
-                );
-                if (vacantTeams.length) {
-                    team = pickRandomInArray(vacantTeams);
-                } else {
-                    this.teams.add(team = new Team(this.nextTeamID));
-                }
+                // Alone: a team of one that nobody is filled into
+                this.teams.add(team = new Team(this.nextTeamID, false));
             }
         }
 
@@ -933,8 +1013,19 @@ export class Game implements GameData {
                 break;
             }
             case "edge": {
-                // A point in a band around the edge of the land, away from living players
-                spawnPosition = this.map.getEdgeSpawnPosition(spawnOptions);
+                // Next to a team-mate already in the game, if there is one
+                const mates = team?.getLivingPlayers() ?? [];
+                const mate = mates.find(p => p.joined) ?? mates[0];
+                if (mate !== undefined) {
+                    spawnLayer = mate.layer;
+                    spawnPosition = (mate.layer === Layer.Ground
+                        ? this.map.getSpawnPositionNear(mate.position, TEAM_SPAWN_MIN_DISTANCE, TEAM_SPAWN_MAX_DISTANCE)
+                        : undefined) ?? Vec.clone(mate.position);
+                    break;
+                }
+                // Otherwise a point in a band around the edge of the land, away from
+                // living players of other teams
+                spawnPosition = this.map.getEdgeSpawnPosition(spawnOptions, team);
                 break;
             }
             case "fixed":
@@ -1158,10 +1249,8 @@ export class Game implements GameData {
         }
 
         if (this.isTeamMode && combatLogInfo === undefined && (selfKillWithinThreshold || selfDownWithinThreshold)) {
-            const team = player.team;
-            if(team) {
-                team.removePlayer(player);
-                if (!team.players.length) this.teams.delete(team);
+            if (player.team) {
+                this._leaveTeam(player);
                 player.team = undefined;
                 player.teamID = undefined;
             }
@@ -1176,12 +1265,7 @@ export class Game implements GameData {
             this.updateGameData({ aliveCount: this.aliveCount });
 
             if (this.isTeamMode) {
-                const team = player.team;
-                if (team) {
-                    team.removePlayer(player);
-
-                    if (!team.players.length) this.teams.delete(team);
-                }
+                this._leaveTeam(player);
                 player.teamWipe();
                 player.beingRevivedBy?.action?.cancel();
             }
@@ -1192,7 +1276,7 @@ export class Game implements GameData {
             player.setPartialDirty();
 
             if (this.isTeamMode && this.now - player.joinTime < 10000) {
-                player.team?.removePlayer(player);
+                this._leaveTeam(player);
             }
         }
 
@@ -1200,7 +1284,7 @@ export class Game implements GameData {
             player.spectating.spectators.delete(player);
         }
 
-        if (this.isTeamMode ? this.aliveCount < 2 : (!this._started && !this.canStart)) {
+        if (!this._started && !this.canStart) {
             this.startTimeout?.kill();
             this.startTimeout = undefined;
         }
@@ -1264,10 +1348,13 @@ export class Game implements GameData {
         if (player === this.killLeader) this.findNewKillLeader();
         this.removeObject(player);
         this.deletedPlayers.push(player.id);
+        // A bot's team of one goes with it
+        this._leaveTeam(player);
         this.updateGameData({ aliveCount: this.aliveCount });
 
-        // Whoever was watching it moves on: to its killer if that is still in
-        // play, otherwise to any participant. Zombies are never watched.
+        // Whoever was watching it moves on: to the nearest living team-mate of their
+        // own, if any; otherwise to its killer if that is still in play, otherwise to
+        // any participant. Zombies are never watched.
         if (player.spectators.size > 0) {
             const killer = player.killedBy;
             const next = killer !== undefined && !killer.dead && this.spectatablePlayers.includes(killer)
@@ -1275,16 +1362,18 @@ export class Game implements GameData {
                 : this.spectatablePlayers.length > 0 ? pickRandomInArray(this.spectatablePlayers) : undefined;
 
             for (const spectator of player.spectators) {
-                spectator.spectating = next;
-                if (next === undefined) continue;
-                next.spectators.add(spectator);
+                const mates = this.isTeamMode
+                    ? (spectator.team?.getLivingPlayers() ?? []).filter(p => p !== spectator && this.spectatablePlayers.includes(p))
+                    : [];
+                const target = mates.length > 0
+                    ? mates.reduce((a, b) => Geometry.distanceSquared(a.position, spectator.position) <= Geometry.distanceSquared(b.position, spectator.position) ? a : b)
+                    : next;
+                spectator.spectating = target;
+                if (target === undefined) continue;
+                target.spectators.add(spectator);
                 // Full player data for the new target on the next update
                 spectator.startedSpectating = true;
                 spectator.updateObjects = true;
-                if (this.isTeamMode) {
-                    spectator.teamID = next.teamID;
-                    spectator.setDirty();
-                }
             }
             player.spectators.clear();
         }

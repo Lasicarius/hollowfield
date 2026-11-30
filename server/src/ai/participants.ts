@@ -28,8 +28,9 @@ import { versionInfo } from "../utils/net";
     calls `player.processInputs()` (with `isMobile` movement, so it can walk in
     any direction and a held attack repeats), the same path a network input takes.
 
-    Both are solo-mode only: in team modes they are refused, with one log line
-    per game.
+    In team modes a bot is a team of one and a zombie has no team (on the wire
+    its team id is 0, which no team has), so zombies and every other team can
+    hurt each other.
 */
 
 /** The claws a zombie holds: the shared definition, with this server's tuned damage and cooldown. */
@@ -46,17 +47,6 @@ if (zombieSkin === undefined) throw new Error("No skin is marked as the zombie s
 const botSkins: readonly SkinDefinition[] = Skins.definitions.filter(
     skin => !skin.hideFromLoadout && skin.rolesRequired === undefined && !skin.zombie
 );
-
-const refusedGames = new WeakSet<Game>();
-
-function refuseOutsideSolo(game: Game, what: string): boolean {
-    if (!game.isTeamMode) return false;
-    if (!refusedGames.has(game)) {
-        refusedGames.add(game);
-        game.warn(`Not creating ${what}: zombies and bots are supported in solo mode only`);
-    }
-    return true;
-}
 
 /**
  * Makes `name` acceptable to `cleanUsername` without turning it into the default
@@ -91,11 +81,11 @@ function joinAs(game: Game, player: Player, name: string, skin: SkinDefinition):
 /**
  * Creates a zombie at an exact position, with the tuned health and claws, at the
  * tuned chase speed.
- * @returns The zombie, or `undefined` when the game cannot take one (a team mode,
- * a game that is over, or a plugin that refused it).
+ * @returns The zombie, or `undefined` when the game cannot take one (a game that
+ * is over, or a plugin that refused it).
  */
 export function spawnZombie(game: Game, at: { readonly position: Vector, readonly layer?: Layer }): Player | undefined {
-    if (refuseOutsideSolo(game, "a zombie") || game.over) return;
+    if (game.over) return;
 
     const zombie = game.addPlayer(undefined, at);
     if (zombie === undefined) return;
@@ -132,13 +122,15 @@ export function spawnZombie(game: Game, at: { readonly position: Vector, readonl
  * is cut to the maximum name length, so it survives the server's name check.
  * @param at An exact position; when omitted, the bot is placed wherever the map
  * spawns players.
- * @returns The bot, or `undefined` when the game cannot take one.
+ * @returns The bot, or `undefined` when the game cannot take one. In team modes the
+ * bot is in a team of its own, which is removed with it.
  */
 export function spawnBot(game: Game, name: string, at?: { readonly position: Vector, readonly layer?: Layer }): Player | undefined {
-    if (refuseOutsideSolo(game, "a bot") || game.over) return;
+    if (game.over) return;
 
     const bot = game.addPlayer(undefined, at);
     if (bot === undefined) return;
+    game.giveOwnTeam(bot);
 
     if (!joinAs(game, bot, botName(name), pickRandomInArray(botSkins as SkinDefinition[]))) return;
     return bot;

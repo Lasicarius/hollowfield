@@ -19,7 +19,8 @@ import { setZombieSpeed } from "./participants";
       is checked at every decision, into buildings as anywhere else; the target is
       kept unless another is clearly closer (`switchTargetRatio`). Without sight it
       heads for where it last saw the target; after `loseSightAfter` seconds the
-      chase ends.
+      chase ends. In team modes a downed player (helpless, waiting for a revive)
+      is left alone: it is never chosen, and a chase whose target goes down ends.
     - Search: after a chase, walks at `idleSpeed` to the last place the target was
       seen (for at most `searchTime` seconds), then idles there.
     - Investigate: a gunshot within `noiseRange` pulls an idle (or already
@@ -42,6 +43,9 @@ export const enum ZombieState {
 }
 
 let alertEmote: EmoteDefinition | undefined;
+
+/** Zombies leave downed players alone. */
+const standing = (other: Player): boolean => !other.downed;
 
 export class ZombieAgent extends Agent {
     state = ZombieState.Idle;
@@ -132,8 +136,14 @@ export class ZombieAgent extends Agent {
         const px = p.position.x;
         const py = p.position.y;
 
-        // Sight, at every decision
-        const seen = brain.nearestVisibleParticipant(p, Z.sightRange, this.state === ZombieState.Chase ? this.target : undefined, Z.switchTargetRatio);
+        // Sight, at every decision. Only team modes have downed players to pass over.
+        const seen = brain.nearestVisibleParticipant(
+            p,
+            Z.sightRange,
+            this.state === ZombieState.Chase ? this.target : undefined,
+            Z.switchTargetRatio,
+            p.game.isTeamMode ? standing : undefined
+        );
         if (seen !== undefined) {
             if (this.state !== ZombieState.Chase) this._enter(ZombieState.Chase, now);
             this.target = seen;
@@ -149,7 +159,7 @@ export class ZombieAgent extends Agent {
         switch (this.state) {
             case ZombieState.Chase: {
                 const t = this.target;
-                if (t === undefined || t.dead || t.disconnected) {
+                if (t === undefined || t.dead || t.disconnected || t.downed) {
                     this.idleHere(now);
                     break;
                 }

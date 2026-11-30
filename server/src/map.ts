@@ -17,6 +17,7 @@ import { type EdgeSpawnOptions, MapDefinition, MapName, Maps, ObstacleClump, Riv
 import { type Game } from "./game";
 import { Building } from "./objects/building";
 import { Obstacle } from "./objects/obstacle";
+import { type Team } from "./team";
 import { getLootFromTable } from "./utils/lootHelpers";
 import { CARDINAL_DIRECTIONS, getRandomIDString } from "./utils/misc";
 
@@ -1245,10 +1246,11 @@ export class GameMap {
     /**
      * A spawn point for the `edge` spawn mode: a random point in a band around the edge of the
      * land, on dry land and clear of every building and obstacle, at least `spacing` from every
-     * living player. If no such point turns up, the spacing is lowered by a tenth every 40 tries;
-     * if still nothing is found, any clear point in the band is used.
+     * living player (except members of `team`, when given). If no such point turns up, the
+     * spacing is lowered by a tenth every 40 tries; if still nothing is found, any clear point
+     * in the band is used.
      */
-    getEdgeSpawnPosition({ inner, outer, spacing }: EdgeSpawnOptions): Vector | undefined {
+    getEdgeSpawnPosition({ inner, outer, spacing }: EdgeSpawnOptions, team?: Team): Vector | undefined {
         const land = this._beachPadding;
         const near = land + inner;
         const far = land + outer;
@@ -1280,7 +1282,13 @@ export class GameMap {
 
             let crowded = false;
             for (const object of this.game.grid.intersectsHitbox(new CircleHitbox(minDistance, position))) {
-                if (object.isPlayer && !object.dead && Geometry.distanceSquared(object.position, position) < minDistance ** 2) {
+                if (
+                    object.isPlayer
+                    && !object.dead
+                    // Team-mates are not kept apart
+                    && (team === undefined || object.team !== team)
+                    && Geometry.distanceSquared(object.position, position) < minDistance ** 2
+                ) {
                     crowded = true;
                     break;
                 }
@@ -1291,7 +1299,21 @@ export class GameMap {
         return fallback;
     }
 
-    /** True if the point is in the ocean or in a river. */
+    /**
+     * A point `min` to `max` units from `center` on dry land, outside the gas and clear
+     * of obstacles and buildings (on the ground), for a player joining a team-mate;
+     * undefined if none was found.
+     */
+    getSpawnPositionNear(center: Vector, min: number, max: number): Vector | undefined {
+        const gas = this.game.gas;
+        return this.getRandomPosition(new CircleHitbox(5), {
+            getPosition: () => randomPointInsideCircle(center, max, min),
+            maxAttempts: 200,
+            collides: position => this.isInWater(position) || gas.isInGas(position)
+        });
+    }
+
+        /** True if the point is in the ocean or in a river. */
     isInWater(position: Vector): boolean {
         if (!this.islandHitbox.isPointInside(position)) return true;
         for (const river of this.terrain.getRiversInHitbox(new CircleHitbox(1, position))) {

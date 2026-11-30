@@ -132,7 +132,7 @@ export class Player extends BaseGameObject.derive(ObjectCategory.Player) {
             return;
         }
 
-        if (this._team === this.team) return;
+        if (this._team === value) return;
 
         this.dirty.teammates = true;
         this._team = value;
@@ -2166,7 +2166,8 @@ export class Player extends BaseGameObject.derive(ObjectCategory.Player) {
      * @returns true if the player is on the same team with the given player.
      */
     isSameTeam(player: Player): boolean {
-        return this.game.isTeamMode && player.teamID === this.teamID;
+        // Two players without a team (zombies) are not team-mates
+        return this.game.isTeamMode && this.teamID !== undefined && player.teamID === this.teamID;
     }
 
     // updatePerk(perk: ReifiableDef<PerkDefinition>): void {
@@ -2650,11 +2651,9 @@ export class Player extends BaseGameObject.derive(ObjectCategory.Player) {
             this.initializedSpecialSpectatingCase = true;
         }
 
-        if (this.game.isTeamMode) {
-            this.teamID = toSpectate.teamID;
-            this.setDirty();
-        }
-
+        // The watcher keeps its own team: the client is told the watched player's team
+        // in the player data, and the server's team checks must go on seeing the
+        // watcher's own (a grenade it threw before it died still spares its team)
         this.spectating?.spectators.delete(this);
         this.updateObjects = true;
         this.startedSpectating = true;
@@ -2768,7 +2767,7 @@ export class Player extends BaseGameObject.derive(ObjectCategory.Player) {
             || (
                 this.game.isTeamMode
                 && source instanceof Player
-                && source.teamID === this.teamID
+                && this.isSameTeam(source)
                 && source.id !== this.id
                 && !this.disconnected
                 && amount > 0
@@ -3142,7 +3141,14 @@ export class Player extends BaseGameObject.derive(ObjectCategory.Player) {
                 if (!source.isZombie) source.zombieKills++;
             } else {
                 packet.attackerId = source.id;
-                packet.kills = 0;
+                // A zombie finishing a downed player does not take the kill from
+                // whoever downed them
+                if (wasDowned && downedBy !== undefined && downedBy !== this && !downedBy.isZombie) {
+                    packet.creditedId = downedBy.id;
+                    packet.kills = ++downedBy.kills;
+                } else {
+                    packet.kills = 0;
+                }
             }
         } else if (source instanceof Player && source !== this) {
             this.killedBy = source;
@@ -3151,7 +3157,7 @@ export class Player extends BaseGameObject.derive(ObjectCategory.Player) {
 
             // Give kill credit to the player who downed if they're on the same team as the killer.
             // Otherwise, the killer always gets credit.
-            if (downedBy && downedBy.teamID === source.teamID) {
+            if (downedBy?.isSameTeam(source)) {
                 packet.creditedId = downedBy.id;
                 packet.kills = ++downedBy.kills;
             } else {
@@ -3389,7 +3395,8 @@ export class Player extends BaseGameObject.derive(ObjectCategory.Player) {
         let players: readonly Player[] | undefined;
         if ((players = (team = this._team)?.players)?.every(p => p.dead || p.disconnected || p.downed)) {
             for (const player of players) {
-                if (player === this) continue;
+                // A winner is safe until the game stops (it ends by disconnecting everyone)
+                if (player === this || this.game.hasWon(player)) continue;
 
                 player.health = 0;
                 player.die({
@@ -3412,10 +3419,13 @@ export class Player extends BaseGameObject.derive(ObjectCategory.Player) {
         packet.killed = false;
 
         if (source instanceof Player) {
-            this.downedBy = {
-                player: source,
-                item: weaponUsed instanceof InventoryItemBase ? weaponUsed : undefined
-            };
+            // A zombie is never credited with a kill, so it is never the one who downed
+            this.downedBy = source.isZombie
+                ? undefined
+                : {
+                    player: source,
+                    item: weaponUsed instanceof InventoryItemBase ? weaponUsed : undefined
+                };
 
             if (weaponUsed) {
                 packet.weaponUsed = weaponUsed.definition;
@@ -3461,7 +3471,7 @@ export class Player extends BaseGameObject.derive(ObjectCategory.Player) {
             && this.downed
             && !this.beingRevivedBy
             && this !== player
-            && this.teamID === player.teamID
+            && this.isSameTeam(player)
             && adjacentOrEqualLayer(this.layer, player.layer);
     }
 
@@ -3473,11 +3483,7 @@ export class Player extends BaseGameObject.derive(ObjectCategory.Player) {
     }
 
     sendGameOverPacket(won = false): void {
-        const teammates: TeammateGameOverData[] = (
-            this.team && this.spectating === undefined
-                ? this.team.players
-                : [this]
-        ).map(player => ({
+        const card = (players: readonly Player[]): TeammateGameOverData[] => players.map(player => ({
             playerID: player.id,
             kills: player.kills,
             damageDone: player.damageDone,
@@ -3486,16 +3492,27 @@ export class Player extends BaseGameObject.derive(ObjectCategory.Player) {
             timeAlive: (player.game.now - player.joinTime) / 1000
         }));
 
+        // Rank 1 means a win to the client, so someone who did not win never gets
+        // it (a lone player killed by a zombie before the match starts would)
+        const losingRank = Numeric.max(this.game.aliveCount + 1, 2);
+
         const packet = GameOverPacket.create({
-            // Rank 1 means a win to the client, so someone who did not win never gets
-            // it (a lone player killed by a zombie before the match starts would)
-            rank: won ? 1 as const : Numeric.max(this.game.aliveCount + 1, 2),
-            teammates
+            rank: won ? 1 as const : losingRank,
+            teammates: card(this.team && this.spectating === undefined ? this.team.players : [this])
         });
 
         this.sendPacket(packet);
 
         for (const spectator of this.spectators) {
+            if (won && this.game.isTeamMode && (spectator.team === undefined || spectator.team !== this.team)) {
+                // Watching another team win is not a win: the watcher gets its own
+                // team's losing card
+                spectator.sendPacket(GameOverPacket.create({
+                    rank: losingRank,
+                    teammates: card(spectator.team?.players ?? [spectator])
+                }));
+                continue;
+            }
             spectator.sendPacket(packet);
         }
     }
