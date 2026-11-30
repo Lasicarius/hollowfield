@@ -41,7 +41,13 @@ export const enum CustomTeamMessages {
      * Server to client: the leader started but no game could be had (every game
      * slot is busy). The lobby stays open and the leader may start again.
      */
-    NoGame = 7
+    NoGame = 7,
+    /**
+     * Client to server: whether this member's page has everything a match needs
+     * (`loaded`). A page that never sends it is taken to be ready, so older pages
+     * are never waited for.
+     */
+    Loaded = 8
 }
 
 export interface CustomTeamPlayerInfo {
@@ -52,6 +58,10 @@ export interface CustomTeamPlayerInfo {
     skin: string
     badge?: string
     nameColor?: number
+    /** False while this member's page is still loading what a match needs; absent or true when it is ready */
+    loaded?: boolean
+    /** True while the member's page is gone (a reload) and their place is kept for them */
+    away?: boolean
 }
 
 export type CustomTeamMessage =
@@ -69,6 +79,12 @@ export type CustomTeamMessage =
         isLeader: boolean
         ready: boolean
         forceStart: boolean
+        /**
+         * Present while the leader's Start waits for members whose pages are still
+         * loading: milliseconds left before the match starts anyway. The leader can
+         * start at once by pressing Start again.
+         */
+        waitMs?: number
     }
     | {
         type: CustomTeamMessages.Settings
@@ -81,10 +97,23 @@ export type CustomTeamMessage =
         playerId: number
     }
     | {
-        type: CustomTeamMessages.Start | CustomTeamMessages.Started | CustomTeamMessages.KeepAlive
+        type: CustomTeamMessages.Start | CustomTeamMessages.KeepAlive
+    }
+    | {
+        type: CustomTeamMessages.Started
+        /**
+         * This member's own key to the party's match, sent as `key` on `/play`
+         * with the party's code. Each key admits one connection, once; a member
+         * the lobby has no key for (one who joined after the start) gets none.
+         */
+        key?: string
     }
     | {
         type: CustomTeamMessages.NoGame
         /** Why, for logs and future clients; currently always "no_game_available" */
         reason: string
+    }
+    | {
+        type: CustomTeamMessages.Loaded
+        loaded: boolean
     };

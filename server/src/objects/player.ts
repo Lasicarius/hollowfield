@@ -73,6 +73,12 @@ export interface PlayerSocketData {
     readonly weaponPreset: string
     /** Round-trip time and send counts of this connection (game sockets only) */
     link?: LinkStats
+    /**
+     * The game that counts this connection as a join in flight (its place is
+     * held from the upgrade until the join packet is handled or the socket
+     * closes); undefined once that is over. See `Game.joinsInFlight`.
+     */
+    inFlightIn?: { releaseJoin(data: PlayerSocketData): void }
 }
 
 export class Player extends BaseGameObject.derive(ObjectCategory.Player) {

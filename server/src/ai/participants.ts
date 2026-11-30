@@ -126,7 +126,9 @@ export function spawnZombie(game: Game, at: { readonly position: Vector, readonl
  * bot is in a team of its own, which is removed with it.
  */
 export function spawnBot(game: Game, name: string, at?: { readonly position: Vector, readonly layer?: Layer }): Player | undefined {
-    if (game.over) return;
+    // A bot never takes a place past the match's size limit, counting players
+    // whose join is in flight and places promised to party members
+    if (game.over || !game.hasRoom) return;
 
     const bot = game.addPlayer(undefined, at);
     if (bot === undefined) return;

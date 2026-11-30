@@ -11,7 +11,7 @@ import os from "os";
 import { version } from "../../package.json";
 import { Analytics, type AnalyticsEvent } from "./analytics";
 import { GameManager } from "./gameManager";
-import { callPartyHook, CustomTeam, CustomTeamPlayer, CustomTeamPlayerContainer, type LobbyRequest, PartyHooks } from "./team";
+import { callPartyHook, CustomTeam, CustomTeamPlayer, CustomTeamPlayerContainer, type LeaveKind, type LobbyRequest, PartyHooks } from "./team";
 import { Config, ConfigOverrides, ConfigProblems, Parties } from "./utils/config";
 import { logRetentionDays } from "./utils/datedLog";
 import { cleanUsername } from "./utils/misc";
@@ -684,8 +684,13 @@ if (Cluster.isPrimary && require.main === module) {
                         lookupFailed(ip);
                         return refuse(404, "No such lobby");
                     }
-                    if (team.locked) return refuse(403, "Lobby is locked");
-                    if (team.players.length >= Parties.maxSize) return refuse(409, "Lobby is full");
+                    // A member coming back to the place the lobby kept for them is
+                    // let in even when the lobby is locked or full
+                    const returning = team.awayMember(Net.verifyPlayerToken(searchParams.get("token") ?? undefined));
+                    if (returning === undefined) {
+                        if (team.locked) return refuse(403, "Lobby is locked");
+                        if (team.players.length >= Parties.maxSize) return refuse(409, "Lobby is full");
+                    }
                 } else if (Config.maxCustomTeams && (lobbiesByAddress.get(creatorKey) ?? 0) >= Config.maxCustomTeams) {
                     return refuse(429, "Too many lobbies open");
                 }
@@ -739,6 +744,13 @@ if (Cluster.isPrimary && require.main === module) {
                 const created = request.teamID === undefined;
                 if (request.teamID !== undefined) {
                     const existing = lobbies.get(request.teamID);
+                    // The same player (by verified anonymous id) coming back to a kept place gets it back
+                    const away = existing?.awayMember(request.playerId);
+                    if (existing !== undefined && away !== undefined) {
+                        socket.data.player = away;
+                        existing.reclaim(away, socket);
+                        return;
+                    }
                     if (!existing || existing.locked || existing.players.length >= (Parties?.maxSize ?? 0)) {
                         socket.close(1008, "Lobby is full or closed");
                         return;
@@ -746,6 +758,7 @@ if (Cluster.isPrimary && require.main === module) {
                     team = existing;
                 } else if (Parties) {
                     team = new CustomTeam(gameManager, CustomTeam.newCode(code => lobbies.has(code)), Parties.teamMode, request.creatorKey);
+                    team.onEmpty = lobbyClosed;
                     lobbies.set(team.id, team);
                     lobbiesByAddress.set(request.creatorKey, (lobbiesByAddress.get(request.creatorKey) ?? 0) + 1);
                 } else {
@@ -791,13 +804,15 @@ if (Cluster.isPrimary && require.main === module) {
                 player.team.handleMessage(player, parsed);
             },
 
-            close(socket: Bun.ServerWebSocket<CustomTeamPlayerContainer>) {
+            close(socket: Bun.ServerWebSocket<CustomTeamPlayerContainer>, code: number, reason: string) {
                 const { player } = socket.data;
-                if (!player) return;
+                // A socket that is no longer the member's (a kept place taken back on a new one)
+                if (!player || player.socket !== socket) return;
 
-                const team = player.team;
-                team.removePlayer(player);
-                if (!team.players.length) lobbyClosed(team);
+                // A page that leaves on purpose says so; any other end may be a
+                // reload, for which the lobby keeps a leader's or a last member's place
+                const kind: LeaveKind = code === 1000 && reason === "left" ? "left" : "lost";
+                player.team.memberLeft(player, kind);
             }
         }
     });

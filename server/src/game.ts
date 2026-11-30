@@ -76,6 +76,12 @@ export const tooMuchTrafficReason = "Disconnected: your game sent more data than
 /** Text a player sees when the game closes their connection for sending something it cannot read */
 export const unreadableReason = "Disconnected: your game sent data the server cannot read.";
 
+/** Close reason with `DisconnectCode.TooManyFromAddress` (the page shows its own translated text) */
+export const tooManyFromAddressReason = "Too many players are connected from your network. Try again when one of them has left.";
+
+/** Close reason with `DisconnectCode.GameFull` */
+export const gameFullReason = "This match is full.";
+
 export class Game implements GameData {
     public readonly id: number;
 
@@ -421,6 +427,44 @@ export class Game implements GameData {
      */
     get aliveCount(): number {
         return this.livingPlayers.size - this.livingZombies.size;
+    }
+
+    /**
+     * Real players whose socket was accepted but whose join has not been handled
+     * yet. Their places are taken already, so neither another player nor a bot
+     * can fill them meanwhile.
+     */
+    joinsInFlight = 0;
+
+    /**
+     * Places promised to party members who have not connected yet (party keys the
+     * lobby issued and nobody has used), set by the game process.
+     */
+    reservedPlaces = 0;
+
+    /** Participants alive, joins in flight and promised places: what counts against `maxPlayersPerGame`. */
+    get placesTaken(): number {
+        return this.aliveCount + this.joinsInFlight + this.reservedPlaces;
+    }
+
+    /** Whether one more participant fits in this match: never more than `maxPlayersPerGame`. */
+    get hasRoom(): boolean {
+        const max = Config.maxPlayersPerGame;
+        return max === undefined || !(max > 0) || this.placesTaken < max;
+    }
+
+    /** Counts a newly accepted socket as a join in flight (see `joinsInFlight`). */
+    holdJoin(data: PlayerSocketData): void {
+        if (data.inFlightIn !== undefined) return;
+        data.inFlightIn = this;
+        this.joinsInFlight++;
+    }
+
+    /** Ends what `holdJoin` started: the join was handled, or the socket closed first. */
+    releaseJoin(data: PlayerSocketData): void {
+        if (data.inFlightIn !== this) return;
+        data.inFlightIn = undefined;
+        this.joinsInFlight = Math.max(0, this.joinsInFlight - 1);
     }
 
     /**
@@ -1220,6 +1264,9 @@ export class Game implements GameData {
             player.loadout.badge = badge;
         }
         player.loadout.emotes = packet.emotes;
+
+        // The place held since the socket was accepted becomes this participant
+        if (player.socket !== undefined) this.releaseJoin(player.socket.data);
 
         this.livingPlayers.add(player);
         if (player.isZombie) {

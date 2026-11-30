@@ -4,9 +4,10 @@ import { ModeName } from "@common/definitions/modes";
 import { pickRandomInArray } from "@common/utils/random";
 import Cluster, { type Worker } from "node:cluster";
 import type { AnalyticsEvent } from "./analytics";
-import { Game, tooMuchTrafficReason, unreadableReason } from "./game";
+import { Game, gameFullReason, tooManyFromAddressReason, tooMuchTrafficReason, unreadableReason } from "./game";
 import { PlayerSocketData } from "./objects/player";
 import { resetTeams } from "./server";
+import { Tuning } from "./data/tuning";
 import { Config, Supervision } from "./utils/config";
 import { modeFromMap } from "./utils/misc";
 import { LinkStats, linkPingIntervalMs } from "./utils/linkStats";
@@ -51,8 +52,12 @@ export type WorkerMessage =
         readonly type: WorkerMessages.PartyPlaces
         /** The party's lobby code, which its members send as `teamID` */
         readonly teamID: string
-        /** Members the party had when it was sent to this game */
+        /** Members the party had when it was sent to this game (kept for older senders; the keys decide) */
         readonly places: number
+        /** Keys the lobby gave its members: each admits one connection with the code, once */
+        readonly keys?: readonly string[]
+        /** Keys taken back before they were used (a member removed from the party, a key replaced) */
+        readonly revoke?: readonly string[]
     }
     | {
         readonly type: WorkerMessages.Shutdown
@@ -434,15 +439,39 @@ export class GameContainer {
         this.creating = true;
         this.generation++;
         this.partyHandOutAt = undefined;
+        this._handOuts.length = 0;
         this._mismatched = false;
         this.lastBusy = Date.now();
         this._watchCreation();
         this.sendMessage({ type: WorkerMessages.NewGame, teamMode });
     }
 
-    /** Lets up to `places` players with the party code `teamID` into the current game. */
-    admitParty(teamID: string, places: number): void {
-        this.sendMessage({ type: WorkerMessages.PartyPlaces, teamID, places });
+    /**
+     * Lets the holders of `keys` into the current game with the party code
+     * `teamID`, each key once, and takes back the unused keys in `revoke`.
+     */
+    admitParty(teamID: string, keys: readonly string[], revoke: readonly string[] = []): void {
+        this.sendMessage({ type: WorkerMessages.PartyPlaces, teamID, places: keys.length, keys, revoke });
+    }
+
+    /** When places were last handed out, for `handOutHold`: one entry per place */
+    private readonly _handOuts: number[] = [];
+
+    /**
+     * Counts `count` places of this game as taken for `Tuning.match.handOutHold`
+     * seconds: the game's own count reaches the main server only after the
+     * players have connected.
+     */
+    holdPlaces(count: number): void {
+        const now = Date.now();
+        for (let i = 0; i < count; i++) this._handOuts.push(now);
+    }
+
+    /** Places handed out within `handOutHold` seconds */
+    get heldPlaces(): number {
+        const since = Date.now() - Tuning.match.handOutHold * 1000;
+        while (this._handOuts.length && this._handOuts[0] < since) this._handOuts.shift();
+        return this._handOuts.length;
     }
 
     sendMessage(message: WorkerMessage): void {
@@ -570,7 +599,7 @@ export class GameManager {
             if (!game.over) running++;
             if (game.killed || silent) continue;
             if (game.over || game.idle) freeSlot = true;
-            else if (game.teamMode === mode && game.allowJoin && game.aliveCount + 1 <= maxPlayers) joinable++;
+            else if (game.teamMode === mode && game.allowJoin && game.aliveCount + game.heldPlaces + 1 <= maxPlayers) joinable++;
         }
 
         const canHandOut = joinable > 0 || freeSlot;
@@ -645,7 +674,7 @@ export class GameManager {
             && !g.creating
             && g.teamMode === teamMode
             && g.allowJoin
-            && g.aliveCount + room <= maxPlayers
+            && g.aliveCount + g.heldPlaces + room <= maxPlayers
             && !(options.unstarted && g.started)
         );
 
@@ -653,6 +682,8 @@ export class GameManager {
             ? pickRandomInArray(eligibleGames)
             : await this.newGame(teamMode);
         if (game) {
+            // The places count as taken until the game's own count has them
+            game.holdPlaces(room);
             // Handed out: not idle for a while, so the caller can connect. For
             // parties only within `partyHoldMs` of the first party hand-out.
             const now = Date.now();
@@ -760,16 +791,19 @@ if (!Cluster.isPrimary) {
     reportTeamMode(game);
 
     /**
-     * Parties the primary has sent to the current game, by lobby code: how many
-     * members may join (the party's size when it started) and how many have.
-     * In a team game a join with a code goes onto that party's team, so only a
-     * code the primary sent here is accepted, and only while fewer players with
-     * it are connected than the party had members. A socket that closes gives
-     * its place back, so a member whose connection dropped can come back.
+     * Parties the primary has sent to the current game, by lobby code: the keys
+     * their lobby gave its members that nobody has used yet. In a team game a
+     * join with a code goes onto that party's team, so it is accepted only with
+     * one of that party's keys, and each key only once. A member who comes back
+     * after a reload gets a new key from the lobby. Unused keys hold their places
+     * (see `Game.reservedPlaces`) while the game takes joins.
      */
-    interface PartyPlaces { allowed: number, admitted: number }
-    let partyPlaces = new Map<string, PartyPlaces>();
-    const placeTaken = new WeakMap<PlayerSocketData, PartyPlaces>();
+    let partyKeys = new Map<string, Set<string>>();
+    const countReserved = (): void => {
+        let reserved = 0;
+        for (const keys of partyKeys.values()) reserved += keys.size;
+        game.reservedPlaces = reserved;
+    };
 
     process.on("uncaughtException", e => {
         game.error("An unhandled error occurred. Details:", e);
@@ -830,7 +864,7 @@ if (!Cluster.isPrimary) {
                 // Each game is built in the mode the primary asks for: one
                 // process serves a solo match, then perhaps a party's squad match
                 teamMode = message.teamMode ?? teamMode;
-                partyPlaces = new Map();
+                partyKeys = new Map();
                 game.kill();
                 try {
                     game = new Game(id, teamMode, map, mapOptions);
@@ -858,10 +892,14 @@ if (!Cluster.isPrimary) {
                 break;
             }
             case WorkerMessages.PartyPlaces: {
-                if (typeof message.teamID !== "string" || !Number.isInteger(message.places)) break;
-                const places = partyPlaces.get(message.teamID);
-                if (places) places.allowed = Math.max(places.allowed, message.places);
-                else partyPlaces.set(message.teamID, { allowed: message.places, admitted: 0 });
+                if (typeof message.teamID !== "string") break;
+                let keys = partyKeys.get(message.teamID);
+                if (keys === undefined) partyKeys.set(message.teamID, keys = new Set());
+                for (const key of Array.isArray(message.revoke) ? message.revoke : []) keys.delete(key);
+                for (const key of Array.isArray(message.keys) ? message.keys : []) {
+                    if (typeof key === "string" && key !== "") keys.add(key);
+                }
+                countReserved();
                 break;
             }
         }
@@ -883,6 +921,8 @@ if (!Cluster.isPrimary) {
         /** Messages whose handling threw */
         errors: number
         closing: boolean
+        /** Set when the socket is accepted only to be closed at once with this code and reason */
+        refusal?: { readonly code: DisconnectCode, readonly reason: string }
     }
 
     /** Closes a game socket that sent more than the limits allow, with a reason a player can read. */
@@ -950,36 +990,51 @@ if (!Cluster.isPrimary) {
                 const ip = getIP(req, res);
                 const searchParams = new URLSearchParams(req.url.slice(req.url.indexOf("?")));
 
+                // Over a per-address limit: the socket is accepted and closed at once
+                // with a code of its own, because a browser cannot read the status of a
+                // refused upgrade and would only see a socket that never opened. It
+                // does not count as an open socket of that address.
+                let refusal: { code: DisconnectCode, reason: string } | undefined;
                 if (simultaneousConnections?.isLimited(ip)) {
                     noteRefusal("sockets");
-                    return new Response("Too many connections from your address", { status: 429 });
-                }
-                if (joinAttempts?.isLimited(ip)) {
+                    refusal = { code: DisconnectCode.TooManyFromAddress, reason: tooManyFromAddressReason };
+                } else if (joinAttempts?.isLimited(ip)) {
                     noteRefusal("joins");
-                    return new Response("Too many join attempts from your address", { status: 429 });
+                    refusal = { code: DisconnectCode.TooManyFromAddress, reason: tooManyFromAddressReason };
                 }
-                joinAttempts?.increment(ip);
+                if (refusal === undefined) joinAttempts?.increment(ip);
 
-                const punishment = await getPunishment(ip);
+                const punishment = refusal === undefined ? await getPunishment(ip) : undefined;
                 if (punishment && punishment.message !== "noname") {
                     return new Response("403 Forbidden");
                 }
+                // The game may have stopped taking joins during that wait
+                if (!game.allowJoin) {
+                    return new Response("403 Forbidden");
+                }
 
-                // A party's code only counts in a team game, for that party's
-                // members: a code this game was not given, or one whose places are
-                // all taken (a kicked member, a stranger holding the code), is refused
+                // A party's code only counts in a team game, and only with a key its
+                // lobby gave one of its members, once: a member removed from the party,
+                // a stranger holding the code or a key used already is refused
                 let teamID = searchParams.get("teamID") || undefined;
-                let places: PartyPlaces | undefined;
-                if (teamID !== undefined) {
+                let key: string | undefined;
+                if (teamID !== undefined && refusal === undefined) {
                     if (game.teamMode === TeamMode.Solo) {
                         teamID = undefined;
                     } else {
-                        places = partyPlaces.get(teamID);
-                        if (!places || places.admitted >= places.allowed) {
+                        key = searchParams.get("key") ?? undefined;
+                        if (key === undefined || !partyKeys.get(teamID)?.has(key)) {
                             return new Response("403 Forbidden", { status: 403 });
                         }
-                        places.admitted++;
                     }
+                }
+
+                // Never more participants than the limit, counting bots, joins in
+                // flight and places promised to party members (a key holder's own
+                // place is among the latter)
+                const max = Config.maxPlayersPerGame;
+                if (refusal === undefined && max > 0 && game.placesTaken - (key === undefined ? 0 : 1) >= max) {
+                    refusal = { code: DisconnectCode.GameFull, reason: gameFullReason };
                 }
 
                 const { role, isDev, nameColor } = parseRole(searchParams);
@@ -996,19 +1051,31 @@ if (!Cluster.isPrimary) {
                     frameBudget: frameStartBudget,
                     frameBudgetAt: Date.now(),
                     errors: 0,
-                    closing: false
+                    closing: false,
+                    refusal
                 };
-                if (places) placeTaken.set(socketData, places);
 
                 // The socket counts against its address from the moment the upgrade
                 // is accepted (a burst of upgrades cannot slip past the limit before
-                // any of them opens); `close` gives it back
-                simultaneousConnections?.increment(ip);
+                // any of them opens); `close` gives it back. Its place in the match is
+                // held from now on as well, and a party key is spent. A socket that is
+                // to be refused takes none of these.
+                const spendKey = (spend: boolean): void => {
+                    if (key === undefined || teamID === undefined) return;
+                    if (spend) partyKeys.get(teamID)?.delete(key);
+                    else partyKeys.get(teamID)?.add(key);
+                    countReserved();
+                };
+                if (refusal === undefined) {
+                    simultaneousConnections?.increment(ip);
+                    game.holdJoin(socketData);
+                    spendKey(true);
+                }
                 if (!res.upgrade(req, { data: socketData })) {
-                    simultaneousConnections?.decrement(ip);
-                    if (places) {
-                        places.admitted--;
-                        placeTaken.delete(socketData);
+                    if (refusal === undefined) {
+                        simultaneousConnections?.decrement(ip);
+                        game.releaseJoin(socketData);
+                        spendKey(false);
                     }
                     return new Response("Expected a WebSocket upgrade", { status: 426 });
                 }
@@ -1022,6 +1089,11 @@ if (!Cluster.isPrimary) {
 
             open(socket: Bun.ServerWebSocket<GameSocketData>) {
                 const data = socket.data;
+                if (data.refusal !== undefined) {
+                    data.closing = true;
+                    socket.close(data.refusal.code, data.refusal.reason);
+                    return;
+                }
                 data.link = new LinkStats();
                 openSockets.add(socket);
                 data.player = game.addPlayer(socket);
@@ -1073,13 +1145,12 @@ if (!Cluster.isPrimary) {
 
             close(socket: Bun.ServerWebSocket<GameSocketData>) {
                 const { player, ip } = socket.data;
+                // Refused at once: it was never counted anywhere
+                if (socket.data.refusal !== undefined) return;
                 openSockets.delete(socket);
 
-                const places = placeTaken.get(socket.data);
-                if (places) {
-                    places.admitted = Math.max(0, places.admitted - 1);
-                    placeTaken.delete(socket.data);
-                }
+                // A join still in flight gives its place back
+                socket.data.inFlightIn?.releaseJoin(socket.data);
 
                 if (player) game.removePlayer(player);
                 // Counted when the upgrade was accepted, under whatever address it had

@@ -36,7 +36,28 @@ export const DefaultTuning = {
          * that touch players begin on the closer one and switch to the farther one with a tap.
          * An id the player does not hold from the start is ignored.
          */
-        touchStartScope: "1x_scope"
+        touchStartScope: "1x_scope",
+        /**
+         * After matchmaking hands a game to a player, that player's place is counted
+         * as taken for this long while the game's own count catches up, so a burst
+         * of players is not all sent into one game past its size limit.
+         */
+        handOutHold: 3
+    },
+
+    /** Party lobbies: the friends who gather before a match of their own. */
+    parties: {
+        /**
+         * When the leader presses Start while some members' pages are still loading what a
+         * match needs, the match starts once all are ready or after this long, whichever is
+         * first. The leader can start at once by pressing Start again.
+         */
+        readyWait: 20,
+        /**
+         * A lobby that loses its leader, or its last member, keeps that place this long, so
+         * the same player coming back (a page reload) gets it back, and the leader the lead.
+         */
+        keepPlaceFor: 15
     },
 
     /** The infected. They are driven by the same controller as bots but are never participants. */

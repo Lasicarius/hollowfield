@@ -69,7 +69,18 @@ export enum DisconnectCode {
      * too large, too many packets in one frame, too many frames a second, or a
      * frame the server cannot read.
      */
-    TooMuchTraffic = 4020
+    TooMuchTraffic = 4020,
+    /**
+     * Too many game sockets are open, or too many joins were tried, from the
+     * player's network (one address; an IPv6 /64). The socket is accepted and
+     * closed at once with this code, so the page can say so plainly.
+     */
+    TooManyFromAddress = 4005,
+    /**
+     * The match already holds as many participants as it may, counting bots
+     * and joins still in flight. Another match may have room.
+     */
+    GameFull = 4006
 }
 
 /** Close codes that mean "this client build cannot play until it updates". */

@@ -5,6 +5,8 @@ import { random } from "@common/utils/random";
 import type { GameContainer, GameManager } from "./gameManager";
 import { type Player } from "./objects/player";
 import { serverError } from "./utils/serverHelpers";
+import { Tuning } from "./data/tuning";
+import { randomBytes } from "node:crypto";
 
 export class Team {
     readonly id: number;
@@ -186,10 +188,25 @@ export interface CustomTeamPlayerContainer {
     messageWindowStart: number
 }
 
+/** How a member's lobby socket ended: a choice to leave, a removal by the leader, or a lost page (a reload, a dropped connection) */
+export type LeaveKind = "left" | "kicked" | "lost";
+
+/** A new key to a party's match: 128 random bits, URL-safe */
+function newPartyKey(): string {
+    return randomBytes(16).toString("base64url");
+}
+
 /**
  * A party lobby in the primary process. When its leader starts, the party is
  * sent to a game of its own team mode (`teamMode`), where it plays as one team:
  * an unstarted game of that mode with room for everyone, or a new one.
+ *
+ * The leader's Start waits for members whose pages are still loading what a
+ * match needs (they say so with `Loaded`), for at most `parties.readyWait`
+ * seconds; Start again starts at once. Each member is sent a key of their own
+ * to the match, which the game accepts once. A lobby that loses its leader, or
+ * its last member, keeps that place for `parties.keepPlaceFor` seconds for the
+ * same player (by verified anonymous id) to come back to.
  */
 export class CustomTeam {
     /** Length of a lobby code; codes use `a-z` and `0-9` */
@@ -209,6 +226,7 @@ export class CustomTeam {
         return code;
     }
 
+    /** Members in order; the first is the leader. A member whose page is gone but whose place is kept is `away`. */
     readonly players: CustomTeamPlayer[] = [];
 
     autoFill = false;
@@ -216,9 +234,21 @@ export class CustomTeam {
     /** On by default: the leader's Start starts the game without waiting for everyone to be ready */
     forceStart = true;
 
+    /** Called once the lobby has nobody left, not even a kept place; the server then forgets it */
+    onEmpty?: (team: CustomTeam) => void;
+
     /** The party's game, remembered while it takes joins */
     private _game?: { readonly container: GameContainer, readonly generation: number };
+    /**
+     * Keys to the party's current game: by member, and by the anonymous id of the
+     * member it was given to, so a member who comes back after a reload gets a new one
+     */
+    private readonly _keys = new Map<CustomTeamPlayer, string>();
+    private readonly _keysById = new Map<string, string>();
     private _starting = false;
+    /** The leader's Start waiting for members still loading: when it starts anyway */
+    private _wait?: { readonly until: number, readonly timer: ReturnType<typeof setTimeout> };
+    private _disposed = false;
     private readonly _keepAliveInterval: ReturnType<typeof setInterval>;
 
     /**
@@ -240,11 +270,19 @@ export class CustomTeam {
             || container.teamMode !== this.teamMode
             || container.idle
         ) {
-            this._game = undefined;
+            this._forgetGame();
             return undefined;
         }
         return container.id;
     }
+
+    /** Members whose page is here (not away) */
+    get present(): CustomTeamPlayer[] {
+        return this.players.filter(p => !p.away);
+    }
+
+    /** Whether the leader's Start is waiting for members still loading */
+    get waiting(): boolean { return this._wait !== undefined; }
 
     constructor(
         readonly gameManager: GameManager,
@@ -260,8 +298,30 @@ export class CustomTeam {
         }, 60000);
     }
 
+    /** The member whose place is kept for this anonymous id, if any */
+    awayMember(playerId: string | undefined): CustomTeamPlayer | undefined {
+        if (playerId === undefined) return undefined;
+        return this.players.find(p => p.away && p.playerId === playerId);
+    }
+
     addPlayer(player: CustomTeamPlayer): void {
         this.players.push(player);
+        this._welcome(player);
+    }
+
+    /**
+     * Gives a kept place back to its member, on a new socket: the same place in
+     * the list, so a leader leads again.
+     */
+    reclaim(player: CustomTeamPlayer, socket: Bun.ServerWebSocket<CustomTeamPlayerContainer>): void {
+        clearTimeout(player.awayTimer);
+        player.awayTimer = undefined;
+        player.away = false;
+        player.socket = socket;
+        this._welcome(player);
+    }
+
+    private _welcome(player: CustomTeamPlayer): void {
         player.sendMessage({
             type: CustomTeamMessages.Join,
             teamID: this.id,
@@ -271,24 +331,80 @@ export class CustomTeam {
             forceStart: this.forceStart
         });
         this._publishPlayerUpdate();
+        this._offerKey(player);
     }
 
-    removePlayer(player: CustomTeamPlayer): void {
-        if (!this.players.includes(player)) return;
-        removeFrom(this.players, player);
+    /**
+     * A member's socket closed. A lost page of the leader, or of the last member
+     * here, keeps its place for `parties.keepPlaceFor` seconds when the member has
+     * an anonymous id to come back with; anything else removes the member.
+     */
+    memberLeft(player: CustomTeamPlayer, kind: LeaveKind): void {
+        if (this._disposed || !this.players.includes(player) || player.away) return;
+        player.socket = undefined;
 
-        if (!this.players.length) {
-            this.dispose();
+        const keep = kind === "lost"
+            && player.playerId !== undefined
+            && (player.isLeader || this.present.length === 1);
+        if (!keep) {
+            this.removePlayer(player, kind);
             return;
         }
 
+        player.away = true;
+        player.loaded = undefined;
+        player.awayTimer = setTimeout(() => {
+            player.awayTimer = undefined;
+            if (player.away) this.removePlayer(player, "lost");
+        }, Tuning.parties.keepPlaceFor * 1000);
+        // Nobody can start for a leader who is not here
+        if (player.isLeader) this._endWait();
         this._publishPlayerUpdate();
+    }
+
+    /**
+     * Takes a member out of the lobby. A member who left or was removed keeps no
+     * key to the party's match; one whose page was lost gets a new key if they
+     * come back while the match takes joins.
+     */
+    removePlayer(player: CustomTeamPlayer, kind: LeaveKind = "kicked"): void {
+        if (!this.players.includes(player)) return;
+        removeFrom(this.players, player);
+        clearTimeout(player.awayTimer);
+        player.awayTimer = undefined;
+        player.away = false;
+
+        const key = this._keys.get(player);
+        if (key !== undefined) {
+            this._keys.delete(player);
+            this._game?.container.admitParty(this.id, [], [key]);
+            if (kind !== "lost" && player.playerId !== undefined && this._keysById.get(player.playerId) === key) {
+                this._keysById.delete(player.playerId);
+            }
+        }
+
+        if (!this.players.length) {
+            this.dispose();
+            this.onEmpty?.(this);
+            return;
+        }
+
+        if (this._wait !== undefined && (!this.players[0] || this.players[0].away)) this._endWait();
+        this._publishPlayerUpdate();
+        this._startIfEveryoneLoaded();
     }
 
     /** Stops the lobby's timers. */
     dispose(): void {
+        this._disposed = true;
         clearInterval(this._keepAliveInterval);
-        this._game = undefined;
+        clearTimeout(this._wait?.timer);
+        this._wait = undefined;
+        for (const player of this.players) {
+            clearTimeout(player.awayTimer);
+            player.awayTimer = undefined;
+        }
+        this._forgetGame();
     }
 
     /**
@@ -304,6 +420,7 @@ export class CustomTeam {
     private async _onMessage(player: CustomTeamPlayer, message: unknown): Promise<void> {
         if (typeof message !== "object" || message === null) return;
         const data = message as Record<string, unknown>;
+        if (this._disposed || player.away || !this.players.includes(player)) return;
 
         switch (data.type) {
             case CustomTeamMessages.Settings: {
@@ -337,13 +454,29 @@ export class CustomTeam {
                 const toRemove = this.players[id];
                 if (!toRemove || toRemove.isLeader) break;
 
-                this.removePlayer(toRemove);
-                toRemove.socket?.close(1000, "kicked");
+                const socket = toRemove.socket;
+                this.removePlayer(toRemove, "kicked");
+                socket?.close(1000, "kicked");
+                break;
+            }
+            case CustomTeamMessages.Loaded: {
+                if (typeof data.loaded !== "boolean" || data.loaded === player.loaded) break;
+                player.loaded = data.loaded;
+                this._publishPlayerUpdate();
+                this._startIfEveryoneLoaded();
                 break;
             }
             case CustomTeamMessages.Start: {
                 if (player.isLeader && this.forceStart) {
-                    await this._startGame();
+                    if (this._wait !== undefined) {
+                        // Start again while waiting: start now, whoever is still loading
+                        this._endWait();
+                        await this._startGame();
+                    } else if (this._notLoaded() === 0) {
+                        await this._startGame();
+                    } else {
+                        this._beginWait();
+                    }
                 } else {
                     player.ready = !player.ready;
                     if (this.players.every(p => p.ready)) {
@@ -354,6 +487,44 @@ export class CustomTeam {
                 break;
             }
         }
+    }
+
+    /** Members here whose pages said they are still loading */
+    private _notLoaded(): number {
+        return this.present.filter(p => p.loaded === false).length;
+    }
+
+    private _beginWait(): void {
+        const waitMs = Tuning.parties.readyWait * 1000;
+        const timer = setTimeout(() => {
+            this._wait = undefined;
+            this._startGame()
+                .then(() => this._publishPlayerUpdate())
+                .catch((e: unknown) => serverError("Starting a party's match failed:", e));
+        }, waitMs);
+        this._wait = { until: Date.now() + waitMs, timer };
+        this._publishPlayerUpdate();
+    }
+
+    private _endWait(): void {
+        if (this._wait === undefined) return;
+        clearTimeout(this._wait.timer);
+        this._wait = undefined;
+    }
+
+    /** While the leader's Start waits: starts as soon as nobody here is still loading. */
+    private _startIfEveryoneLoaded(): void {
+        if (this._wait === undefined || this._notLoaded() > 0) return;
+        this._endWait();
+        this._startGame()
+            .then(() => this._publishPlayerUpdate())
+            .catch((e: unknown) => serverError("Starting a party's match failed:", e));
+    }
+
+    private _forgetGame(): void {
+        this._game = undefined;
+        this._keys.clear();
+        this._keysById.clear();
     }
 
     private async _startGame(): Promise<void> {
@@ -367,7 +538,7 @@ export class CustomTeam {
         } finally {
             this._starting = false;
         }
-        if (!this.players.length) return; // everyone left while the game was being found
+        if (!this.players.length || this._disposed) return; // everyone left while the game was being found
 
         for (const player of this.players) {
             player.ready = false;
@@ -376,19 +547,54 @@ export class CustomTeam {
         const container = gameID === undefined ? undefined : this.gameManager.games[gameID];
         if (container === undefined || container.teamMode !== this.teamMode) {
             // Every slot is busy: say so, and keep the lobby so the leader can try again
-            this._game = undefined;
+            this._forgetGame();
             this._publishMessage({ type: CustomTeamMessages.NoGame, reason: "no_game_available" });
             return;
         }
 
+        // Keys of an earlier Start into this same game are taken back first
+        const earlier = this._game !== undefined
+            && this._game.container === container
+            && this._game.generation === container.generation
+            ? [...this._keys.values()]
+            : [];
+        this._forgetGame();
         this._game = { container, generation: container.generation };
-        // The game lets in this many members with the party's code, and no more:
-        // one kicked before the start, or anyone else holding the code, is refused
-        container.admitParty(this.id, this.players.length);
-        this._publishMessage({ type: CustomTeamMessages.Started });
+
+        // Every member, here or away, gets a key of their own; the game lets in
+        // the holders of these keys with the party's code, each once, and nobody else
+        for (const player of this.players) {
+            const key = newPartyKey();
+            this._keys.set(player, key);
+            if (player.playerId !== undefined) this._keysById.set(player.playerId, key);
+        }
+        container.admitParty(this.id, [...this._keys.values()], earlier);
+        for (const player of this.players) {
+            player.sendMessage({ type: CustomTeamMessages.Started, key: this._keys.get(player) });
+        }
+    }
+
+    /**
+     * A member who had a key to the party's match, coming back (a reload) while
+     * it still takes joins: a new key for them, the old one taken back if unused.
+     */
+    private _offerKey(player: CustomTeamPlayer): void {
+        if (player.playerId === undefined) return;
+        const old = this._keysById.get(player.playerId);
+        if (old === undefined || this.gameID === undefined || this._game === undefined) return;
+
+        const key = newPartyKey();
+        for (const [member, value] of this._keys) {
+            if (value === old) this._keys.delete(member);
+        }
+        this._keys.set(player, key);
+        this._keysById.set(player.playerId, key);
+        this._game.container.admitParty(this.id, [key], [old]);
+        player.sendMessage({ type: CustomTeamMessages.Started, key });
     }
 
     private _publishPlayerUpdate(): void {
+        if (this._disposed) return;
         const players: CustomTeamPlayerInfo[] = [];
         for (let id = 0, len = this.players.length; id < len; id++) {
             const p = this.players[id];
@@ -399,17 +605,21 @@ export class CustomTeam {
                 name: p.name,
                 skin: p.skin,
                 badge: p.badge,
-                nameColor: p.nameColor
+                nameColor: p.nameColor,
+                loaded: p.loaded === false ? false : undefined,
+                away: p.away || undefined
             });
         }
 
+        const waitMs = this._wait === undefined ? undefined : Math.max(0, this._wait.until - Date.now());
         for (const player of this.players) {
             player.sendMessage({
                 type: CustomTeamMessages.Update,
                 players,
                 isLeader: player.isLeader,
                 ready: player.ready,
-                forceStart: this.forceStart
+                forceStart: this.forceStart,
+                waitMs
             });
         }
     }
@@ -426,6 +636,11 @@ export class CustomTeamPlayer {
     get isLeader(): boolean { return this.id === 0; }
     socket?: Bun.ServerWebSocket<CustomTeamPlayerContainer>;
     ready = false;
+    /** Whether the page has what a match needs; undefined until it says (older pages never do, and count as ready) */
+    loaded?: boolean;
+    /** The page is gone and the place is kept until `awayTimer` fires */
+    away = false;
+    awayTimer?: ReturnType<typeof setTimeout>;
 
     constructor(
         readonly ip: string,
