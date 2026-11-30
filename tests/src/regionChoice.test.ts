@@ -1,5 +1,5 @@
 // How the client chooses a region: measuring, ranking, the preference for a region with
-// players, the day-long memory, a pick by hand against the automatic choice, an invite's
+// players, the 24-hour memory, a pick by hand against the automatic choice, an invite's
 // region for one visit, and the order of the addresses asked for the server list.
 // Run with `bun test src/regionChoice.test.ts` from tests/.
 import { describe, expect, test } from "@jest/globals";
@@ -124,7 +124,7 @@ describe("moving on when a region is full or refuses", () => {
     });
 });
 
-describe("remembering the automatic choice for a day", () => {
+describe("remembering the automatic choice for 24 hours", () => {
     const now = 1_800_000_000_000;
 
     test("a fresh choice comes back as it was stored", () => {
@@ -132,7 +132,7 @@ describe("remembering the automatic choice for a day", () => {
         expect(readRemembered(rememberedText(choice), now)).toEqual(choice);
     });
 
-    test("a day old, it is forgotten", () => {
+    test("24 hours old, it is forgotten", () => {
         expect(readRemembered(rememberedText({ region: "eu", ping: 38, measuredAt: now - CHOICE_MEMORY_MS }), now)).toBeUndefined();
         expect(readRemembered(rememberedText({ region: "eu", ping: 38, measuredAt: now - CHOICE_MEMORY_MS + 1 }), now)).toBeDefined();
     });

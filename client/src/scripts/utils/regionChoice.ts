@@ -55,7 +55,7 @@ export const CROWD_LIMIT_MS = 80;
  */
 export const FAILOVER_LIMIT_MS = 100;
 
-/** How long an automatic choice and its time are remembered (ms): one day. */
+/** How long an automatic choice and its time are remembered (ms): 24 hours. */
 export const CHOICE_MEMORY_MS = 24 * 60 * 60 * 1000;
 
 /** The signal shown beside a time: good under this many ms... */

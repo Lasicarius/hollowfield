@@ -342,7 +342,7 @@ let measuring = false;
 
 /**
  * Measures every listed region at the same time, in the background, then makes the
- * automatic choice, remembers it for a day and reports the session.
+ * automatic choice, remembers it for 24 hours and reports the session.
  */
 async function measureRegions(): Promise<void> {
     if (measuring || listedRegions.length < 2) return;
