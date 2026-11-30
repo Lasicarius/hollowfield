@@ -165,6 +165,11 @@ export const DefaultTuning = {
         removalsPerTick: 10,
         /** Size of one cell of the walkability grid used for path finding. */
         pathCellSize: 2,
+        /**
+         * A goal farther than this many units (on the same layer) is walked to in stages of
+         * about this length, so each stage is a short path search rather than one long one.
+         */
+        travelLeg: 90,
         /** A path to a moving target is recomputed at most this often. */
         pathRefresh: 1,
         /**

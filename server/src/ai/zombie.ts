@@ -192,7 +192,7 @@ export class ZombieAgent extends Agent {
             return;
         }
 
-        const step = this.follower.step(now);
+        const step = this.step(now);
         if (step.unreachable) {
             // Zombies break nothing to get through: give up and idle where they are
             if (this.state === ZombieState.Idle && !this.travelling) {
@@ -239,7 +239,7 @@ export class ZombieAgent extends Agent {
         const brain = this.brain;
         const gas = brain.game.gas;
         const anchor = this.anchor;
-        if (Tuning.zombies.followZone && !this.travelling && gas.state !== GasState.Inactive) {
+        if (Tuning.zombies.followZone && gas.state !== GasState.Inactive) {
             const dx = anchor.x - gas.newPosition.x;
             const dy = anchor.y - gas.newPosition.y;
             const r = gas.newRadius;

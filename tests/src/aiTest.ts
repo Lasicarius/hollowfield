@@ -35,6 +35,16 @@ const CHECKS: readonly CheckSpec[] = [
     { name: "idle", what: "zombies are placed as planned and idle within their wander radius", tuning: noBots },
     { name: "chase", what: "a zombie chases and hits a player in sight, and gives up after losing it", tuning: noBots },
     { name: "noise", what: "a shot pulls in idle zombies within earshot, with the emote, and nobody beyond", tuning: noBots },
+    { name: "doors", what: "a zombie inside a building hits a closed door open to get to a shot outside", tuning: noBots },
+    {
+        name: "zone",
+        what: "zombies trickle in from the edge out of sight, and idle ones follow the zone",
+        tuning: {
+            match: { targetParticipants: 1 },
+            zombies: { trickle: { startAfter: 5, interval: 2, perWave: 1 } },
+            village: { gas: [{ wait: 3, shrink: 10, radius: 0.18, dps: 0 }, { wait: 120, shrink: 30, radius: 0.1, dps: 0 }] }
+        }
+    },
     { name: "buildings", what: "bots enter and leave every building, and nobody stays stuck" },
     { name: "match", what: "one idle real player plus bots and zombies play to a winner" },
     { name: "duels", what: "an average human beats a bot clearly more often than not, and the bot wins some" },
@@ -255,13 +265,16 @@ async function child(): Promise<void> {
         damage: Array<{ player: PlayerT, source: unknown, amount: number, at: number }>
         winner?: PlayerT
         winAt: number
+        /** Players that take no damage at all (zombies, gas or anything else). */
+        protect: Set<PlayerT>
     } {
         const record = {
             emotes: [] as Array<{ player: PlayerT, at: number }>,
             deaths: [] as Array<{ player: PlayerT, source: unknown, at: number }>,
             damage: [] as Array<{ player: PlayerT, source: unknown, amount: number, at: number }>,
             winner: undefined as PlayerT | undefined,
-            winAt: 0
+            winAt: 0,
+            protect: new Set<PlayerT>()
         };
         game.pluginManager.loadPlugin(class TestListener extends GamePlugin {
             protected initListeners(): void {
@@ -269,6 +282,9 @@ async function child(): Promise<void> {
                 this.on("player_did_die", ({ player, source }) => { record.deaths.push({ player, source, at: game.now }); });
                 this.on("player_did_piercing_damaged", ({ player, source, amount }) => { record.damage.push({ player, source, amount, at: game.now }); });
                 this.on("player_did_win", player => { record.winner ??= player; record.winAt = game.now; });
+                this.on("player_will_piercing_damaged", ({ player, amount }, event) => {
+                    if (amount > 0 && record.protect.has(player)) event.cancel();
+                });
             }
         });
         return record;
@@ -357,6 +373,282 @@ async function child(): Promise<void> {
                 notIdle === 0 && worst <= Tuning.zombies.wanderRadius + 2, `farthest ${fmt(worst)} units, ${notIdle} samples not idle`);
             check("they shamble about", moved >= zs.length * 0.6, `${moved} of ${zs.length} moved`);
             check(`still ${Tuning.zombies.initialCount} of them`, game.livingZombies.size === Tuning.zombies.initialCount, `${game.livingZombies.size}`);
+            endGame(game);
+            break;
+        }
+
+        // ============================================================== 3. chase
+        case "chase": {
+            const game = newGame(31);
+            const brain = brainOf(game);
+            const record = listen(game);
+            const human = addRealPlayer(game, "walker");
+            human.disableInvulnerability();
+            run(2);
+            const nav = brain.navigation;
+            const Z = Tuning.zombies;
+
+            // An idle zombie on open ground with a clear approach and no other zombie near
+            let zombie: ReturnType<typeof brain.zombies.get>;
+            let from: Vector | undefined;
+            for (const z of brain.zombies.values()) {
+                const p = z.player;
+                if (p.layer !== Layer.Ground || brain.places.placeAt(p.position.x, p.position.y, p.layer) !== undefined) continue;
+                for (let a = 0; a < 16 && from === undefined; a++) {
+                    const angle = a * Math.PI / 8;
+                    const spot = Vec(p.position.x + Math.cos(angle) * 32, p.position.y + Math.sin(angle) * 32);
+                    const near = { x: p.position.x + Math.cos(angle) * 12, y: p.position.y + Math.sin(angle) * 12, layer: Layer.Ground };
+                    if (!openGround(nav, spot.x, spot.y, Layer.Ground)) continue;
+                    if (!nav.canWalkStraight({ x: spot.x, y: spot.y, layer: Layer.Ground }, near)) continue;
+                    if (!nav.hasLineOfSight(near, { x: p.position.x, y: p.position.y, layer: Layer.Ground })) continue;
+                    let crowded = false;
+                    for (const o of brain.zombies.values()) if (o !== z && dist(o.player.position, spot) < Z.sightRange + 15) crowded = true;
+                    if (!crowded) from = spot;
+                }
+                if (from !== undefined) { zombie = z; break; }
+            }
+            if (zombie === undefined || from === undefined) {
+                check("found an idle zombie to walk up to", false);
+                break;
+            }
+            const zp = zombie.player;
+            teleport(human, from);
+            run(0.5);
+            check("the zombie idles while the player is out of its sight range", zombie.state === ZombieState.Idle, `${fmt(dist(zp.position, human.position))} units away`);
+
+            // Walk toward it until it is in sight range, then stand
+            let chasedAt: number | undefined;
+            const t0 = game.now;
+            for (let i = 0; i < 100 && chasedAt === undefined; i++) {
+                const d = dist(zp.position, human.position);
+                drive(human, d > Z.sightRange - 6 ? Math.atan2(zp.position.y - human.position.y, zp.position.x - human.position.x) : undefined);
+                run(0.1);
+                if (zombie.state === ZombieState.Chase && zombie.target === human) chasedAt = game.now;
+            }
+            const sightDistance = dist(zp.position, human.position);
+            check("it chases the player once in sight", chasedAt !== undefined, `chase began ${fmt(((chasedAt ?? NaN) - t0) / 1000)} s after the walk began, ${fmt(sightDistance)} units apart`);
+            drive(human, undefined);
+            let hitAt: number | undefined;
+            for (let i = 0; i < 80 && hitAt === undefined; i++) {
+                run(0.1);
+                if (record.damage.some(d => d.player === human && d.source === zp)) hitAt = game.now;
+            }
+            check("and hits them", hitAt !== undefined, `first hit ${fmt(((hitAt ?? NaN) - (chasedAt ?? 0)) / 1000)} s after the chase began`);
+
+            // Break line of sight and leave: far away, behind the buildings
+            let away: Vector | undefined;
+            for (let i = 0; i < 400 && away === undefined; i++) {
+                const spot = Vec(150 + Math.random() * 724, 150 + Math.random() * 724);
+                if (!openGround(nav, spot.x, spot.y, Layer.Ground)) continue;
+                if ([...brain.zombies.values()].every(z => dist(z.player.position, spot) > 60)) away = spot;
+            }
+            teleport(human, away as Vector);
+            human.health = 100;
+            const lostAt = game.now;
+            let endedAt: number | undefined;
+            for (let i = 0; i < 200 && endedAt === undefined; i++) {
+                run(0.1);
+                if (zombie.state !== ZombieState.Chase) endedAt = game.now;
+            }
+            const after = ((endedAt ?? NaN) - Math.max(lostAt, zombie.lastSeenAt)) / 1000;
+            check(`the chase ends about ${Z.loseSightAfter} s after losing sight`, endedAt !== undefined && Math.abs(after - Z.loseSightAfter) <= 0.5,
+                `ended ${fmt(after, 2)} s after the last sighting`);
+            const lastSeen = Vec(zombie.lastSeen.x, zombie.lastSeen.y);
+            let idleAt: number | undefined;
+            for (let i = 0; i < 150 && idleAt === undefined; i++) {
+                run(0.1);
+                if (zombie.state === ZombieState.Idle) idleAt = game.now;
+            }
+            // Where it was last seen, or the nearest place a body fits if that was against a wall
+            const goal = nav.nearestWalkable({ x: lastSeen.x, y: lastSeen.y, layer: zombie.lastSeen.layer }) ?? zombie.lastSeen;
+            check("it walks to where it last saw the player, then idles there",
+                idleAt !== undefined && dist(zombie.anchor, goal) <= Tuning.ai.arriveDistance + 1.5,
+                `idle ${fmt(((idleAt ?? NaN) - (endedAt ?? 0)) / 1000)} s later, ${fmt(dist(zombie.anchor, goal))} units from the walkable point nearest the last sighting (${fmt(dist(zombie.anchor, lastSeen))} from the sighting itself)`);
+            endGame(game);
+            break;
+        }
+
+        // ============================================================== 4. noise
+        case "noise": {
+            const game = newGame(41);
+            const brain = brainOf(game);
+            const record = listen(game);
+            const shooter = addRealPlayer(game, "shooter");
+            run(3);
+            const nav = brain.navigation;
+            const Z = Tuning.zombies;
+            const zs = [...brain.zombies.values()];
+
+            // A place on a street where no zombie can see the shooter, with many within earshot
+            let spot: Vector | undefined;
+            let bestCount = -1;
+            for (let i = 0; i < 600; i++) {
+                const street = brain.places.streets[i % brain.places.streets.length];
+                const c = Vec(street.min.x + Math.random() * (street.max.x - street.min.x), street.min.y + Math.random() * (street.max.y - street.min.y));
+                if (!openGround(nav, c.x, c.y, Layer.Ground)) continue;
+                const here = { x: c.x, y: c.y, layer: Layer.Ground };
+                if (zs.some(z => dist(z.player.position, c) < Z.sightRange + 8 && nav.hasLineOfSight({ x: z.player.position.x, y: z.player.position.y, layer: z.player.layer }, here))) continue;
+                if (zs.some(z => dist(z.player.position, c) < 15)) continue;
+                const n = zs.filter(z => z.player.layer !== Layer.Basement && dist(z.player.position, c) <= Z.noiseRange).length;
+                if (n > bestCount) { bestCount = n; spot = c; }
+            }
+            if (spot === undefined) { check("found a place to shoot from", false); break; }
+            teleport(shooter, spot);
+            // Kept alive to watch the zombies arrive
+            record.protect.add(shooter);
+            shooter.inventory.addOrReplaceWeapon(0, "ak47");
+            const gun = shooter.inventory.getWeapon(0) as unknown as { ammo: number };
+            gun.ammo = 30;
+            shooter.inventory.setActiveWeaponIndex(0);
+            run(1);
+            check("nobody is chasing the shooter before the shot", zs.every(z => z.state === ZombieState.Idle), `${zs.filter(z => z.state !== ZombieState.Idle).length} not idle`);
+
+            const near = zs.filter(z => z.state === ZombieState.Idle && dist(z.player.position, spot as Vector) <= Z.noiseRange
+                && (z.player.layer === Layer.Basement) === (shooter.layer === Layer.Basement));
+            const far = zs.filter(z => !near.includes(z));
+            const startDist = new Map(near.map(z => [z, dist(z.player.position, spot as Vector)]));
+            const emotesBefore = record.emotes.length;
+            const shotAt = game.now;
+            drive(shooter, undefined, true, 0);
+            run(0.03);
+            drive(shooter, undefined, false, 0);
+            run(0.3);
+            const shotsFired = 30 - gun.ammo;
+            const arrival = new Map<typeof zs[number], number>();
+            const reactedFar = new Set<typeof zs[number]>();
+            const emoted = new Map<PlayerT, number>();
+            for (let i = 0; i < 150; i++) {
+                run(0.1);
+                for (const z of near) {
+                    if (!arrival.has(z) && dist(z.player.position, spot) <= 8) arrival.set(z, (game.now - shotAt) / 1000);
+                }
+                for (const z of far) if (z.state === ZombieState.Investigate) reactedFar.add(z);
+            }
+            for (const e of record.emotes.slice(emotesBefore)) if (!emoted.has(e.player)) emoted.set(e.player, (e.at - shotAt) / 1000);
+            check("one shot was fired", shotsFired === 1, `${shotsFired}`);
+            check(`every idle zombie within ${Z.noiseRange} units showed the emote at once`, near.length > 0 && near.every(z => (emoted.get(z.player) ?? 99) <= 0.15),
+                `${near.filter(z => emoted.has(z.player)).length} of ${near.length}`);
+            check("each showed it once", near.every(z => record.emotes.slice(emotesBefore).filter(e => e.player === z.player).length === 1));
+            check(`all of them reached the shooter within ${Z.noiseMemory} s`, near.every(z => (arrival.get(z) ?? 99) <= Z.noiseMemory),
+                `${arrival.size} of ${near.length} arrived`);
+            check("none beyond earshot reacted", reactedFar.size === 0 && far.every(z => !emoted.has(z.player)), `${reactedFar.size} reacted`);
+            console.log("    zombie  distance  emote s  arrived s");
+            for (const z of [...near].sort((a, b) => (startDist.get(a) ?? 0) - (startDist.get(b) ?? 0))) {
+                console.log(`    ${String(z.player.id).padStart(6)}  ${fmt(startDist.get(z) ?? 0).padStart(8)}  ${fmt(emoted.get(z.player) ?? NaN, 2).padStart(7)}  ${arrival.has(z) ? fmt(arrival.get(z) ?? 0).padStart(9) : "      not"}`);
+            }
+            endGame(game);
+            break;
+        }
+
+        // ============================================================== doors
+        case "doors": {
+            const game = newGame(61);
+            const brain = brainOf(game);
+            const record = listen(game);
+            const doorHits: Array<{ zombie: PlayerT, door: unknown }> = [];
+            game.pluginManager.loadPlugin(class DoorWatch extends GamePlugin {
+                protected initListeners(): void {
+                    this.on("obstacle_did_interact", ({ obstacle, player }) => {
+                        if (player?.isZombie && obstacle.isDoor) doorHits.push({ zombie: player, door: obstacle });
+                    });
+                }
+            });
+            const shooter = addRealPlayer(game, "shooter");
+            run(3);
+            const nav = brain.navigation;
+            const zs = [...brain.zombies.values()];
+            // A zombie inside a building with its doors shut, and a place outside it within
+            // earshot that it cannot see or walk straight to
+            let chosen: typeof zs[number] | undefined;
+            let spot: Vector | undefined;
+            for (const z of zs) {
+                const zp = z.player;
+                const place = brain.places.placeAt(zp.position.x, zp.position.y, zp.layer);
+                if (place === undefined || zp.layer !== Layer.Ground) continue;
+                const doors = [...place.building.interactableObstacles].filter(o => o.isDoor);
+                if (doors.length === 0 || doors.some(d => d.door?.isOpen)) continue;
+                for (let i = 0; i < 300 && spot === undefined; i++) {
+                    const a = Math.random() * Math.PI * 2;
+                    const r = 25 + Math.random() * 25;
+                    const c = Vec(zp.position.x + Math.cos(a) * r, zp.position.y + Math.sin(a) * r);
+                    if (!openGround(nav, c.x, c.y, Layer.Ground) || brain.places.placeAt(c.x, c.y, Layer.Ground) !== undefined) continue;
+                    const here = { x: c.x, y: c.y, layer: Layer.Ground };
+                    if (zs.some(o => dist(o.player.position, c) < Tuning.zombies.sightRange + 8 && nav.hasLineOfSight({ x: o.player.position.x, y: o.player.position.y, layer: o.player.layer }, here))) continue;
+                    spot = c;
+                }
+                if (spot !== undefined) { chosen = z; break; }
+            }
+            if (chosen === undefined || spot === undefined) { check("found a zombie behind closed doors", false); break; }
+            teleport(shooter, spot);
+            record.protect.add(shooter);
+            shooter.inventory.addOrReplaceWeapon(0, "ak47");
+            (shooter.inventory.getWeapon(0) as unknown as { ammo: number }).ammo = 30;
+            shooter.inventory.setActiveWeaponIndex(0);
+            run(1);
+            const from = dist(chosen.player.position, spot);
+            drive(shooter, undefined, true, 0);
+            run(0.03);
+            drive(shooter, undefined, false, 0);
+            const shotAt = game.now;
+            let arrived: number | undefined;
+            for (let i = 0; i < 150 && arrived === undefined; i++) {
+                run(0.1);
+                if (dist(chosen.player.position, spot) <= 8) arrived = (game.now - shotAt) / 1000;
+            }
+            const hit = doorHits.some(h => h.zombie === chosen.player);
+            check("it hit a door open on its way", hit, `${doorHits.filter(h => h.zombie === chosen.player).length} door hits`);
+            check(`and reached the shooter within ${Tuning.zombies.noiseMemory} s`, arrived !== undefined && arrived <= Tuning.zombies.noiseMemory,
+                `${fmt(from)} units away in a straight line, arrived after ${fmt(arrived ?? NaN)} s`);
+            endGame(game);
+            break;
+        }
+
+        // ============================================================== trickle and zone
+        case "zone": {
+            const game = newGame(51);
+            const brain = brainOf(game);
+            const record = listen(game);
+            const humans = [addRealPlayer(game, "one"), addRealPlayer(game, "two")];
+            for (const h of humans) record.protect.add(h);
+            const T = Tuning.zombies.trickle;
+            const known = new Set<PlayerT>();
+            const arrivals: Array<{ near: number, seen: boolean }> = [];
+            let most = 0;
+            run(0.1);
+            for (const z of game.livingZombies) known.add(z);
+            for (let i = 0; i < 600; i++) {
+                run(0.1);
+                for (const z of game.livingZombies) {
+                    if (known.has(z)) continue;
+                    known.add(z);
+                    if (game.startedTime === Number.MAX_VALUE) continue;
+                    const nav = brain.navigation;
+                    const near = Math.min(...humans.map(h => dist(h.position, z.position)));
+                    const seen = humans.some(h => nav.hasLineOfSight({ x: h.position.x, y: h.position.y, layer: h.layer }, { x: z.position.x, y: z.position.y, layer: z.layer }));
+                    arrivals.push({ near, seen });
+                }
+                most = Math.max(most, game.livingZombies.size);
+            }
+            const started = game.startedTime !== Number.MAX_VALUE;
+            check("the match started", started);
+
+            const expected = Math.min(Math.floor((60 - 3 - T.startAfter) / T.interval) * T.perWave, Tuning.zombies.maxAlive - Tuning.zombies.initialCount);
+            check(`zombies walked in from the edge after ${T.startAfter} s, one wave every ${T.interval} s`, arrivals.length >= expected - 2 && arrivals.length <= expected + 2,
+                `${arrivals.length} arrived, about ${expected} expected`);
+            check(`each at least ${T.minDistance} units from every real player and out of their sight`,
+                arrivals.every(a => a.near >= T.minDistance && !a.seen), `closest ${fmt(Math.min(...arrivals.map(a => a.near)))} units, ${arrivals.filter(a => a.seen).length} in sight`);
+            check(`never more than ${Tuning.zombies.maxAlive} alive`, most <= Tuning.zombies.maxAlive, `at most ${most}`);
+
+            const gas = game.gas;
+            const inZone = (x: number, y: number): boolean => Math.hypot(x - gas.newPosition.x, y - gas.newPosition.y) <= gas.newRadius + 2;
+            const zs = [...brain.zombies.values()];
+            const idle = zs.filter(z => z.state === ZombieState.Idle);
+            const anchored = idle.filter(z => inZone(z.anchor.x, z.anchor.y)).length;
+            if (process.env.AI_DEBUG) for (const z of idle) if (!inZone(z.anchor.x, z.anchor.y)) console.log(`    debug at ${fmt(z.player.position.x)},${fmt(z.player.position.y)} L${z.player.layer} anchor ${fmt(z.anchor.x)},${fmt(z.anchor.y)} L${z.anchor.layer} travelling ${z.travelling} goal ${z.goal ? `${fmt(z.goal.x)},${fmt(z.goal.y)}` : "-"} giveup ${z.follower.lastGiveUp} since ${fmt((game.now - z.stateSince) / 1000)}`);
+            const inside = zs.filter(z => inZone(z.player.position.x, z.player.position.y)).length;
+            check("idle zombies took anchors inside the next safe zone", anchored >= idle.length * 0.95,
+                `${anchored} of ${idle.length} idle, zone radius ${fmt(gas.newRadius)}`);
+            check("and most of them are inside it by now", inside >= zs.length * 0.7, `${inside} of ${zs.length} inside`);
             endGame(game);
             break;
         }
