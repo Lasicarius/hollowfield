@@ -88,7 +88,7 @@ const CHECKS: readonly CheckSpec[] = [
     { name: "blocker", what: "a bot holding a loaded gun punches through a crate in its way without flipping weapons; one that takes no damage is given up, an explosive one never punched" },
     {
         name: "sight",
-        what: "a bot outside a building notices someone inside only up close, or after being hit by them",
+        what: "a bot outside a building notices someone inside only up close, or after being hit by them; in the open, or for a zombie, distance alone counts",
         tuning: { match: { targetParticipants: 1 }, zombies: { initialCount: 0 } }
     },
     {
@@ -1181,7 +1181,7 @@ async function child(): Promise<void> {
 
         // ============================================================== sight into buildings
         case "sight": {
-            const { spawnBot } = await import("../../server/src/ai/participants");
+            const { spawnBot, spawnZombie } = await import("../../server/src/ai/participants");
             const game = newGame(104);
             const brain = brainOf(game);
             const human = addRealPlayer(game, "inside");
@@ -1225,7 +1225,32 @@ async function child(): Promise<void> {
             bot.hitBy(human, game.now);
             const seenAfterHit = look(far.outside, far.inside);
             check("far again, but they have just hit the bot: noticed", seenAfterHit);
-            // Both in the open, far: noticed as before
+            run(Tuning.bots.hitMemory + 0.5);
+            // Both in the open, as far apart: noticed (the rule is about roofs, not distance)
+            let open: Vector | undefined;
+            for (let i = 0; i < 4000 && open === undefined; i++) {
+                const a = Math.random() * Math.PI * 2;
+                const r = Tuning.bots.sightIntoBuildings + 5 + Math.random() * 20;
+                const o = Vec(far.outside.x + Math.cos(a) * r, far.outside.y + Math.sin(a) * r);
+                if (!openGround(nav, o.x, o.y, Layer.Ground) || places.placeAt(o.x, o.y, Layer.Ground) !== undefined) continue;
+                if (nav.hasLineOfSight(pt(far.outside), pt(o))) open = o;
+            }
+            const seenOpen = open !== undefined && look(far.outside, open);
+            check(`both in the open, ${open === undefined ? "no spot found" : `${fmt(dist(far.outside, open))} units apart`}: noticed`, seenOpen);
+            // A zombie outside looks into the building as before: the rule is for bots only
+            const zfar = find(Tuning.bots.sightIntoBuildings + 2, Tuning.zombies.sightRange - 2);
+            const z = zfar === undefined ? undefined : quiet(() => spawnZombie(game, { position: zfar.outside, layer: Layer.Ground }));
+            if (zfar === undefined || z === undefined) {
+                check("a zombie outside a building, someone inside beyond the bots' limit: noticed", false, "no spot found");
+            } else {
+                const zombie = brain.adoptZombie(z);
+                teleport(b, Vec(far.outside.x + 200 < 900 ? far.outside.x + 200 : far.outside.x - 200, far.outside.y));
+                teleport(z, zfar.outside);
+                teleport(human, zfar.inside);
+                zombie.decide(game.now);
+                check(`a zombie outside a building, someone inside ${fmt(dist(zfar.outside, zfar.inside))} units away: noticed (the rule is for bots)`,
+                    zombie.target === human && brain.canSee(z, human), `target ${zombie.target?.name ?? "none"}`);
+            }
             endGame(game);
             break;
         }
