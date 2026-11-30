@@ -63,7 +63,12 @@ export enum DisconnectCode {
     /** The match finished normally. */
     GameEnded = 4010,
     /** The match was shut down by the server (map switch, restart). */
-    GameKilled = 4011
+    GameKilled = 4011,
+    /**
+     * The client sent more than the server accepts on the game socket: a frame
+     * too large, too many packets in one frame, or too many frames a second.
+     */
+    TooMuchTraffic = 4020
 }
 
 /** Close codes that mean "this client build cannot play until it updates". */

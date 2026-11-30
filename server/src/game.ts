@@ -56,13 +56,31 @@ import { Cache, getAllLoots, getSpawnableLoots, ItemRegistry } from "./utils/loo
 import { cleanUsername, modeFromMap } from "./utils/misc";
 import { verifyPlayerToken, versionInfo } from "./utils/net";
 import { MapIndicator } from "./objects/mapIndicator";
+import { randomBytes } from "node:crypto";
 
 /** How far from a living team-mate a player joining a team starts, in units, on maps with the edge spawn. */
 const TEAM_SPAWN_MIN_DISTANCE = 6;
 const TEAM_SPAWN_MAX_DISTANCE = 12;
 
+/**
+ * Most packets the game reads from one WebSocket frame. The client sends one
+ * packet per frame; a frame with more than this closes the connection, so that
+ * one client cannot make the game decode an unbounded amount in one go.
+ */
+export const maxPacketsPerFrame = 4;
+
+/** Text a player sees when the game closes their connection for sending too much */
+export const tooMuchTrafficReason = "Disconnected: your game sent more data than the server accepts.";
+
 export class Game implements GameData {
     public readonly id: number;
+
+    /**
+     * Identifies this match in the match log and analytics: 12 random URL-safe
+     * characters, so that it differs across matches in the same slot and across
+     * server restarts. Never sent to clients.
+     */
+    readonly matchId = randomBytes(9).toString("base64url");
 
     readonly map: GameMap;
     readonly gas: Gas;
@@ -502,7 +520,7 @@ export class Game implements GameData {
         if (this.map.mapDef.ai !== undefined) this.pluginManager.loadPlugin(AiPlugin);
 
         this.pluginManager.emit("game_created", this);
-        this.log(`Created in ${Date.now() - this._start} ms`);
+        this.log(`Created in ${Date.now() - this._start} ms (match ${this.matchId})`);
 
         // Start the tick loop
         this.tick();
@@ -521,12 +539,18 @@ export class Game implements GameData {
     }
 
     onMessage(player: Player | undefined, message: ArrayBuffer): void {
-        if (!player) return;
+        if (!player || player.disconnected) return;
 
         const packetStream = new PacketStream(new SuroiByteStream(message));
-        while (true) {
+        for (let count = 1; ; count++) {
             const packet = packetStream.deserialize();
             if (packet === undefined) break;
+
+            if (count > maxPacketsPerFrame) {
+                this.warn(`"${player.name}" sent more than ${maxPacketsPerFrame} packets in one frame; closing the connection`);
+                player.disconnect(tooMuchTrafficReason, DisconnectCode.TooMuchTraffic);
+                return;
+            }
 
             switch (packet.type) {
                 case PacketType.Join:

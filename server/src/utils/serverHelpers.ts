@@ -3,6 +3,7 @@ import { Cron } from "croner";
 import { existsSync, readFileSync, writeFileSync } from "node:fs";
 import { Numeric } from "@common/utils/math";
 import { PunishmentMessage } from "@common/typings";
+import type { AnalyticsEvent } from "../analytics";
 import { Config } from "./config";
 
 export function serverLog(...message: unknown[]): void {
@@ -111,34 +112,73 @@ export function parseRole(searchParams: URLSearchParams): { readonly role?: stri
     return { role, isDev, nameColor };
 }
 
+/**
+ * Counts something per address: `max` is how many are allowed, so the
+ * `max + 1`-th is limited. With a `resetInterval` (ms) every count goes back to
+ * zero at that interval (a fixed window, not a sliding one); without one, the
+ * caller counts up and down (for example open sockets).
+ *
+ * Addresses are kept in memory only, and dropped when their count is back at zero.
+ */
 export class RateLimiter {
-    private _ipMap: Record<string, number> = {};
+    private readonly _ipMap = new Map<string, number>();
 
     constructor(readonly max: number, readonly resetInterval?: number) {
         if (resetInterval) {
-            setInterval(() => this._ipMap = {}, resetInterval);
+            setInterval(() => this._ipMap.clear(), resetInterval).unref?.();
         }
     }
 
     increment(ip?: string): void {
         if (!ip) return;
-        this._ipMap[ip] = (this._ipMap[ip] ?? 0) + 1;
+        this._ipMap.set(ip, (this._ipMap.get(ip) ?? 0) + 1);
     }
 
     decrement(ip?: string): void {
         if (!ip) return;
-        const val = this._ipMap[ip] = (this._ipMap[ip] ?? 1) - 1;
-        if (val < 0) {
-            console.warn("Warning: Value in rate limiter dropped below 0, desync likely");
-        }
+        const val = (this._ipMap.get(ip) ?? 0) - 1;
+        if (val > 0) this._ipMap.set(ip, val);
+        else this._ipMap.delete(ip);
     }
 
+    /** Whether the address has already used all `max` it is allowed */
     isLimited(ip?: string): boolean {
-        return !!ip && this._ipMap[ip] > this.max;
+        return !!ip && (this._ipMap.get(ip) ?? 0) >= this.max;
     }
 
     reset(): void {
-        this._ipMap = {};
+        this._ipMap.clear();
+    }
+}
+
+/**
+ * A worker's message to the primary carrying one analytics event. The `type`
+ * tells it apart from the game's status reports, which have no `type`, so an
+ * event is never merged into a game's status.
+ */
+export interface WorkerEventMessage {
+    readonly type: "analytics"
+    readonly event: AnalyticsEvent
+    /** When it happened, in ms since 1970, by the worker's clock */
+    readonly at: number
+}
+
+export function isWorkerEvent(message: unknown): message is WorkerEventMessage {
+    return typeof message === "object"
+        && message !== null
+        && (message as { type?: unknown }).type === "analytics"
+        && typeof (message as { event?: unknown }).event === "object";
+}
+
+/**
+ * Sends an analytics event from a game process to the primary, which alone
+ * writes them. Does nothing outside a game process. Never throws.
+ */
+export function sendWorkerEvent(event: AnalyticsEvent, at: number): void {
+    try {
+        process.send?.({ type: "analytics", event, at } satisfies WorkerEventMessage);
+    } catch {
+        // The primary is gone or shutting down: the event is lost, the match goes on
     }
 }
 

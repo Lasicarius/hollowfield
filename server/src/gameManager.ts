@@ -1,14 +1,16 @@
 import { TeamMode } from "@common/constants";
+import { DisconnectCode } from "@common/handshake";
 import { ModeName } from "@common/definitions/modes";
 import { pickRandomInArray } from "@common/utils/random";
 import Cluster, { type Worker } from "node:cluster";
-import { Game } from "./game";
+import type { AnalyticsEvent } from "./analytics";
+import { Game, tooMuchTrafficReason } from "./game";
 import { PlayerSocketData } from "./objects/player";
 import { resetTeams } from "./server";
 import { Config } from "./utils/config";
 import { modeFromMap } from "./utils/misc";
 import { isOriginAllowed } from "./utils/net";
-import { getIP, getPunishment, parseRole, RateLimiter, serverLog, serverWarn, StaticOrSwitched, Switcher } from "./utils/serverHelpers";
+import { getIP, getPunishment, isWorkerEvent, parseRole, RateLimiter, serverLog, serverWarn, StaticOrSwitched, Switcher } from "./utils/serverHelpers";
 
 export enum WorkerMessages {
     /** No longer sent: each game's mode now travels with `NewGame`. Kept so the numbers below do not move. */
@@ -61,6 +63,19 @@ export interface WorkerReport extends GameData {
     teamMode: TeamMode
 }
 
+/** The keys of a worker's status report; anything else in a message is never merged into a game's status */
+const reportKeys = ["aliveCount", "realPlayerCount", "allowJoin", "over", "startedTime", "teamMode"] as const;
+
+/** The status-report part of a message from a worker, without any other key */
+function statusReport(message: unknown): Partial<WorkerReport> {
+    const report: Partial<Record<keyof WorkerReport, unknown>> = {};
+    if (typeof message !== "object" || message === null) return report as Partial<WorkerReport>;
+    for (const key of reportKeys) {
+        if (key in message) report[key] = (message as Record<string, unknown>)[key];
+    }
+    return report as Partial<WorkerReport>;
+}
+
 /** Tells the primary which team mode a worker's new game was built in, so it can check it got what it asked for. */
 function reportTeamMode(game: Game): void {
     process.send?.({ teamMode: game.teamMode } satisfies Partial<WorkerReport>);
@@ -87,6 +102,29 @@ const creationTimeoutMs = 30000;
  * Long enough for a player who was just given the game to connect to it.
  */
 export const idleSlotReuseMs = 15000;
+
+/**
+ * Largest frame a game socket may send, in bytes. The client writes every
+ * packet into a 1024-byte buffer and sends one packet per frame; the largest it
+ * sends is its join packet, about 115 bytes with every field at its longest.
+ * A larger frame closes the socket with `DisconnectCode.TooMuchTraffic`.
+ */
+export const maxFrameBytes = 1024;
+
+/** Frames above this size are refused by Bun before they reach the game (a backstop for `maxFrameBytes`) */
+const hardMaxFrameBytes = 16 * 1024;
+
+/**
+ * Frames per second one game socket may send on average. The client sends at
+ * most one input per server update (40 a second) plus the odd other packet.
+ */
+export const framesPerSecond = 80;
+
+/**
+ * Frames a game socket may send at once above the average: room for a client
+ * that catches up after its connection stalled (four seconds of inputs).
+ */
+export const frameBurst = 160;
 
 export class GameContainer {
     readonly worker: Worker;
@@ -147,7 +185,19 @@ export class GameContainer {
             teamMode,
             map: gameManager.map.current,
             mapScaleRange: gameManager.mapScaleRange
-        }).on("message", (data: Partial<WorkerReport>): void => {
+        }).on("message", (message: unknown): void => {
+            // An analytics event is handed to the primary's store, never merged
+            // into the game's status
+            if (isWorkerEvent(message)) {
+                try {
+                    gameManager.onEvent?.(message.event, message.at);
+                } catch (e) {
+                    serverWarn(`Game ${id}: an analytics event could not be recorded:`, e);
+                }
+                return;
+            }
+
+            const data = statusReport(message);
             this._data = { ...this._data, ...data };
             if (this._data.realPlayerCount > 0) this.lastBusy = Date.now();
 
@@ -237,6 +287,13 @@ export class GameContainer {
 
 export class GameManager {
     readonly games: Array<GameContainer | undefined> = [];
+
+    /**
+     * Receives the analytics events game processes send (`match_start`,
+     * `match_end`), with the time they happened. Set by the primary when
+     * analytics are on; events are dropped otherwise.
+     */
+    onEvent?: (event: AnalyticsEvent, at: number) => void;
 
     /**
      * The game being built for each team mode, if any. Kept per mode: a caller
@@ -502,6 +559,50 @@ if (!Cluster.isPrimary) {
         game.log(`RAM usage: ${Math.round(memoryUsage / 1024 / 1024 * 100) / 100} MB`);
     }, 60000);
 
+    /**
+     * What one game socket carries besides the player: its budget of frames
+     * (see `framesPerSecond`), and whether it is already being closed for
+     * sending too much.
+     */
+    interface GameSocketData extends PlayerSocketData {
+        frameBudget: number
+        frameBudgetAt: number
+        closing: boolean
+    }
+
+    /** Closes a game socket that sent more than the limits allow, with a reason a player can read. */
+    const closeForTraffic = (socket: Bun.ServerWebSocket<GameSocketData>, what: string): void => {
+        const data = socket.data;
+        if (data.closing) return;
+        data.closing = true;
+        const { player } = data;
+        game.warn(`${player ? `"${player.name}"` : "A connection"} ${what}; closing the connection`);
+        if (player) {
+            player.disconnect(tooMuchTrafficReason, DisconnectCode.TooMuchTraffic);
+        } else {
+            try {
+                socket.close(DisconnectCode.TooMuchTraffic, tooMuchTrafficReason);
+            } catch { /* already closed */ }
+        }
+    };
+
+    /**
+     * Refusals because of the per-address limits are logged without the
+     * address, and at most once a minute per limit, with the number refused.
+     */
+    const refusals = { sockets: 0, joins: 0, loggedAt: 0 };
+    const noteRefusal = (kind: "sockets" | "joins"): void => {
+        refusals[kind]++;
+        const now = Date.now();
+        if (now - refusals.loggedAt < 60000) return;
+        game.warn(
+            `Refused connections from one address over its limit: ${refusals.sockets} for open sockets,`,
+            `${refusals.joins} for join attempts (since the last report)`
+        );
+        refusals.sockets = refusals.joins = 0;
+        refusals.loggedAt = now;
+    };
+
     const { maxSimultaneousConnections, maxJoinAttempts } = Config;
     const simultaneousConnections = maxSimultaneousConnections
         ? new RateLimiter(maxSimultaneousConnections)
@@ -527,12 +628,12 @@ if (!Cluster.isPrimary) {
                 const searchParams = new URLSearchParams(req.url.slice(req.url.indexOf("?")));
 
                 if (simultaneousConnections?.isLimited(ip)) {
-                    game.warn(ip, "exceeded maximum simultaneous connections");
-                    return new Response("403 Forbidden");
+                    noteRefusal("sockets");
+                    return new Response("Too many connections from your address", { status: 429 });
                 }
                 if (joinAttempts?.isLimited(ip)) {
-                    game.warn(ip, "exceeded maximum join attempts");
-                    return new Response("403 Forbidden");
+                    noteRefusal("joins");
+                    return new Response("Too many join attempts from your address", { status: 429 });
                 }
                 joinAttempts?.increment(ip);
 
@@ -559,7 +660,7 @@ if (!Cluster.isPrimary) {
                 }
 
                 const { role, isDev, nameColor } = parseRole(searchParams);
-                const socketData = {
+                const socketData: GameSocketData = {
                     ip,
                     teamID,
                     autoFill: Boolean(searchParams.get("autoFill")),
@@ -568,34 +669,70 @@ if (!Cluster.isPrimary) {
                     isDev,
                     nameColor,
                     lobbyClearing: searchParams.get("lobbyClearing") === "true",
-                    weaponPreset: searchParams.get("weaponPreset") ?? ""
-                } satisfies PlayerSocketData;
+                    weaponPreset: searchParams.get("weaponPreset") ?? "",
+                    frameBudget: frameBurst,
+                    frameBudgetAt: Date.now(),
+                    closing: false
+                };
                 if (places) placeTaken.set(socketData, places);
-                if (!res.upgrade(req, { data: socketData }) && places) {
-                    places.admitted--;
-                    placeTaken.delete(socketData);
+
+                // The socket counts against its address from the moment the upgrade
+                // is accepted (a burst of upgrades cannot slip past the limit before
+                // any of them opens); `close` gives it back
+                simultaneousConnections?.increment(ip);
+                if (!res.upgrade(req, { data: socketData })) {
+                    simultaneousConnections?.decrement(ip);
+                    if (places) {
+                        places.admitted--;
+                        placeTaken.delete(socketData);
+                    }
+                    return new Response("Expected a WebSocket upgrade", { status: 426 });
                 }
             }
         },
         websocket: {
-            open(socket: Bun.ServerWebSocket<PlayerSocketData>) {
+            // Frames larger than this are dropped by Bun itself (the socket is
+            // closed); frames up to it are checked against `maxFrameBytes` below,
+            // which closes with a reason the player can read
+            maxPayloadLength: hardMaxFrameBytes,
+
+            open(socket: Bun.ServerWebSocket<GameSocketData>) {
                 const data = socket.data;
                 data.player = game.addPlayer(socket);
-                if (data.player === undefined) return;
-
-                simultaneousConnections?.increment(data.ip);
-                // data.player.sendGameOverPacket(false); // uncomment to test game over screen
+                // data.player?.sendGameOverPacket(false); // uncomment to test game over screen
             },
 
-            message(socket: Bun.ServerWebSocket<PlayerSocketData>, message: Buffer) {
+            message(socket: Bun.ServerWebSocket<GameSocketData>, message: Buffer | string) {
+                const data = socket.data;
+                if (data.closing) return;
+
+                if (typeof message === "string" || message.byteLength > maxFrameBytes) {
+                    closeForTraffic(socket, typeof message === "string" ? "sent a text frame" : `sent a frame of ${message.byteLength} bytes`);
+                    return;
+                }
+
+                // A budget of frames that refills at `framesPerSecond`, up to `frameBurst`
+                const now = Date.now();
+                data.frameBudget = Math.min(frameBurst, data.frameBudget + (now - data.frameBudgetAt) * framesPerSecond / 1000);
+                data.frameBudgetAt = now;
+                if (data.frameBudget < 1) {
+                    closeForTraffic(socket, `sent more than ${framesPerSecond} frames a second`);
+                    return;
+                }
+                data.frameBudget--;
+
                 try {
-                    game.onMessage(socket.data.player, message.buffer as ArrayBuffer);
+                    // Read exactly the frame, even if its buffer is shared with others
+                    const buffer = message.byteOffset === 0 && message.byteLength === message.buffer.byteLength
+                        ? message.buffer as ArrayBuffer
+                        : message.buffer.slice(message.byteOffset, message.byteOffset + message.byteLength) as ArrayBuffer;
+                    game.onMessage(data.player, buffer);
                 } catch (e) {
-                    console.warn("Error parsing message:", e);
+                    game.warn("Error parsing message:", e);
                 }
             },
 
-            close(socket: Bun.ServerWebSocket<PlayerSocketData>) {
+            close(socket: Bun.ServerWebSocket<GameSocketData>) {
                 const { player, ip } = socket.data;
 
                 const places = placeTaken.get(socket.data);
