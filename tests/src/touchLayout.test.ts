@@ -217,7 +217,7 @@ describe("menu footer on a phone", () => {
 // ---- The phone HUD table ----
 
 /** Phone sizes the client is looked at with, and the safe-area insets each has (left and right, top, bottom). */
-const PHONE_SIZES: Array<[string, number, number, Insets]> = [
+const PHONE_SIZES: [string, number, number, Insets][] = [
     ["iPhone Safari landscape, bars shown", 874, 295, { left: 62, right: 62, top: 0, bottom: 0 }],
     ["iPhone 17 landscape", 874, 402, { left: 62, right: 62, top: 20, bottom: 20 }],
     ["iPhone 12 to 16 landscape", 844, 390, { left: 47, right: 47, top: 12, bottom: 21 }],
