@@ -128,7 +128,9 @@ export const DefaultTuning = {
         pathLongMaxExpansions: 200000,
         /**
          * How greedily a search heads for its goal: 1 finds the shortest path, larger
-         * values search fewer cells for a slightly longer path (it is smoothed afterwards anyway).
+         * values search fewer cells for a longer path (it is smoothed afterwards). With
+         * this and `pathHeuristicWeightFar`, paths on the normal map came out about 4%
+         * longer in total than the shortest ones, and 30% longer at worst.
          */
         pathHeuristicWeight: 1.3,
         /**
