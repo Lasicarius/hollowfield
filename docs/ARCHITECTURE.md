@@ -601,7 +601,7 @@ cd tests && bun src/aiTest.ts                 # every check
 cd tests && bun src/aiTest.ts noise duels     # some of them
 ```
 
-A name the file does not know is skipped without a word: `bun src/aiTest.ts nosuch` runs nothing, prints `0 passed, 0 failed` and exits 0. Check the `==` header lines to see which checks ran.
+A name the file does not know is an error: `bun src/aiTest.ts nosuch` runs nothing, prints the unknown names and the list of valid ones, and exits with code 2.
 
 Besides the players themselves, the checks read a few fields kept for them: `BotAgent.task`, `BotAgent.enemy`, `BotAgent.hitting` (the obstacle it is punching at this decision), `BotAgent.swingsHeld`, `ZombieAgent.state`, `ZombieAgent.anchor`, `AiPlugin.claimCount` (containers claimed) and `AiPlugin.stats`.
 
