@@ -8,17 +8,27 @@
  * `Analytics.record(event)`; it never touches the database.
  *
  * Tables:
- *   events       every event as recorded (time, kind, id, platform, the other
- *                fields as JSON); deleted after the retention period by `prune`
+ *   events       the events as recorded (time, kind, id, platform, the other
+ *                fields as JSON): every match and invite event, but a session
+ *                start only when it is that id's first of the day (a session
+ *                without an id, or a repeat, is only counted in `daily`);
+ *                deleted after the retention period by `prune`
  *   players      one row per id: the UTC day and time it was first seen and the
  *                platform it was seen on then; ids first seen on a day older than
- *                the retention period are folded into `daily` by `prune` and
- *                deleted, so an id seen again after that counts as new again
+ *                the retention period are deleted by `prune`, so an id seen again
+ *                after that counts as new again
  *   player_days  one row per id and UTC day it was seen on, with the platform it
  *                was first seen on that day; days older than the retention period
- *                are folded into `daily` by `prune` and deleted
- *   daily        counters per UTC day, platform and metric
- *   meta         schema version, and the first day not yet folded
+ *                are deleted by `prune`
+ *   daily        counters per UTC day, platform and metric, kept up to date as
+ *                events are written, players, new players and day-1 returns
+ *                included, so a report never scans the tables above by day
+ *   meta         schema version, and the first day whose ids are still kept
+ *
+ * How much an id-carrying flood can store is bounded: at most
+ * `maxIdsPerDay` ids are counted as seen on one day and at most
+ * `maxNewIdsPerDay` of them may be new; further ids still count as sessions
+ * and matches, but add no rows and are counted as `ids_over_limit`.
  *
  * "Seen" means a session start or a match start with that id. Days are UTC
  * days, stored as whole days since 1970-01-01.
@@ -78,6 +88,8 @@ export interface DayFigures extends Figures {
     invitesJoined: number
     /** Malformed events dropped */
     dropped: number
+    /** Sightings of ids not counted as players because the day was over its limits */
+    idsOverLimit: number
     /** The same figures for each platform seen that day */
     platforms: Record<string, Figures>
 }
@@ -101,6 +113,7 @@ export interface StatsReport {
         invitesCreated: number
         invitesJoined: number
         dropped: number
+        idsOverLimit: number
         /** Day-1 return over the days whose next day is over */
         returnCohort: number
         returned: number
@@ -226,6 +239,26 @@ const busyTimeout = 10;
 const flushDelay = 1000;
 /** Most events kept in the queue while the database is locked; newer ones are lost */
 const maxQueue = 50_000;
+/** Rows deleted per statement when pruning, so no single write holds the database for long */
+const pruneBatch = 5_000;
+
+/** Limits on what one UTC day may add to the tables of ids (see the top of this file) */
+export interface AnalyticsLimits {
+    /** Ids counted as seen on one day */
+    maxIdsPerDay: number
+    /** Of those, ids seen for the first time ever */
+    maxNewIdsPerDay: number
+}
+
+/**
+ * The limits in use when `open` is given none: far above the players a day this
+ * game expects, and low enough that the tables of ids stay small whatever a
+ * client with many addresses sends (see docs/DEPLOY.md for the worst case).
+ */
+export const defaultAnalyticsLimits: Readonly<AnalyticsLimits> = {
+    maxIdsPerDay: 20_000,
+    maxNewIdsPerDay: 10_000
+};
 
 const schema = `
 CREATE TABLE IF NOT EXISTS events (
@@ -264,26 +297,56 @@ CREATE TABLE IF NOT EXISTS meta (
 INSERT OR IGNORE INTO meta (key, value) VALUES ('schema', 1), ('folded_before', 0);
 `;
 
+/**
+ * Schema 2 keeps the players, new players and day-1 returns of the days not yet
+ * pruned in `daily` as events are written. A database of schema 1 has them only
+ * in the tables of ids: they are counted from there once, when it is opened.
+ */
+const migrateToSchema2 = `
+INSERT INTO daily (day, platform, metric, n)
+    SELECT day, platform, 'players', COUNT(*) FROM player_days WHERE day >= ?1 GROUP BY day, platform
+    ON CONFLICT (day, platform, metric) DO UPDATE SET n = n + excluded.n;
+INSERT INTO daily (day, platform, metric, n)
+    SELECT first_day, platform, 'new_players', COUNT(*) FROM players WHERE first_day >= ?1 GROUP BY first_day, platform
+    ON CONFLICT (day, platform, metric) DO UPDATE SET n = n + excluded.n;
+INSERT INTO daily (day, platform, metric, n)
+    SELECT p.first_day, p.platform, 'returned', COUNT(*) FROM players p
+    JOIN player_days d ON d.day = p.first_day + 1 AND d.pid = p.pid
+    WHERE p.first_day >= ?1 GROUP BY p.first_day, p.platform
+    ON CONFLICT (day, platform, metric) DO UPDATE SET n = n + excluded.n;
+`;
+
 interface Statements {
     insertEvent: Statement
     count: Statement
-    seePlayer: Statement
-    seePlayerDay: Statement
+    dropZero: Statement
+    dayTotal: Statement
+    getPlayer: Statement
+    insertPlayer: Statement
+    updatePlayer: Statement
+    deletePlayer: Statement
+    getPlayerDay: Statement
+    insertPlayerDay: Statement
+    updatePlayerDay: Statement
     foldedBefore: Statement
     daily: Statement
-    playersByDay: Statement
-    newByDay: Statement
-    returnedByDay: Statement
     distinctPlayers: Statement
 }
+
+interface PlayerRow { first_day: number, first_at: number, platform: string }
+interface PlayerDayRow { first_at: number, platform: string }
 
 class Store {
     readonly db: Database;
     readonly inMemory: boolean;
     readonly statements: Statements;
     foldedBefore: number;
+    /** Changes whenever a row of `player_days` is added or deleted */
+    playerDaysVersion = 0;
+    /** The last distinct-players count, valid while `playerDaysVersion` is unchanged */
+    distinctCache?: { from: number, to: number, version: number, n: number };
 
-    constructor(path: string) {
+    constructor(path: string, readonly limits: AnalyticsLimits) {
         this.inMemory = path === ":memory:";
         if (!this.inMemory) mkdirSync(dirname(path), { recursive: true });
         this.db = new Database(path, { create: true });
@@ -301,36 +364,45 @@ class Store {
                     "INSERT INTO daily (day, platform, metric, n) VALUES (?, ?, ?, ?) "
                     + "ON CONFLICT (day, platform, metric) DO UPDATE SET n = n + excluded.n"
                 ),
-                seePlayer: db.prepare(
-                    "INSERT INTO players (pid, first_day, first_at, platform) VALUES (?, ?, ?, ?) "
-                    + "ON CONFLICT (pid) DO UPDATE SET first_day = excluded.first_day, first_at = excluded.first_at, platform = excluded.platform "
-                    + "WHERE excluded.first_at < players.first_at"
-                ),
-                seePlayerDay: db.prepare(
-                    "INSERT INTO player_days (day, pid, first_at, platform) VALUES (?, ?, ?, ?) "
-                    + "ON CONFLICT (day, pid) DO UPDATE SET first_at = excluded.first_at, platform = excluded.platform "
-                    + "WHERE excluded.first_at < player_days.first_at"
-                ),
+                dropZero: db.prepare("DELETE FROM daily WHERE day = ? AND platform = ? AND metric = ? AND n = 0"),
+                dayTotal: db.prepare("SELECT COALESCE(SUM(n), 0) AS n FROM daily WHERE day = ? AND metric = ?"),
+                getPlayer: db.prepare("SELECT first_day, first_at, platform FROM players WHERE pid = ?"),
+                insertPlayer: db.prepare("INSERT INTO players (pid, first_day, first_at, platform) VALUES (?, ?, ?, ?)"),
+                updatePlayer: db.prepare("UPDATE players SET first_day = ?, first_at = ?, platform = ? WHERE pid = ?"),
+                deletePlayer: db.prepare("DELETE FROM players WHERE pid = ?"),
+                getPlayerDay: db.prepare("SELECT first_at, platform FROM player_days WHERE day = ? AND pid = ?"),
+                insertPlayerDay: db.prepare("INSERT INTO player_days (day, pid, first_at, platform) VALUES (?, ?, ?, ?)"),
+                updatePlayerDay: db.prepare("UPDATE player_days SET first_at = ?, platform = ? WHERE day = ? AND pid = ?"),
                 foldedBefore: db.prepare("SELECT value FROM meta WHERE key = 'folded_before'"),
                 daily: db.prepare("SELECT day, platform, metric, n FROM daily WHERE day BETWEEN ? AND ?"),
-                playersByDay: db.prepare(
-                    "SELECT day, platform, COUNT(*) AS n FROM player_days WHERE day BETWEEN ? AND ? GROUP BY day, platform"
-                ),
-                newByDay: db.prepare(
-                    "SELECT first_day AS day, platform, COUNT(*) AS n FROM players WHERE first_day BETWEEN ? AND ? GROUP BY first_day, platform"
-                ),
-                returnedByDay: db.prepare(
-                    "SELECT p.first_day AS day, p.platform AS platform, COUNT(*) AS n FROM players p "
-                    + "JOIN player_days d ON d.day = p.first_day + 1 AND d.pid = p.pid "
-                    + "WHERE p.first_day BETWEEN ? AND ? GROUP BY p.first_day, p.platform"
-                ),
                 distinctPlayers: db.prepare("SELECT COUNT(DISTINCT pid) AS n FROM player_days WHERE day BETWEEN ? AND ?")
             };
             this.foldedBefore = (this.statements.foldedBefore.get() as { value: number }).value;
+
+            const version = (db.prepare("SELECT value FROM meta WHERE key = 'schema'").get() as { value: number }).value;
+            if (version < 2) {
+                db.transaction(() => {
+                    for (const statement of migrateToSchema2.split(";").map(text => text.trim()).filter(text => text !== "")) {
+                        db.prepare(statement).run(this.foldedBefore);
+                    }
+                    db.prepare("UPDATE meta SET value = 2 WHERE key = 'schema'").run();
+                })();
+            }
         } catch (e) {
             this.db.close();
             throw e;
         }
+    }
+
+    /** Adds `n` to a daily counter; a counter brought back to zero is removed */
+    add(day: number, platform: string, metric: string, n: number): void {
+        this.statements.count.run(day, platform, metric, n);
+        if (n < 0) this.statements.dropZero.run(day, platform, metric);
+    }
+
+    /** A daily counter summed over every platform */
+    dayTotal(day: number, metric: string): number {
+        return (this.statements.dayTotal.get(day, metric) as { n: number }).n;
     }
 
     close(): void {
@@ -342,6 +414,10 @@ class Store {
 // ---------------------------------------------------------------------------- module state
 
 let store: Store | undefined;
+/** The limits the next store opened uses */
+let limits: AnalyticsLimits = { ...defaultAnalyticsLimits };
+/** The last UTC day on which ids over the daily limit were reported in the log */
+let overLimitLoggedDay = -1;
 /** Checked events waiting to be written; an entry without an event counts one dropped */
 let queue: Array<{ at: number, event?: CleanEvent }> = [];
 let flushTimer: ReturnType<typeof setTimeout> | undefined;
@@ -359,14 +435,14 @@ function warnOnce(operation: string, error: unknown): void {
 function openStore(path: string | undefined): void {
     if (path !== undefined && path !== ":memory:") {
         try {
-            store = new Store(path);
+            store = new Store(path, limits);
             return;
         } catch (e) {
             serverWarn(`Analytics: the database ${path} could not be opened, counting in memory only:`, e instanceof Error ? e.message : e);
         }
     }
     try {
-        store = new Store(":memory:");
+        store = new Store(":memory:", limits);
     } catch (e) {
         store = undefined;
         warnOnce("opening an in-memory database", e);
@@ -440,10 +516,8 @@ function flush(): void {
 
 function writeEvent(s: Store, event: CleanEvent, at: number): void {
     const day = dayOf(at);
-    const { insertEvent, count, seePlayer, seePlayerDay } = s.statements;
-    const add = (metric: string, n = 1, platform = event.platform): void => { count.run(day, platform, metric, n); };
+    const add = (metric: string, n = 1, platform = event.platform): void => { s.add(day, platform, metric, n); };
 
-    insertEvent.run(at, event.kind, event.pid ?? null, event.platform, JSON.stringify(event.data));
     switch (event.kind) {
         case "session_start":
             add("sessions");
@@ -466,10 +540,80 @@ function writeEvent(s: Store, event: CleanEvent, at: number): void {
             break;
     }
 
+    // A session start is kept as a row only when it is its id's first of the
+    // day: a session without an id, or a repeat, is only counted above
+    let keepRow = event.kind !== "session_start" || event.pid !== undefined;
     if (event.pid !== undefined && (event.kind === "session_start" || event.kind === "match_start")) {
-        seePlayer.run(event.pid, day, at, event.platform);
-        seePlayerDay.run(day, event.pid, at, event.platform);
+        const seen = seePlayer(s, event.pid, day, at, event.platform);
+        if (seen === "over_limit") {
+            add("ids_over_limit", 1, "");
+            if (overLimitLoggedDay !== day) {
+                overLimitLoggedDay = day;
+                serverWarn(`Analytics: more ids on ${dateOf(day)} than the daily limit; the rest are counted in sessions and matches only`);
+            }
+        }
+        if (event.kind === "session_start" && seen !== "new_today") keepRow = false;
     }
+    if (keepRow) {
+        s.statements.insertEvent.run(at, event.kind, event.pid ?? null, event.platform, JSON.stringify(event.data));
+    }
+}
+
+/**
+ * Records that an id was seen on `day` at `at` on `platform`, and keeps the
+ * players, new players and day-1 return counters of `daily` in step: an id is
+ * counted on a day under the first platform it was seen on that day, and as new
+ * on the day and platform it was first seen on ever, whatever order the events
+ * arrive in. Returns whether the id was new for that day, already seen, or not
+ * counted because the day is over its limits.
+ */
+function seePlayer(s: Store, pid: string, day: number, at: number, platform: string): "new_today" | "seen_today" | "over_limit" {
+    const st = s.statements;
+    let player = st.getPlayer.get(pid) as PlayerRow | null;
+    if (player !== null && player.first_day < s.foldedBefore) {
+        // Its first day is past the retention period: the id counts as new again
+        st.deletePlayer.run(pid);
+        player = null;
+    }
+    const dayRow = st.getPlayerDay.get(day, pid) as PlayerDayRow | null;
+
+    if (dayRow === null && s.dayTotal(day, "players") >= s.limits.maxIdsPerDay) return "over_limit";
+    if (player === null && s.dayTotal(day, "new_players") >= s.limits.maxNewIdsPerDay) return "over_limit";
+
+    const seenOn = (d: number): boolean => st.getPlayerDay.get(d, pid) !== null;
+
+    // First seen ever
+    if (player === null) {
+        st.insertPlayer.run(pid, day, at, platform);
+        s.add(day, platform, "new_players", 1);
+        if (seenOn(day + 1)) s.add(day, platform, "returned", 1);
+        player = { first_day: day, first_at: at, platform };
+    } else if (at < player.first_at) {
+        // An earlier sighting arrived late: it becomes the first
+        st.updatePlayer.run(day, at, platform, pid);
+        s.add(player.first_day, player.platform, "new_players", -1);
+        s.add(day, platform, "new_players", 1);
+        if (seenOn(player.first_day + 1)) s.add(player.first_day, player.platform, "returned", -1);
+        if (seenOn(day + 1)) s.add(day, platform, "returned", 1);
+        player = { first_day: day, first_at: at, platform };
+    }
+
+    // Seen on this day
+    if (dayRow === null) {
+        st.insertPlayerDay.run(day, pid, at, platform);
+        s.playerDaysVersion++;
+        s.add(day, platform, "players", 1);
+        if (player.first_day === day - 1) s.add(day - 1, player.platform, "returned", 1);
+        return "new_today";
+    }
+    if (at < dayRow.first_at) {
+        st.updatePlayerDay.run(at, platform, day, pid);
+        if (dayRow.platform !== platform) {
+            s.add(day, dayRow.platform, "players", -1);
+            s.add(day, platform, "players", 1);
+        }
+    }
+    return "seen_today";
 }
 
 // ---------------------------------------------------------------------------- report
@@ -549,6 +693,7 @@ function emptyReport(days: number, now: number, inMemory: boolean): StatsReport 
             invitesCreated: 0,
             invitesJoined: 0,
             dropped: droppedUncounted,
+            idsOverLimit: 0,
             returnCohort: 0,
             returned: 0
         }
@@ -562,7 +707,8 @@ function buildReport(s: Store, days: number, now: number): StatsReport {
 
     // day -> platform ("" for figures without one) -> tally
     const tallies = new Map<number, Map<string, Tally>>();
-    const extra = new Map<number, { invitesCreated: number, invitesJoined: number, dropped: number }>();
+    interface Extra { invitesCreated: number, invitesJoined: number, dropped: number, idsOverLimit: number }
+    const extra = new Map<number, Extra>();
     const tallyOf = (day: number, platform: string): Tally => {
         let byPlatform = tallies.get(day);
         if (byPlatform === undefined) tallies.set(day, byPlatform = new Map());
@@ -570,9 +716,9 @@ function buildReport(s: Store, days: number, now: number): StatsReport {
         if (tally === undefined) byPlatform.set(platform, tally = emptyTally());
         return tally;
     };
-    const extraOf = (day: number): { invitesCreated: number, invitesJoined: number, dropped: number } => {
+    const extraOf = (day: number): Extra => {
         let e = extra.get(day);
-        if (e === undefined) extra.set(day, e = { invitesCreated: 0, invitesJoined: 0, dropped: 0 });
+        if (e === undefined) extra.set(day, e = { invitesCreated: 0, invitesJoined: 0, dropped: 0, idsOverLimit: 0 });
         return e;
     };
 
@@ -581,6 +727,7 @@ function buildReport(s: Store, days: number, now: number): StatsReport {
             case "invites_created": extraOf(row.day).invitesCreated += row.n; break;
             case "invites_joined": extraOf(row.day).invitesJoined += row.n; break;
             case "dropped": extraOf(row.day).dropped += row.n; break;
+            case "ids_over_limit": extraOf(row.day).idsOverLimit += row.n; break;
             case "duration_sum": tallyOf(row.day, row.platform).durationSum += row.n; break;
             case "matches_won": tallyOf(row.day, row.platform).won += row.n; break;
             default: {
@@ -589,18 +736,6 @@ function buildReport(s: Store, days: number, now: number): StatsReport {
             }
         }
     }
-    for (const row of statements.playersByDay.all(from, today) as Array<{ day: number, platform: string, n: number }>) {
-        tallyOf(row.day, row.platform).players += row.n;
-    }
-    // Days already folded have their new players and return count in `daily`
-    const liveFrom = Math.max(from, s.foldedBefore);
-    for (const row of statements.newByDay.all(liveFrom, today) as Array<{ day: number, platform: string, n: number }>) {
-        tallyOf(row.day, row.platform).newPlayers += row.n;
-    }
-    for (const row of statements.returnedByDay.all(liveFrom, today) as Array<{ day: number, platform: string, n: number }>) {
-        tallyOf(row.day, row.platform).returned += row.n;
-    }
-
     const report = emptyReport(days, now, s.inMemory);
     const platforms = new Set<string>();
     const total = emptyTally();
@@ -634,11 +769,13 @@ function buildReport(s: Store, days: number, now: number): StatsReport {
             invitesCreated: e?.invitesCreated ?? 0,
             invitesJoined: e?.invitesJoined ?? 0,
             dropped: e?.dropped ?? 0,
+            idsOverLimit: e?.idsOverLimit ?? 0,
             platforms: perPlatform
         });
         report.totals.invitesCreated += e?.invitesCreated ?? 0;
         report.totals.invitesJoined += e?.invitesJoined ?? 0;
         report.totals.dropped += e?.dropped ?? 0;
+        report.totals.idsOverLimit += e?.idsOverLimit ?? 0;
     }
 
     const totalFigures = figures(total, false);
@@ -654,14 +791,24 @@ function buildReport(s: Store, days: number, now: number): StatsReport {
         averageDuration: totalFigures.averageDuration,
         wonShare: totalFigures.wonShare,
         newPlayers: totalFigures.newPlayers,
-        players: from < s.foldedBefore
-            ? undefined
-            : (statements.distinctPlayers.get(from, today) as { n: number }).n,
+        players: from < s.foldedBefore ? undefined : distinctPlayers(s, from, today),
         returnCohort,
         returned,
         returnRate: returnCohort > 0 ? returned / returnCohort : undefined
     };
     return report;
+}
+
+/**
+ * Distinct ids seen from day `from` to day `to`. This one figure has to read the
+ * ids themselves, so it is kept until an id is next added or deleted.
+ */
+function distinctPlayers(s: Store, from: number, to: number): number {
+    const cached = s.distinctCache;
+    if (cached?.from === from && cached.to === to && cached.version === s.playerDaysVersion) return cached.n;
+    const n = (s.statements.distinctPlayers.get(from, to) as { n: number }).n;
+    s.distinctCache = { from, to, version: s.playerDaysVersion, n };
+    return n;
 }
 
 // ---------------------------------------------------------------------------- page
@@ -710,7 +857,8 @@ function renderPage(report: StatsReport): string {
             ["Invites joined", count(totals.invitesJoined)],
             ["New players", count(totals.newPlayers)],
             ["Day-1 return (days whose next day is over)", `${percent(totals.returnRate)} (${count(totals.returned)} of ${count(totals.returnCohort)})`],
-            ["Malformed events dropped", count(totals.dropped)]
+            ["Malformed events dropped", count(totals.dropped)],
+            ["Ids over the daily limit (counted in sessions and matches only)", count(totals.idsOverLimit)]
         ])}`,
         byPlatform("Daily players", "Distinct ids seen that day; by platform, under the first platform of the day.", f => count(f.players)),
         byPlatform("Sessions", "Page loads that reached the server.", f => count(f.sessions)),
@@ -774,9 +922,14 @@ ${sections.join("\n")}
 // ---------------------------------------------------------------------------- API
 
 export const Analytics = {
-    /** Opens (and creates) the database; without a path events are counted in memory only. Never throws. */
-    open(path?: string): void {
+    /**
+     * Opens (and creates) the database; without a path events are counted in
+     * memory only. `dayLimits` replaces the default limits on ids per day.
+     * Never throws.
+     */
+    open(path?: string, dayLimits?: Partial<AnalyticsLimits>): void {
         Analytics.close();
+        limits = { ...defaultAnalyticsLimits, ...dayLimits };
         openStore(path);
     },
 
@@ -821,7 +974,11 @@ export const Analytics = {
         return renderPage(report);
     },
 
-    /** Deletes raw events, player-days and ids first seen before the last `days` days; keeps the daily figures. */
+    /**
+     * Deletes raw events, player-days and ids first seen before the last `days`
+     * days; keeps the daily figures. Rows go a batch at a time, so no single
+     * write holds the database for long.
+     */
     prune(days: number): void {
         const s = current();
         if (s === undefined || !Number.isInteger(days) || days < 1) return;
@@ -830,33 +987,33 @@ export const Analytics = {
             const today = dayOf(Date.now());
             // Keep today and the `days - 1` days before it
             const cutoff = today - days + 1;
-            // Fold only days whose next day is over, so a return rate is never frozen early
+            // Ids are kept until the day after their first is over, so a return rate is never frozen early
             const foldBefore = Math.min(cutoff, today - 1);
-            s.db.transaction(() => {
-                s.db.prepare("DELETE FROM events WHERE at < ?").run(cutoff * dayMs);
-                if (foldBefore <= s.foldedBefore) return;
-                s.db.prepare(
-                    "INSERT INTO daily (day, platform, metric, n) "
-                    + "SELECT day, platform, 'players', COUNT(*) FROM player_days WHERE day < ? GROUP BY day, platform "
-                    + "ON CONFLICT (day, platform, metric) DO UPDATE SET n = n + excluded.n"
-                ).run(foldBefore);
-                s.db.prepare(
-                    "INSERT INTO daily (day, platform, metric, n) "
-                    + "SELECT p.first_day, p.platform, 'returned', COUNT(*) FROM players p "
-                    + "JOIN player_days d ON d.day = p.first_day + 1 AND d.pid = p.pid "
-                    + "WHERE p.first_day >= ? AND p.first_day < ? GROUP BY p.first_day, p.platform "
-                    + "ON CONFLICT (day, platform, metric) DO UPDATE SET n = n + excluded.n"
-                ).run(s.foldedBefore, foldBefore);
-                s.db.prepare(
-                    "INSERT INTO daily (day, platform, metric, n) "
-                    + "SELECT first_day, platform, 'new_players', COUNT(*) FROM players WHERE first_day >= ? AND first_day < ? GROUP BY first_day, platform "
-                    + "ON CONFLICT (day, platform, metric) DO UPDATE SET n = n + excluded.n"
-                ).run(s.foldedBefore, foldBefore);
-                s.db.prepare("DELETE FROM player_days WHERE day < ?").run(foldBefore);
-                s.db.prepare("DELETE FROM players WHERE first_day < ?").run(foldBefore);
-                s.db.prepare("UPDATE meta SET value = ? WHERE key = 'folded_before'").run(foldBefore);
-            })();
-            s.foldedBefore = Math.max(s.foldedBefore, foldBefore);
+            const inBatches = (sql: string, value: number): number => {
+                const statement = s.db.prepare(sql);
+                let deleted = 0;
+                try {
+                    for (;;) {
+                        const { changes } = statement.run(value, pruneBatch);
+                        deleted += changes;
+                        if (changes < pruneBatch) break;
+                    }
+                } finally {
+                    statement.finalize();
+                }
+                return deleted;
+            };
+
+            inBatches("DELETE FROM events WHERE rowid IN (SELECT rowid FROM events WHERE at < ? LIMIT ?)", cutoff * dayMs);
+            if (foldBefore <= s.foldedBefore) return;
+            // From now on an id first seen before `foldBefore` counts as new again
+            s.db.prepare("UPDATE meta SET value = ? WHERE key = 'folded_before'").run(foldBefore);
+            s.foldedBefore = foldBefore;
+            const deletedDays = inBatches(
+                "DELETE FROM player_days WHERE (day, pid) IN (SELECT day, pid FROM player_days WHERE day < ? LIMIT ?)", foldBefore
+            );
+            if (deletedDays > 0) s.playerDaysVersion++;
+            inBatches("DELETE FROM players WHERE pid IN (SELECT pid FROM players WHERE first_day < ? LIMIT ?)", foldBefore);
         } catch (e) {
             warnOnce("pruning", e);
         }

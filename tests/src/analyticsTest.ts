@@ -9,7 +9,8 @@
     straightforward computation.
 
     Dated logs: two processes appending to the same day's file; deleting files
-    past the retention period; the match log switched off and on.
+    past the retention period, the undated file of before dated logs included;
+    the match log switched off and on.
 
     The clock is fixed (Date.now is replaced) so the days are known in advance.
 
@@ -18,7 +19,7 @@
 */
 
 import { Database } from "bun:sqlite";
-import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, unlinkSync, utimesSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 
@@ -349,6 +350,21 @@ async function main(): Promise<void> {
     const reopened = Analytics.stats(4);
     check("reopening the database gives the same report", comparable(reopened) === comparable(first));
 
+    // ------------------------------------------------------------------ an older database
+
+    {
+        // A database written before players, new players and returns were kept
+        // as daily counters has them only in its tables of ids
+        Analytics.close();
+        const db = new Database(dbPath);
+        db.exec("UPDATE meta SET value = 1 WHERE key = 'schema'");
+        db.exec("DELETE FROM daily WHERE metric IN ('players', 'new_players', 'returned')");
+        db.close();
+        Analytics.open(dbPath);
+        check("a database of the earlier layout is brought up to date when opened: the same report",
+            comparable(Analytics.stats(4)) === comparable(first), JSON.stringify(Analytics.stats(4).perDay[3]));
+    }
+
     // ------------------------------------------------------------------ prune
 
     const rawCount = (): { events: number, playerDays: number, players: number } => {
@@ -363,8 +379,9 @@ async function main(): Promise<void> {
     Analytics.prune(2);
     const after = rawCount();
     const pruned = Analytics.stats(4);
-    check("pruning to 2 days deletes the raw events of the older days (29 -> 8) and folds their player-days (9 -> 4)",
-        before.events === 29 && after.events === 8 && before.playerDays === 9 && after.playerDays === 4,
+    // 29 events, less the two sessions without an id, which are only counted
+    check("pruning to 2 days deletes the raw events of the older days (27 -> 7) and their player-days (9 -> 4)",
+        before.events === 27 && after.events === 7 && before.playerDays === 9 && after.playerDays === 4,
         `events ${before.events} -> ${after.events}, player-days ${before.playerDays} -> ${after.playerDays}`);
     check("pruning to 2 days also deletes the ids first seen on the folded days (5 -> 1: only E, first seen 2026-11-28, is kept)",
         before.players === 5 && after.players === 1, `players ${before.players} -> ${after.players}`);
@@ -383,6 +400,50 @@ async function main(): Promise<void> {
     check("an event older than the folded days is dropped, not added to a folded day",
         Analytics.stats(4).perDay.find(d => d.day === "2026-11-26")?.sessions === 4 && Analytics.stats(4).perDay.find(d => d.day === "2026-11-26")?.dropped === 1);
     Analytics.close();
+
+    // ------------------------------------------------------------------ a flood of sessions
+
+    realLog("\nAnalytics: a flood of sessions stays small");
+    {
+        const floodPath = join(dir, "flood.db");
+        const tableRows = (): { events: number, playerDays: number, players: number } => {
+            const db = new Database(floodPath, { readonly: true });
+            const n = (table: string): number => (db.query(`SELECT COUNT(*) AS n FROM ${table}`).get() as { n: number }).n;
+            const result = { events: n("events"), playerDays: n("player_days"), players: n("players") };
+            db.close();
+            return result;
+        };
+        const fresh = (i: number): string => `f${String(i).padStart(21, "0")}`;
+        console.log = console.error = quietLog;
+        Analytics.open(floodPath, { maxIdsPerDay: 50, maxNewIdsPerDay: 30 });
+        const day1 = at("2026-11-28", "06:00:00");
+        // 20,000 sessions without an id, the same id 1,000 times, and 200 new ids
+        for (let i = 0; i < 20_000; i++) Analytics.record({ kind: "session_start", platform: wd }, day1 + i);
+        for (let i = 0; i < 1000; i++) Analytics.record({ kind: "session_start", pid: A, platform: wd }, day1 + i);
+        for (let i = 0; i < 200; i++) Analytics.record({ kind: "session_start", pid: fresh(i), platform: wm }, day1 + 1000 + i);
+        Analytics.flush();
+        const rows1 = tableRows();
+        const report1 = Analytics.stats(2);
+        const d1 = report1.perDay.find(d => d.day === "2026-11-28");
+        check("21,200 sessions on one day: every one counted, but only each new id's first session is a row",
+            d1?.sessions === 21_200 && rows1.events === 30 && rows1.players === 30 && rows1.playerDays === 30,
+            `sessions ${d1?.sessions}, rows ${JSON.stringify(rows1)}`);
+        check("ids past the day's limit of 30 new ids are counted as over the limit, not as players",
+            d1?.players === 30 && d1.newPlayers === 30 && d1.idsOverLimit === 171 && report1.totals.idsOverLimit === 171,
+            JSON.stringify({ players: d1?.players, newPlayers: d1?.newPlayers, over: d1?.idsOverLimit }));
+        // The next day 29 known ids (A is the 30th) come back, and new ones fill the day up to 50
+        const day2 = at("2026-11-29", "06:00:00");
+        for (let i = 0; i < 100; i++) Analytics.record({ kind: "match_start", pid: fresh(i), matchId: `x${i}`, platform: wm }, day2 + i);
+        Analytics.flush();
+        const d2 = Analytics.stats(2).perDay.find(d => d.day === "2026-11-29");
+        const d1after = Analytics.stats(2).perDay.find(d => d.day === "2026-11-28");
+        check("the next day, known ids count against the limit of ids a day, not of new ones (50 players, 21 new, 29 returns)",
+            d2?.players === 50 && d2.newPlayers === 21 && d2.idsOverLimit === 50 && d1after?.returned === 29 && tableRows().playerDays === 80,
+            JSON.stringify({ players: d2?.players, newPlayers: d2?.newPlayers, over: d2?.idsOverLimit, returned: d1after?.returned }));
+        console.log = realLog;
+        console.error = realError;
+        Analytics.close();
+    }
 
     // ------------------------------------------------------------------ writes off the caller's path
 
@@ -672,10 +733,24 @@ async function main(): Promise<void> {
             "other-2020-01-01.jsonl", // another log: kept
             "matches-2020-01-01.txt", // another extension: kept
             "matches-backup.jsonl", // not dated: kept
-            "matches.jsonl" // the old undated file: kept
+            "matches.jsonl" // the old undated file, last written just now: kept
         ];
         for (const name of files) writeFileSync(join(oldDir, name), "{}\n");
-        const deleted = new DatedLog(join(oldDir, "matches.jsonl"), 90).prune(Date.UTC(2026, 10, 29, 23, 59));
+        // The undated file of a second log, last written 91 days before the prune
+        // below (deleted), and of a third, 89 days before (kept)
+        const pruneAt = Date.UTC(2026, 10, 29, 23, 59);
+        writeFileSync(join(oldDir, "stale.jsonl"), "{}\n");
+        utimesSync(join(oldDir, "stale.jsonl"), new Date(pruneAt - 91 * 86_400_000), new Date(pruneAt - 91 * 86_400_000));
+        writeFileSync(join(oldDir, "recent.jsonl"), "{}\n");
+        utimesSync(join(oldDir, "recent.jsonl"), new Date(pruneAt - 89 * 86_400_000), new Date(pruneAt - 89 * 86_400_000));
+        const staleDeleted = new DatedLog(join(oldDir, "stale.jsonl"), 90).prune(pruneAt);
+        const recentDeleted = new DatedLog(join(oldDir, "recent.jsonl"), 90).prune(pruneAt);
+        check("the undated file of before dated logs is deleted once last written more than 90 days ago, and kept until then",
+            staleDeleted.join() === "stale.jsonl" && recentDeleted.length === 0
+            && !existsSync(join(oldDir, "stale.jsonl")) && existsSync(join(oldDir, "recent.jsonl")),
+            `deleted ${staleDeleted.join(" ")} / ${recentDeleted.join(" ")}`);
+        unlinkSync(join(oldDir, "recent.jsonl"));
+        const deleted = new DatedLog(join(oldDir, "matches.jsonl"), 90).prune(pruneAt);
         const left = readdirSync(oldDir).sort();
         check("files older than the retention are deleted and the rest kept",
             deleted.sort().join() === "matches-2025-01-01.jsonl,matches-2026-08-31.jsonl"
