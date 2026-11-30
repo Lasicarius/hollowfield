@@ -2851,7 +2851,9 @@ export class Player extends BaseGameObject.derive(ObjectCategory.Player) {
             ) {
                 this.down(source, weaponUsed);
             } else {
-                if (canTrackStats) {
+                // Killing a zombie, or being killed by one, is not a kill: the
+                // weapon's kill count (the kill streak) and its on-kill effects stay put
+                if (canTrackStats && !this.isZombie && !(sourceIsPlayer && source.isZombie)) {
                     const kills = ++weaponUsed.stats.kills;
                     statsChanged = true;
 
