@@ -1167,37 +1167,64 @@ export const LootTables: Record<ModeName, Record<string, LootTable>> = {
             healing, and so on. Small containers (bins, sinks, plants) roll `village_scraps`.
             Guns bring their own ammunition, as everywhere else.
         */
+        // Mostly S- and A-tier guns, so the station leads on the best guns in every match
         village_police: [
-            { item: "m16a2", weight: 1.2 },
-            { item: "sr25", weight: 1 },
-            { item: "mini14", weight: 1 },
-            { item: "vss", weight: 0.8 },
-            { item: "mg36", weight: 0.8 },
-            { item: "mcx_spear", weight: 0.8 },
-            { item: "vector", weight: 0.8 },
-            { item: "deagle", weight: 0.6 },
-            { item: "mosin_nagant", weight: 0.5 },
-            { item: "stoner_63", weight: 0.4 },
-            { item: "an94", weight: 0.3 },
-            { table: "special_scopes", weight: 0.6 },
-            { table: "throwables", weight: 0.4 },
-            { item: "regular_vest", weight: 0.3 },
-            { item: NullString, weight: 0.8 }
+            { item: "mk14", weight: 0.4 },
+            { item: "acr", weight: 0.35 },
+            { item: "as_val", weight: 0.3 },
+            { item: "negev", weight: 0.2 },
+            { item: "vector", weight: 0.9 },
+            { item: "mcx_spear", weight: 0.9 },
+            { item: "an94", weight: 0.7 },
+            { item: "stoner_63", weight: 0.7 },
+            { item: "mosin_nagant", weight: 0.6 },
+            { item: "svu", weight: 0.5 },
+            { item: "rpk16", weight: 0.5 },
+            { item: "m16a2", weight: 0.6 },
+            { item: "sr25", weight: 0.5 },
+            { item: "mini14", weight: 0.5 },
+            { item: "mg36", weight: 0.4 },
+            { table: "special_scopes", weight: 0.4 },
+            { table: "throwables", weight: 0.3 },
+            { item: "regular_vest", weight: 0.2 },
+            { item: NullString, weight: 0.3 }
         ],
-        village_bunker: {
-            min: 1,
-            max: 2,
-            loot: [
-                { table: "airdrop_guns", weight: 1 },
-                { item: "tactical_helmet", weight: 0.2 },
-                { item: "tactical_vest", weight: 0.2 },
-                { item: "regular_pack", weight: 0.25 },
-                { item: "8x_scope", weight: 0.15 },
-                { item: "medikit", weight: 0.3 },
-                { item: "frag_grenade", count: 2, weight: 0.25 },
-                { item: NullString, weight: 0.5 }
-            ]
-        },
+        /*
+            The bunker under the church: strong, but second to the police station. Its floor
+            always holds a cache of two A-tier guns and one B-tier gun; its containers hold
+            armour, healing and sometimes another B-tier gun. No S-tier guns.
+        */
+        village_bunker: [
+            { table: "village_bunker_guns", weight: 0.3 },
+            { item: "tactical_helmet", weight: 0.2 },
+            { item: "tactical_vest", weight: 0.2 },
+            { item: "regular_pack", weight: 0.25 },
+            { item: "8x_scope", weight: 0.15 },
+            { item: "medikit", weight: 0.3 },
+            { item: "frag_grenade", count: 2, weight: 0.25 },
+            { item: NullString, weight: 0.3 }
+        ],
+        village_bunker_cache: [
+            [{ table: "village_bunker_a_guns", weight: 1 }],
+            [{ table: "village_bunker_a_guns", weight: 1 }],
+            [{ table: "village_bunker_guns", weight: 1 }]
+        ],
+        village_bunker_a_guns: [
+            { item: "mosin_nagant", weight: 1 },
+            { item: "tango_51", weight: 0.8 },
+            { item: "stoner_63", weight: 1 },
+            { item: "an94", weight: 1 },
+            { item: "mp153", weight: 0.8 }
+        ],
+        village_bunker_guns: [
+            { item: "vss", weight: 1 },
+            { item: "sr25", weight: 1 },
+            { item: "mg36", weight: 1 },
+            { item: "m16a2", weight: 1 },
+            { item: "vepr12", weight: 0.8 },
+            { item: "deagle", weight: 0.8 },
+            { item: "cz600", weight: 0.6 }
+        ],
         village_clinic: {
             min: 2,
             max: 4,
@@ -1219,10 +1246,10 @@ export const LootTables: Record<ModeName, Record<string, LootTable>> = {
             { item: NullString, weight: 0.4 }
         ],
         village_store: {
-            min: 3,
-            max: 4,
+            min: 6,
+            max: 7,
             loot: [
-                { table: "ammo", weight: 3 },
+                { table: "ammo", weight: 4 },
                 { item: "basic_pack", weight: 0.6 },
                 { item: "regular_pack", weight: 0.35 },
                 { item: "tactical_pack", weight: 0.05 },
@@ -1253,7 +1280,7 @@ export const LootTables: Record<ModeName, Record<string, LootTable>> = {
             { item: "g19", weight: 0.3 },
             { table: "healing_items", weight: 0.4 },
             { table: "equipment", weight: 0.5 },
-            { table: "ammo", weight: 0.3 },
+            { table: "ammo", weight: 0.15 },
             { table: "scopes", weight: 0.2 },
             { table: "throwables", weight: 0.3 },
             { item: NullString, weight: 2.5 }
@@ -1277,7 +1304,7 @@ export const LootTables: Record<ModeName, Record<string, LootTable>> = {
             { item: NullString, weight: 1 }
         ],
         village_scraps: [
-            { table: "ammo", weight: 1 },
+            { table: "ammo", weight: 0.6 },
             { item: "gauze", count: 2, weight: 0.6 },
             { item: "cola", weight: 0.3 },
             { item: NullString, weight: 2.5 }

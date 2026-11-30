@@ -77,6 +77,11 @@ export const VillageRoleTables: Record<VillageRole, string> = {
     bunker: "village_bunker"
 };
 
+/** Floor spots of some roles roll their own table instead: the bunker's floor holds its gun cache. */
+export const VillageFloorTables: Partial<Record<VillageRole, string>> = {
+    bunker: "village_bunker_cache"
+};
+
 /** Small containers (bins, sinks, plants) roll this table whatever the building. */
 export const VillageScrapsTable = "village_scraps";
 const smallContainers = new Set([
@@ -223,7 +228,7 @@ function placeBuilding(map: GameMap, placement: VillageBuildingPlacement): Villa
     }
     for (const { position, layer } of floorSpots.values()) {
         const spotRole = roleAt(layer);
-        for (const item of getLootFromTable(game.modeName, VillageRoleTables[spotRole])) {
+        for (const item of getLootFromTable(game.modeName, VillageFloorTables[spotRole] ?? VillageRoleTables[spotRole])) {
             const loot = game.addLoot(item.idString, position, layer, { count: item.count, jitterSpawn: false });
             if (loot) placed.groundLoot.push({ loot, role: spotRole });
         }
