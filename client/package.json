@@ -6,7 +6,7 @@
   "private": true,
   "scripts": {
     "build:client": "bunx --bun vite build",
-    "dev": "vite"
+    "dev": "bunx --bun vite"
   },
   "license": "GPL-3.0",
   "devDependencies": {
