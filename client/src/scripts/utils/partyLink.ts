@@ -104,6 +104,51 @@ export function addressParty(hash: string | null | undefined, store: PartyCodeSt
     return { code, rejoin: own === code };
 }
 
+/** Where a tab keeps the region of the invite link it was opened with (`sessionStorage`). */
+export const INVITE_REGION_KEY = "invite_region";
+
+/**
+ * The region named by `?region=` in an address's query string, or undefined when it
+ * is missing or not a valid id.
+ */
+export function regionFromSearch(search: string | null | undefined): string | undefined {
+    if (!search) return undefined;
+    let region: string | null;
+    try {
+        region = new URLSearchParams(search).get("region");
+    } catch {
+        return undefined;
+    }
+    return region !== null && REGION_PATTERN.test(region) ? region : undefined;
+}
+
+/**
+ * Keeps, for this tab only, the region of the invite link the page was opened with
+ * (undefined: forget it). An invite's region holds for that visit and never changes
+ * the player's own choice: it is not written to the settings. A reload in the party's
+ * lobby keeps it, so the lobby is found again in its region; leaving the party forgets
+ * it. A missing or failing store is ignored.
+ */
+export function rememberInviteRegion(store: PartyCodeStore | undefined, region: string | undefined): void {
+    try {
+        if (region === undefined || !REGION_PATTERN.test(region)) store?.removeItem(INVITE_REGION_KEY);
+        else store?.setItem(INVITE_REGION_KEY, region);
+    } catch {
+        // storage blocked: the region then lasts as long as the page itself
+    }
+}
+
+/** The region of this tab's invite link, if one is kept (see {@link rememberInviteRegion}). */
+export function inviteRegion(store: PartyCodeStore | undefined): string | undefined {
+    let region: string | null = null;
+    try {
+        region = store?.getItem(INVITE_REGION_KEY) ?? null;
+    } catch {
+        return undefined;
+    }
+    return region !== null && REGION_PATTERN.test(region) ? region : undefined;
+}
+
 /**
  * Pauses before each new attempt when matchmaking has no game to give (every match
  * is full or every game slot is busy), in milliseconds. After the last one the

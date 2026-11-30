@@ -4,6 +4,7 @@ import { GameConsole, type GameSettings, type PossibleError, type Stringable } f
 import { GameConstants } from "@common/constants";
 import { isMobile } from "pixi.js";
 import { DEFAULT_SCOPE } from "@common/definitions/items/scopes";
+import { isRegionId } from "../utils/regionChoice";
 
 // TODO figure out what flags we're gonna actually use and how we're gonna use them kekw
 //       expect breaking changes to this api (again)
@@ -132,7 +133,10 @@ export const CVarCasters = Object.freeze({
     cv_anonymize_player_names: Casters.toBoolean,
     cv_hide_emotes: Casters.toBoolean,
     cv_use_old_menu_music: Casters.toBoolean,
-    cv_region: Casters.toString,
+    // The region picked by hand; empty means automatic (the nearest region, measured)
+    cv_region: (val: string): Result<string, string> => (
+        val === "" || isRegionId(val) ? { res: val } : { err: `'${val}' is not a region id; leave it empty for automatic` }
+    ),
     cv_camera_shake_fx: Casters.toBoolean,
     cv_killfeed_style: Casters.generateUnionCaster(["icon", "text"]),
     cv_weapon_slot_style: Casters.generateUnionCaster(["simple", "colored"]),

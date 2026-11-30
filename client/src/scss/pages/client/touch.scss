@@ -183,7 +183,7 @@ $hud-chip: var(--hud-chip, 26px);
 
     html.touch-device #splash-ui .btn,
     html.touch-device #splash-ui select,
-    html.touch-device #splash-options #btn-server-select,
+    html.touch-device #splash-options #region-line-btn,
     html.touch-device #splash-options #username-input {
         min-height: $tap;
     }
@@ -1016,4 +1016,34 @@ $hud-chip: var(--hud-chip, 26px);
     0%, 20% { transform: rotate(0deg); }
     50%, 70% { transform: rotate(-90deg); }
     100% { transform: rotate(0deg); }
+}
+
+// ---- The region line and its list on a touch device ----
+// Every row of the list is a full-size touch target, and the list opens as a sheet in
+// the middle of the screen, inside the safe area, so it fits a phone on its side in a
+// browser (about 874 x 295) as well as an upright one.
+@media (any-pointer: coarse) {
+    html.touch-device #region-list.sheet {
+        top: 50%;
+        left: 50%;
+        transform: translate(-50%, -50%);
+        width: min(380px, calc(100vw - var(--inset-left) - var(--inset-right)));
+        max-height: calc(100vh - var(--inset-top) - var(--inset-bottom));
+        max-height: calc(100dvh - var(--inset-top) - var(--inset-bottom));
+
+        .region-row {
+            min-height: $tap;
+        }
+    }
+
+    // A short screen: the line stays one tap high but takes no extra room around it
+    @media (orientation: landscape) and (max-height: 340px) {
+        html.touch-device #splash-options #region-line {
+            margin: 3px 0 0;
+        }
+
+        html.touch-device #region-list.sheet .region-list-title {
+            display: none;
+        }
+    }
 }

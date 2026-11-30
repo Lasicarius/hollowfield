@@ -364,6 +364,19 @@
 "boot_getting_ready_slow": "Slow connection · <percent>%"
 "boot_match_failed": "Some of the game's files could not be loaded. Reload the page to play."
 "boot_reload": "Reload"
+// Region choice
+"region_auto": "Auto"
+"region_manual": "Manual"
+"region_party": "Party"
+"region_automatic": "Automatic"
+"region_ms": "<ms> ms"
+"region_players": "<count> playing"
+"region_list_title": "Server region"
+"region_line_label": "Server region: <line>. Choose another"
+"region_moving_full": "<from> has no free match. Trying <to> (<ms> ms)..."
+"region_moving_down": "<from> is not answering. Trying <to> (<ms> ms)..."
+"region_party_unreachable": "Your party's region is not answering. Try again in a moment."
+"region_invite_unreachable": "The party's region is not answering. Reload the page to try again."
 
 // Consumables
 "gauze": "Gauze"

@@ -795,17 +795,13 @@
                 <span translation="play_with_friends"></span>
               </button>
 
-              <!-- Server selector: shown only when there is more than one region -->
-              <div id="server-select" class="dropdown" style="display: none">
-                <button id="btn-server-select">
-                  <span id="server-name">-</span>
-                  <span style="margin-left: auto">
-                    <img src="./img/misc/player_icon.svg" width="16" height="16" alt="Player count">
-                    <span id="server-player-count">-</span>
-                  </span>
-                  <i class="fa-solid fa-caret-down"></i>
+              <!-- Region in use: shown only when more than one region answers; a tap opens the list -->
+              <div id="region-line" style="display: none">
+                <button id="region-line-btn" type="button" aria-haspopup="listbox" aria-expanded="false" aria-controls="region-list">
+                  <span class="region-signal" data-level="none" aria-hidden="true"><i></i><i></i><i></i></span>
+                  <span id="region-line-text"></span>
+                  <i class="fa-solid fa-caret-down" aria-hidden="true"></i>
                 </button>
-                <ul class="dropdown-content" id="server-list"></ul>
               </div>
 
               <!-- Per-size play buttons and the old team buttons: not offered, kept for the code that refers to them -->
