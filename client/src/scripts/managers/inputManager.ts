@@ -8,16 +8,19 @@ import { Geometry, Numeric } from "@common/utils/math";
 import { DefinitionType, type ItemDefinition } from "@common/utils/objectDefinitions";
 import { Vec } from "@common/utils/vector";
 import $ from "jquery";
-import nipplejs, { type JoystickOutputData } from "nipplejs";
 import { isMobile } from "pixi.js";
 import { GameConsole, type GameSettings, type PossibleError } from "../console/gameConsole";
 import { defaultBinds } from "../console/variables";
 import { Game } from "../game";
 import { FORCE_MOBILE, PIXI_SCALE } from "../utils/constants";
 import { html } from "../utils/misc";
+import { motionWithoutPermission } from "../utils/mobile";
+import { AimFire, aimStickOutput, clampFireDistance, FacingHold, moveStickOutput, type FireMode } from "../utils/stickMath";
+import { TouchSticks, type StickEvent } from "../utils/touchSticks";
 import { translate } from "../utils/translations/translations";
 import { type TranslationKeys } from "../utils/translations/typings";
 import { CameraManager } from "./cameraManager";
+import { EmoteWheelManager, MapPingWheelManager } from "./emoteWheelManager";
 import { SoundManager } from "./soundManager";
 import { UIManager } from "./uiManager";
 import { PerkIds } from "@common/definitions/items/perks";
@@ -273,6 +276,8 @@ class InputManagerClass {
     private _inputPacketTimer = 0;
 
     update(): void {
+        if (this.isMobile) this._faceMovementIfIdle();
+
         const packet = {
             type: PacketType.Input,
             movement: { ...this.movement },
@@ -382,111 +387,8 @@ class InputManagerClass {
             }
         });
 
-        // Mobile joysticks
-        if (this.isMobile) {
-            const size = GameConsole.getBuiltInCVar("mb_joystick_size");
-            const transparency = GameConsole.getBuiltInCVar("mb_joystick_transparency");
-            function joystickColor(transparency: number, input: string): string {
-                const hexAlpha = Math.round(transparency * 255).toString(16).padStart(2, "0");
-                return input + hexAlpha;
-            }
-
-            const leftJoystick = nipplejs.create({
-                zone: $("#left-joystick-container")[0],
-                size,
-                color: joystickColor(transparency, GameConsole.getBuiltInCVar("mb_left_joystick_color")),
-                ...(GameConsole.getBuiltInCVar("mb_joystick_lock")
-                    ? {
-                        position: { top: "50%", left: "25%" },
-                        mode: "static"
-                    }
-                    : {})
-            });
-            const rightJoystick = nipplejs.create({
-                zone: $("#right-joystick-container")[0],
-                size,
-                color: joystickColor(transparency, GameConsole.getBuiltInCVar("mb_right_joystick_color")),
-                ...(GameConsole.getBuiltInCVar("mb_joystick_lock")
-                    ? {
-                        position: { top: "50%", right: "-25%" },
-                        mode: "static"
-                    }
-                    : {})
-            });
-
-            const [movementJoystick, aimJoystick] = GameConsole.getBuiltInCVar("mb_switch_joysticks")
-                ? [rightJoystick, leftJoystick]
-                : [leftJoystick, rightJoystick];
-
-            let aimJoystickUsed = false;
-            let shootOnRelease = false;
-
-            movementJoystick.on("move", (_, data: JoystickOutputData) => {
-                const angle = -data.angle.radian;
-                this.movementAngle = angle;
-                this.movement.moving = true;
-
-                if (!aimJoystickUsed && !shootOnRelease) {
-                    this.rotation = angle;
-                    this.turning = true;
-                    if (GameConsole.getBuiltInCVar("cv_responsive_rotation") && !Game.gameOver && Game.activePlayer) {
-                        Game.activePlayer.container.rotation = this.rotation;
-                    }
-                }
-            });
-
-            movementJoystick.on("end", () => {
-                this.movement.moving = false;
-            });
-
-            aimJoystick.on("move", (_, data) => {
-                aimJoystickUsed = true;
-                this.rotation = -data.angle.radian;
-                this.turning = true;
-
-                const joystickSize = GameConsole.getBuiltInCVar("mb_joystick_size");
-
-                this.distanceToMouse = Numeric.remap(data.distance, 0, joystickSize / 2, 0, GameConstants.player.maxMouseDist);
-
-                const activePlayer = Game.activePlayer;
-                if (!activePlayer) return;
-
-                if (GameConsole.getBuiltInCVar("cv_responsive_rotation") && !Game.gameOver) {
-                    activePlayer.container.rotation = this.rotation;
-                }
-
-                const def = activePlayer.activeItem;
-
-                const { aimTrail, altAimTrail } = activePlayer.images;
-                if (aimTrail) aimTrail.visible = true;
-                if (altAimTrail) altAimTrail.visible = def.defType === DefinitionType.Gun && (def.isDual ?? false);
-
-                const attacking = data.distance > joystickSize / 3;
-                if (
-                    (def.defType === DefinitionType.Throwable && this.attacking)
-                    || (def.defType === DefinitionType.Gun && def.shootOnRelease)
-                ) {
-                    shootOnRelease = true;
-                    this.shootOnReleaseAngle = this.rotation;
-                } else {
-                    this.attacking = attacking;
-                }
-            });
-
-            aimJoystick.on("end", () => {
-                aimJoystickUsed = false;
-                this.attacking = shootOnRelease;
-                this.resetAttacking = true;
-                shootOnRelease = false;
-
-                const activePlayer = Game.activePlayer;
-                if (!activePlayer) return;
-
-                const { aimTrail, altAimTrail } = activePlayer.images;
-                if (aimTrail) aimTrail.visible = false;
-                if (altAimTrail) altAimTrail.visible = false;
-            });
-        }
+        // Touch sticks
+        if (this.isMobile) this._initTouchSticks();
 
         // Gyro stuff
         const gyroAngle = GameConsole.getBuiltInCVar("mb_gyro_angle");
@@ -505,31 +407,31 @@ class InputManagerClass {
             });
         }
 
-        // Shake to reload feature
-        if (GameConsole.getBuiltInCVar("mb_shake_to_reload")) {
+        // Shake to reload, where the browser gives motion events without asking (not on iOS):
+        // read live, so switching it on or off in the settings applies at once
+        if (this.isMobile && motionWithoutPermission()) {
             let lastAccel = { x: 0, y: 0, z: 0 };
             let shakeCount = 0;
             let lastShakeTime = 0;
-            const SHAKE_TIME_THRESHOLD = GameConsole.getBuiltInCVar("mb_shake_delay");
-            const SHAKE_FORCE_THRESHOLD = GameConsole.getBuiltInCVar("mb_shake_force"); // in m/s^2
-            const SHAKE_COUNT_THRESHOLD = GameConsole.getBuiltInCVar("mb_shake_count");
 
             window.addEventListener("devicemotion", e => {
+                if (!GameConsole.getBuiltInCVar("mb_shake_to_reload")) return;
                 const accel = e.acceleration;
                 if (!accel) return;
+                const force = GameConsole.getBuiltInCVar("mb_shake_force"); // in m/s^2
                 const dX = Math.abs((accel.x ?? 0) - lastAccel.x);
                 const dY = Math.abs((accel.y ?? 0) - lastAccel.y);
                 const dZ = Math.abs((accel.z ?? 0) - lastAccel.z);
-                if (dX > SHAKE_FORCE_THRESHOLD || dY > SHAKE_FORCE_THRESHOLD || dZ > SHAKE_FORCE_THRESHOLD) {
+                if (dX > force || dY > force || dZ > force) {
                     const now = Date.now();
-                    if (now - lastShakeTime < SHAKE_TIME_THRESHOLD) {
+                    if (now - lastShakeTime < GameConsole.getBuiltInCVar("mb_shake_delay")) {
                         shakeCount++;
                     } else {
                         shakeCount = 1;
                     }
                     lastShakeTime = now;
                 }
-                if (shakeCount >= SHAKE_COUNT_THRESHOLD) {
+                if (shakeCount >= GameConsole.getBuiltInCVar("mb_shake_count")) {
                     GameConsole.handleQuery("reload");
                     shakeCount = 0;
                     lastShakeTime = 0;
@@ -540,6 +442,161 @@ class InputManagerClass {
         }
 
         this.generateBindsConfigScreen();
+    }
+
+    /** Turns the player toward the walk while the aim stick is idle (after the facing hold) */
+    private readonly _facing = new FacingHold();
+    private readonly _aimFire = new AimFire();
+    private _aimHeld = false;
+
+    private _faceMovementIfIdle(): void {
+        if (!this.movement.moving || this.resetAttacking || !this._facing.faceMovement(performance.now())) return;
+        if (this.rotation === this.movementAngle && !this._facingPending) return;
+        this._facingPending = false;
+        this._setRotation(this.movementAngle);
+    }
+
+    private _facingPending = false;
+
+    private _setRotation(angle: number): void {
+        this.rotation = angle;
+        this.turning = true;
+        const player = Game.activePlayer;
+        if (player && !Game.gameOver && GameConsole.getBuiltInCVar("cv_responsive_rotation")) {
+            player.container.rotation = angle;
+        }
+    }
+
+    private _fireMode(): FireMode {
+        const def = Game.activePlayer?.activeItem;
+        if (def?.defType === DefinitionType.Throwable) return "throwable";
+        if (def?.defType === DefinitionType.Gun && def.shootOnRelease) return "release";
+        return "ring";
+    }
+
+    private _setAimTrail(visible: boolean): void {
+        const player = Game.activePlayer;
+        if (!player) return;
+        const { aimTrail, altAimTrail } = player.images;
+        const def = player.activeItem;
+        if (aimTrail) aimTrail.visible = visible;
+        if (altAimTrail) altAimTrail.visible = visible && def.defType === DefinitionType.Gun && (def.isDual ?? false);
+    }
+
+    /** Whether the aim stick is held with a throwable past its dead zone (the landing marker shows) */
+    get aimingThrow(): boolean {
+        return this._aimHeld && this._aimTurned && this._fireMode() === "throwable";
+    }
+
+    private _aimTurned = false;
+
+    private _onStick(event: StickEvent): void {
+        const now = performance.now();
+        const fireDistance = clampFireDistance(GameConsole.getBuiltInCVar("mb_fire_distance"));
+
+        if (event.role === "move") {
+            if (event.phase === "end" || event.phase === "cancel") {
+                this.movement.moving = false;
+                return;
+            }
+            const output = moveStickOutput(event.reading);
+            this.movement.moving = output.moving;
+            if (!output.moving) return;
+            this.movementAngle = output.angle;
+            if (this._facing.faceMovement(now) && !this.resetAttacking) this._setRotation(output.angle);
+            return;
+        }
+
+        // aim stick
+        const mode = this._fireMode();
+        switch (event.phase) {
+            case "start":
+                this._aimHeld = true;
+                this._aimTurned = false;
+                this._facing.aimPressed();
+                this._aimFire.reset();
+                return;
+            case "move": {
+                const output = aimStickOutput(event.reading, fireDistance);
+                if (output.turning) {
+                    this._aimTurned = true;
+                    this._setRotation(output.angle);
+                    this.distanceToMouse = output.strength * GameConstants.player.maxMouseDist;
+                    this._setAimTrail(true);
+                }
+                const step = this._aimFire.update(output, event.reading.fraction, mode);
+                // a release shot still waiting for its packet keeps `attacking` until it is sent
+                if (!this.resetAttacking) this.attacking = step.attacking;
+                TouchSticks.setFiring(mode === "release" ? output.pastRing && this._aimTurned : step.attacking);
+                return;
+            }
+            case "end":
+            case "cancel": {
+                // the lift's own position counts for a release shot
+                if (event.phase === "end") {
+                    const output = aimStickOutput(event.reading, fireDistance);
+                    if (output.turning) this._setRotation(output.angle);
+                    this._aimFire.update(output, event.reading.fraction, mode);
+                }
+                const released = event.phase === "end" ? this._aimFire.release(mode, fireDistance) : this._aimFire.cancel();
+                if (released.fireOnce) {
+                    this.attacking = true;
+                    this.shootOnReleaseAngle = released.angle;
+                    this.resetAttacking = true;
+                    this.rotation = released.angle;
+                    this.turning = true;
+                } else if (!this.resetAttacking) {
+                    this.attacking = false;
+                }
+                this._aimHeld = false;
+                this._aimTurned = false;
+                this._facing.aimReleased(now);
+                this._facingPending = true;
+                TouchSticks.setFiring(false);
+                this._setAimTrail(false);
+            }
+        }
+    }
+
+    private _initTouchSticks(): void {
+        const zone = document.getElementById("touch-sticks") as HTMLDivElement | null;
+        const view = document.getElementById("touch-sticks-view") as HTMLDivElement | null;
+        if (zone === null || view === null) return;
+
+        const readSettings = (): void => TouchSticks.configure({
+            size: GameConsole.getBuiltInCVar("mb_joystick_size"),
+            opacity: GameConsole.getBuiltInCVar("mb_joystick_transparency"),
+            leftColor: GameConsole.getBuiltInCVar("mb_left_joystick_color"),
+            rightColor: GameConsole.getBuiltInCVar("mb_right_joystick_color"),
+            fireDistance: clampFireDistance(GameConsole.getBuiltInCVar("mb_fire_distance")),
+            locked: GameConsole.getBuiltInCVar("mb_joystick_lock"),
+            swap: GameConsole.getBuiltInCVar("mb_switch_joysticks")
+        });
+
+        TouchSticks.init(zone, view);
+        readSettings();
+        TouchSticks.onStick = event => this._onStick(event);
+        // a touch that places a picked ping, or lands on an open wheel, starts no stick
+        TouchSticks.interceptTouch = (x, y) => MapPingWheelManager.placePendingPing(x, y)
+            || EmoteWheelManager.tapAt(x, y)
+            || MapPingWheelManager.tapAt(x, y);
+
+        for (const name of [
+            "mb_joystick_size",
+            "mb_joystick_transparency",
+            "mb_left_joystick_color",
+            "mb_right_joystick_color",
+            "mb_fire_distance",
+            "mb_joystick_lock",
+            "mb_switch_joysticks"
+        ] as const) {
+            GameConsole.variables.addChangeListener(name, () => {
+                // a stick held while its side changes role would be read by the wrong code
+                if (name === "mb_switch_joysticks") TouchSticks.cancelAll();
+                readSettings();
+            });
+        }
+        window.addEventListener("resize", readSettings);
     }
 
     private handleInputEvent(down: boolean, event: KeyboardEvent | MouseEvent | WheelEvent): void {

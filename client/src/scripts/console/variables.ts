@@ -224,6 +224,8 @@ export const CVarCasters = Object.freeze({
     mb_left_joystick_color: Casters.toString,
     mb_right_joystick_color: Casters.toString,
     mb_joystick_lock: Casters.toBoolean,
+    mb_fire_distance: Casters.toNumber,
+    mb_hud_size: Casters.toNumber,
     mb_gyro_angle: Casters.toNumber,
     mb_haptics: Casters.toBoolean,
     mb_shake_to_reload: Casters.toBoolean,
@@ -408,14 +410,19 @@ export const defaultClientCVars: SimpleCVarMapping = Object.freeze({
 
     mb_switch_joysticks: false,
     mb_controls_enabled: true,
-    mb_joystick_size: 150,
+    // stick base diameter in CSS pixels, 90 to 180 (kept to 44 % of the screen height)
+    mb_joystick_size: 120,
     mb_joystick_transparency: 0.8,
     mb_left_joystick_color: "#FFFFFF",
     mb_right_joystick_color: "#FFFFFF",
     mb_joystick_lock: false,
+    // where firing starts on the aim stick, as a share of the knob's travel (0.35 to 0.8)
+    mb_fire_distance: 0.5,
+    // phone HUD size, 0.8 to 1.2, on top of the scale that follows the screen height
+    mb_hud_size: 1,
     mb_gyro_angle: 0,
     mb_haptics: true,
-    mb_shake_to_reload: true,
+    mb_shake_to_reload: false,
     mb_shake_count: 3,
     mb_shake_force: 10,
     mb_shake_delay: 100,

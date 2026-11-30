@@ -34,7 +34,8 @@ import { Crosshairs, getCrosshair } from "./utils/crosshairs";
 import { copyText } from "./utils/clipboard";
 import { Identity } from "./utils/identity";
 import { html, requestFullscreen } from "./utils/misc";
-import { setUpMobile } from "./utils/mobile";
+import { motionWithoutPermission, setUpMobile } from "./utils/mobile";
+import { bindPress, dispatchHaptic, startHold, TouchHud } from "./utils/touchHud";
 import { addressParty, addressWithParty, deferred, inviteLink, LobbyAttempts, lobbyRefusal, MATCHMAKING_RETRY_DELAYS, matchmakingRetryDelay, partyCodeFromText, refusalOutcome, rememberAddressParty, type Deferred, type PartyCodeStore } from "./utils/partyLink";
 import { spritesheetLoadPromise, spritesheetsLoaded } from "./utils/pixi";
 import { Boot } from "./utils/boot";
@@ -2358,10 +2359,16 @@ export async function setUpUI(): Promise<void> {
     addCheckboxListener("#toggle-mobile-controls", "mb_controls_enabled");
     addSliderListener("#slider-joystick-size", "mb_joystick_size");
     addSliderListener("#slider-joystick-transparency", "mb_joystick_transparency");
+    addSliderListener("#slider-fire-distance", "mb_fire_distance");
+    // each of these applies at once: the sticks and the phone HUD listen to their settings
+    addSliderListener("#slider-hud-size", "mb_hud_size", value => TouchHud.setOptions({ hudSize: value }));
     const joystickInfo = $("#mb-joystick-info");
-    const updateJoystickInfo = (switchJoysticks: boolean): JQuery => joystickInfo.text(translate(switchJoysticks ? "settings_switched_joystick_info" : "settings_normal_joystick_info"));
+    const updateJoystickInfo = (swap: boolean): void => {
+        joystickInfo.text(translate(swap ? "settings_swapped_sides_info" : "settings_normal_sides_info"));
+        TouchHud.setOptions({ swap });
+    };
     addCheckboxListener("#toggle-mobile-joysticks", "mb_switch_joysticks", updateJoystickInfo);
-    updateJoystickInfo(GameConsole.getBuiltInCVar("mb_switch_joysticks"));
+    joystickInfo.text(translate(GameConsole.getBuiltInCVar("mb_switch_joysticks") ? "settings_swapped_sides_info" : "settings_normal_sides_info"));
     (document.getElementById("left-joystick-color-picker") as HTMLInputElement).value = GameConsole.getBuiltInCVar("mb_left_joystick_color");
     (document.getElementById("right-joystick-color-picker") as HTMLInputElement).value = GameConsole.getBuiltInCVar("mb_right_joystick_color");
     $<HTMLInputElement>("#left-joystick-color-picker").on("input", function() {
@@ -2375,6 +2382,8 @@ export async function setUpUI(): Promise<void> {
     addSliderListener("#slider-gyro-angle", "mb_gyro_angle");
     addCheckboxListener("#toggle-haptics", "mb_haptics");
 
+    // motion needs a permission prompt on iOS, which the game does not show: no gyro, no shake there
+    $("#mobile-motion-settings").toggle(motionWithoutPermission());
     addCheckboxListener("#toggle-shake-to-reload", "mb_shake_to_reload");
     addSliderListener("#slider-shake-count", "mb_shake_count");
     addSliderListener("#slider-shake-force", "mb_shake_force");
@@ -2383,7 +2392,9 @@ export async function setUpUI(): Promise<void> {
     addCheckboxListener("#toggle-high-res-mobile", "mb_high_res_textures");
     addCheckboxListener("#toggle-antialias-mobile", "mb_antialias");
 
+    // With touch controls the phone HUD sets its own scale and size (utils/touchHud.ts)
     function updateUiScale(): void {
+        if (InputManager.isMobile) return;
         const scale = GameConsole.getBuiltInCVar("cv_ui_scale");
 
         gameUi.width(window.innerWidth / scale);
@@ -2402,10 +2413,9 @@ export async function setUpUI(): Promise<void> {
         }
     );
 
-    // TODO: fix joysticks on mobile when UI scale is not 1
+    // the phone HUD follows the screen height and its own size setting (Mobile tab) instead
     if (InputManager.isMobile) {
         $("#ui-scale-container").hide();
-        GameConsole.setBuiltInCVar("cv_ui_scale", 1);
     }
 
     // Minimap stuff
@@ -2526,19 +2536,34 @@ export async function setUpUI(): Promise<void> {
     const step = 1; // Define the step for cycling
     const inventorySlotTypings = GameConstants.player.inventorySlotTypings;
 
-    const slotListener = (element: JQuery<HTMLDivElement>, listener: (button: number) => void): void => {
+    const slotListener = (element: JQuery<HTMLDivElement>, listener: (button: number, event: PointerEvent) => void): void => {
         element[0].addEventListener("pointerdown", (e: PointerEvent): void => {
-            listener(e.button);
+            listener(e.button, e);
             e.stopPropagation();
         });
     };
 
-    let dropTimer: number | undefined;
-
-    function mobileDropItem(button: number, condition: boolean, item?: AmmoDefinition | ArmorDefinition | ScopeDefinition | HealingItemDefinition | BackpackDefinition, slot?: number): void {
-        if (!InputManager.isMobile) return;
-        dropTimer = window.setTimeout(() => {
-            if (button === 0 && condition) {
+    /**
+     * Touch controls: holding a slot drops what is in it. A ring fills around the slot for
+     * 0.7 s first; lifting the finger, sliding off the slot or a cancelled touch stops it
+     * (`onTap` runs for a lift). With `condition` false there is no drop, and `onTap` runs
+     * at once.
+     */
+    function mobileDropItem(
+        event: PointerEvent,
+        condition: boolean,
+        item?: AmmoDefinition | ArmorDefinition | ScopeDefinition | HealingItemDefinition | BackpackDefinition,
+        slot?: number,
+        onTap?: () => void
+    ): void {
+        if (!InputManager.isMobile || event.button !== 0) return;
+        if (!condition) {
+            onTap?.();
+            return;
+        }
+        startHold(event.currentTarget as HTMLElement, event, {
+            onTap,
+            onComplete: () => {
                 if (slot !== undefined) {
                     InputManager.addAction({
                         type: InputActions.DropWeapon,
@@ -2549,13 +2574,16 @@ export async function setUpUI(): Promise<void> {
                         type: InputActions.DropItem,
                         item
                     });
+                } else {
+                    return;
                 }
+                dispatchHaptic("select");
                 autoPickup = false;
                 window.setTimeout(() => {
                     autoPickup = true;
                 }, 600);
             }
-        }, 600);
+        });
     }
 
     // Generate the UI for scopes, healing items, weapons, and ammos
@@ -2579,8 +2607,6 @@ export async function setUpUI(): Promise<void> {
 
                 const element = ele[0];
 
-                element.addEventListener("pointerup", () => clearTimeout(dropTimer));
-
                 element.addEventListener("pointerdown", e => {
                     if (!ele.hasClass("has-item")) return;
 
@@ -2600,7 +2626,7 @@ export async function setUpUI(): Promise<void> {
                         InputManager.cycleThrowable(step);
                     }
 
-                    mobileDropItem(e.button, true, undefined, slot);
+                    mobileDropItem(e, true, undefined, slot);
                 });
                 return ele;
             }
@@ -2616,9 +2642,7 @@ export async function setUpUI(): Promise<void> {
                 </div>`
             );
 
-            ele[0].addEventListener("pointerup", () => clearTimeout(dropTimer));
-
-            slotListener(ele, button => {
+            slotListener(ele, (button, event) => {
                 const isPrimary = button === 0;
                 const isSecondary = button === 2;
                 const isTeamMode = Game.isTeamMode;
@@ -2629,7 +2653,7 @@ export async function setUpUI(): Promise<void> {
                         item: scope
                     });
 
-                    mobileDropItem(button, isTeamMode, scope);
+                    mobileDropItem(event, isTeamMode, scope);
                 }
 
                 if (isSecondary && isTeamMode) {
@@ -2667,9 +2691,7 @@ export async function setUpUI(): Promise<void> {
                 </div>`
             );
 
-            ele[0].addEventListener("pointerup", () => clearTimeout(dropTimer));
-
-            slotListener(ele, button => {
+            slotListener(ele, (button, event) => {
                 const isPrimary = button === 0;
                 const isSecondary = button === 2;
                 const isTeamMode = Game.isTeamMode;
@@ -2683,13 +2705,18 @@ export async function setUpUI(): Promise<void> {
                         MapPingWheelManager.enabled = false;
                         UIManager.updateRequestableItems();
                     } else {
-                        InputManager.addAction({
+                        const use = (): void => InputManager.addAction({
                             type: InputActions.UseItem,
                             item
                         });
+                        if (InputManager.isMobile) {
+                            // a tap uses it; in team matches holding it drops one for a team-mate
+                            // instead (so the item is used on release, not when the finger lands)
+                            mobileDropItem(event, isTeamMode, item, undefined, use);
+                        } else {
+                            use();
+                        }
                     }
-
-                    mobileDropItem(button, isTeamMode, item);
                 }
 
                 if (isSecondary && isTeamMode) {
@@ -2721,11 +2748,7 @@ export async function setUpUI(): Promise<void> {
 
         ammoContainers[`${ammo.hideUnlessPresent ?? false}`].append(ele);
 
-        ele[0].addEventListener("pointerup", (): void => {
-            clearTimeout(dropTimer);
-        });
-
-        slotListener(ele, button => {
+        slotListener(ele, (button, event) => {
             const isPrimary = button === 0;
             const isSecondary = button === 2;
             const isTeamMode = Game.isTeamMode;
@@ -2740,7 +2763,7 @@ export async function setUpUI(): Promise<void> {
                     UIManager.updateRequestableItems();
                 }
 
-                mobileDropItem(button, isTeamMode, ammo);
+                mobileDropItem(event, isTeamMode, ammo);
             }
 
             if (isSecondary && isTeamMode) {
@@ -2769,9 +2792,7 @@ export async function setUpUI(): Promise<void> {
             [$<HTMLDivElement>("#backpack-slot"), "backpack"]
         ] as const
     ) {
-        ele[0].addEventListener("pointerup", () => clearTimeout(dropTimer));
-
-        slotListener(ele, button => {
+        slotListener(ele, (button, event) => {
             const isSecondary = button === 2;
             const shouldDrop = Game.activePlayer && Game.isTeamMode;
 
@@ -2786,7 +2807,7 @@ export async function setUpUI(): Promise<void> {
             }
 
             if (shouldDrop !== undefined) {
-                mobileDropItem(button, shouldDrop, Game.activePlayer?.equipment[type]);
+                mobileDropItem(event, shouldDrop, Game.activePlayer?.equipment[type]);
             }
         });
     }
@@ -2851,35 +2872,51 @@ export async function setUpUI(): Promise<void> {
     // Mobile event listeners
     if (InputManager.isMobile) {
 
-        // Interact message
+        // Interact pill: does what a tap on the old message did (pick up, swap, door, revive, cancel)
         ui.interactMsg.on("click", () => {
             InputManager.addAction(UIManager.action.active ? InputActions.Cancel : InputActions.Interact);
         });
-        ui.interactKey.html('<img src="./img/misc/tap-icon.svg" alt="Tap">');
+        ui.interactKey.html('<img src="./img/misc/tap-icon.svg" alt="">');
 
-        // Active weapon ammo button reloads
-        ui.activeAmmo.on("click", () => GameConsole.handleQuery("reload", "never"));
+        // Reload button beside the aim stick (the ammo box in the middle is hidden on phones)
+        $("#touch-reload")
+            .attr("aria-label", translate("touch_reload"))
+            .on("click", () => GameConsole.handleQuery("reload", "never"));
 
         ui.menuButton.on("pointerup", () => ui.gameMenu.fadeToggle(250));
 
         ui.emoteButton.on("pointerup", () => {
-            const emoteWheelActive = !EmoteWheelManager.enabled;
-            EmoteWheelManager.enabled = emoteWheelActive;
-
-            ui.emoteButton
-                .toggleClass("btn-alert", emoteWheelActive)
-                .toggleClass("btn-primary", !emoteWheelActive);
+            EmoteWheelManager.enabled = !EmoteWheelManager.enabled;
         });
 
         ui.pingToggle.on("pointerup", () => {
-            const pingWheelActive = !MapPingWheelManager.enabled;
-            MapPingWheelManager.enabled = pingWheelActive;
-
-            ui.pingToggle
-                .toggleClass("btn-danger", pingWheelActive)
-                .toggleClass("btn-primary", !pingWheelActive);
-
+            MapPingWheelManager.enabled = !MapPingWheelManager.enabled;
+            EmoteWheelManager.syncButtons();
             UIManager.updateRequestableItems();
+        });
+
+        // The phone HUD: gas timer and counters as one row of chips at the top
+        const status = document.getElementById("touch-status");
+        const gasTimer = document.getElementById("gas-timer");
+        const counters = document.getElementById("counter-holder");
+        if (status !== null && gasTimer !== null && counters !== null) status.append(gasTimer, counters);
+
+        // Every control shows its press and announces it
+        for (const selector of [
+            "#btn-game-menu", "#btn-emotes", "#btn-toggle-ping", "#minimap-border", "#touch-reload",
+            "#interact-message", "#c4-detonate-btn", "#healing-items-container .item-slot", "#scopes-container .item-slot"
+        ]) {
+            for (const element of Array.from(document.querySelectorAll<HTMLElement>(selector))) bindPress(element);
+        }
+        for (const element of Array.from(document.querySelectorAll<HTMLElement>("#weapons-container .inventory-slot"))) {
+            bindPress(element, "select");
+        }
+
+        TouchHud.init(ui.gameUi[0]);
+        TouchHud.onLayout = () => MapManager.resize();
+        TouchHud.setOptions({
+            hudSize: GameConsole.getBuiltInCVar("mb_hud_size"),
+            swap: GameConsole.getBuiltInCVar("mb_switch_joysticks")
         });
     }
 

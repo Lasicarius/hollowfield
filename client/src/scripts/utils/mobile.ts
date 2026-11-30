@@ -1,6 +1,7 @@
 import * as PixiSound from "@pixi/sound";
 import { isMobile } from "pixi.js";
 import { InputManager } from "../managers/inputManager";
+import { TouchSticks } from "./touchSticks";
 
 /**
  * Page-level behaviour for phones and tablets.
@@ -11,8 +12,8 @@ import { InputManager } from "../managers/inputManager";
  *
  * - `touch-device` on `<html>`: the browser is a phone or tablet (`isMobile.any`);
  *   used for the menu and the page as a whole.
- * - `touch-controls` on `<html>`: the touch controls are in use (`InputManager.isMobile`,
- *   which also forces the UI scale to 1); used for the in-game HUD.
+ * - `touch-controls` on `<html>`: the touch controls are in use (`InputManager.isMobile`);
+ *   used for the in-game HUD, which is laid out from a table (`utils/hudLayout.ts`).
  *
  * Call once, after `InputManager.init`.
  */
@@ -62,4 +63,15 @@ function setUpAudioResume(): void {
  */
 export function setInPlay(inPlay: boolean): void {
     document.documentElement.classList.toggle("in-play", inPlay);
+    // the stick layer hides out of play: a finger still down must not keep walking or firing
+    if (!inPlay) TouchSticks.cancelAll();
+}
+
+/**
+ * Whether the browser hands out motion events without asking: iOS asks for permission
+ * through `DeviceMotionEvent.requestPermission`, which needs a prompt the game does not show.
+ */
+export function motionWithoutPermission(): boolean {
+    if (typeof DeviceMotionEvent === "undefined") return false;
+    return typeof (DeviceMotionEvent as unknown as { requestPermission?: unknown }).requestPermission !== "function";
 }

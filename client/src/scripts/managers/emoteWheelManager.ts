@@ -55,6 +55,17 @@ class EmoteWheelManagerClass {
             EmoteWheelManager.close();
             MapPingWheelManager.close();
         }
+
+        EmoteWheelManager.syncButtons();
+    }
+
+    /** Touch controls: the emote and ping buttons show whether their wheel is on */
+    syncButtons(): void {
+        if (!InputManager.isMobile) return;
+        const emotesOn = EmoteWheelManager._enabled;
+        const pingOn = MapPingWheelManager._enabled;
+        UIManager.ui.emoteButton.toggleClass("btn-alert", emotesOn).toggleClass("btn-primary", !emotesOn);
+        UIManager.ui.pingToggle.toggleClass("btn-danger", pingOn).toggleClass("btn-primary", !pingOn);
     }
 
     active = false;
@@ -152,40 +163,7 @@ class EmoteWheelManagerClass {
             sprite.height = emoteSize - DIMENSIONS.emotePadding;
             this.emoteSlotSprites.addChild(sprite);
 
-            if (!InputManager.isMobile) continue;
-
-            sprite.eventMode = "static";
-            sprite.on("pointerdown", () => {
-                this.selection = this.emotes.indexOf(emote);
-                EmoteWheelManager._enabled = false;
-                EmoteWheelManager.close();
-                MapPingWheelManager._enabled = false;
-                MapPingWheelManager.close(false);
-
-                UIManager.ui.emoteButton.addClass("btn-primary").removeClass("btn-alert");
-                UIManager.ui.pingToggle.addClass("btn-primary").removeClass("btn-danger");
-                UIManager.updateRequestableItems();
-
-                setTimeout(() => {
-                    UIManager.ui.game.one("pointerdown", e => {
-                        let position: Vector | undefined;
-                        // biome-ignore lint/style/noNonNullAssertion: fuck you
-                        const globalPos = Vec(e.clientX!, e.clientY!);
-                        MapPingWheelManager.updatePosition(globalPos);
-                        position = MapPingWheelManager.position;
-                        if (!position) {
-                            const pixiPos = CameraManager.container.toLocal(globalPos);
-                            position = Vec.scale(pixiPos, 1 / PIXI_SCALE);
-                        }
-
-                        InputManager.addAction({
-                            type: InputActions.MapPing,
-                            ping: MapPings.fromString(emote),
-                            position
-                        });
-                    });
-                }, 250);
-            });
+            // touch controls: a tap on the wheel is read by `tapAt` from the touch layer
         }
 
         if (InputManager.isMobile) return;
@@ -195,6 +173,47 @@ class EmoteWheelManagerClass {
             .arc(0, 0, DIMENSIONS.outerRingRadius, this._slotAngle / 2, -this._slotAngle / 2, true)
             .closePath()
             .stroke({ width: 5, color: COLORS.selection, cap: "round" });
+    }
+
+    /**
+     * Touch controls: a touch at a screen point while a wheel is open. On the wheel it picks
+     * the emote (or the ping) under the finger, or closes the wheel from its centre; off the
+     * wheel it closes it. Returns whether the touch was used by the wheel, in which case it
+     * must not start a stick.
+     */
+    tapAt(x: number, y: number): boolean {
+        if (!this.active) return false;
+        const { DIMENSIONS } = EmoteWheelManagerClass;
+        const offset = Vec.sub(Vec(x, y), this.container.position);
+        const distance = Vec.len(offset);
+
+        if (distance > DIMENSIONS.outerRingRadius) {
+            EmoteWheelManager.enabled = false;
+            MapPingWheelManager._enabled = false;
+            EmoteWheelManager.syncButtons();
+            return false;
+        }
+
+        if (distance > DIMENSIONS.innerRingRadius && !UIManager.blockEmoting && this.emotes.length > 0) {
+            const index = Math.round(Vec.direction(offset) / this._slotAngle);
+            this.choose(this.emotes[((index % this.emotes.length) + this.emotes.length) % this.emotes.length]);
+        } else {
+            EmoteWheelManager.enabled = false;
+            MapPingWheelManager._enabled = false;
+            EmoteWheelManager.syncButtons();
+        }
+        return true;
+    }
+
+    /** Touch controls: an emote picked on the wheel is sent at once and the wheel closes */
+    protected choose(emote: ReferenceTo<EmoteDefinition>): void {
+        this.selection = this.emotes.indexOf(emote);
+        EmoteWheelManager._enabled = false;
+        EmoteWheelManager.close();
+        MapPingWheelManager._enabled = false;
+        MapPingWheelManager.close(false);
+        EmoteWheelManager.syncButtons();
+        UIManager.updateRequestableItems();
     }
 
     show(): void {
@@ -283,6 +302,37 @@ class MapPingWheelManagerClass extends EmoteWheelManagerClass {
 
     onMinimap = false;
     position?: Vector;
+
+    /** Touch controls: a ping picked on the wheel waits for the next tap to say where it goes */
+    pendingPing?: string;
+
+    protected override choose(ping: string): void {
+        super.choose(ping);
+        this.pendingPing = ping;
+    }
+
+    /**
+     * Touch controls: places a picked ping where the screen was touched, on the world or on
+     * the map. Returns whether a ping was waiting (the touch then starts nothing else).
+     */
+    placePendingPing(x: number, y: number): boolean {
+        const ping = this.pendingPing;
+        if (ping === undefined) return false;
+        this.pendingPing = undefined;
+
+        const globalPos = Vec(x, y);
+        this.updatePosition(globalPos);
+        let position = this.position;
+        if (!position) {
+            position = Vec.scale(CameraManager.container.toLocal(globalPos), 1 / PIXI_SCALE);
+        }
+        InputManager.addAction({
+            type: InputActions.MapPing,
+            ping: MapPings.fromString(ping),
+            position
+        });
+        return true;
+    }
 
     override emitEmote(ping?: string): void {
         if (!ping || !this.position) return;

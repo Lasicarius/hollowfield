@@ -3,7 +3,7 @@
 // Every rule below sits under `(any-pointer: coarse)` and one of the classes that
 // `scripts/utils/mobile.ts` puts on <html> when the client detects a touch device:
 //   html.touch-device    the page and the menu (phone or tablet)
-//   html.touch-controls  the in-game HUD (touch controls in use; UI scale is 1)
+//   html.touch-controls  the in-game HUD (touch controls in use; laid out from a table)
 // A desktop browser matches neither, so nothing here changes the desktop layout.
 //
 // The page is drawn edge to edge (`viewport-fit=cover` in index.html); the HUD and the
@@ -184,89 +184,562 @@ $tap: 44px; // smallest tap target (Apple's guideline; Android's 48dp is close t
         min-height: $tap;
     }
 
-    // ---- In-game HUD: inside the safe area, thumb-sized controls ----
+    // ---- In-game HUD (touch controls): laid out from one table ----
+    //
+    // `scripts/utils/hudLayout.ts` lists every phone HUD element with its anchor, offsets and
+    // size; `scripts/utils/touchHud.ts` scales #game-ui and writes each element's left, top,
+    // width and height inline (as !important). The rules here make that work: the grouping
+    // containers become overlays of the whole HUD box so their children are placed from its
+    // corner, nothing takes touches except the controls listed below, and what a phone does
+    // not need is hidden.
 
-    // The HUD root is one box inset from the screen edges; the canvas stays full screen.
-    // Its inline width and height come from the UI scale code, which is always 1 with
-    // touch controls, so they are replaced here.
     html.touch-controls #game-ui {
-        left: var(--inset-left);
-        top: var(--inset-top);
-        width: calc(100% - var(--inset-left) - var(--inset-right)) !important;
-        height: calc(100% - var(--inset-top) - var(--inset-bottom)) !important;
+        pointer-events: none;
+        transform-origin: 0 0;
     }
 
-    // The joystick zones cover the whole screen, edge to edge, although the HUD box they
-    // sit in is inset: the stick library draws a stick at the finger's page coordinates
-    // inside its zone, so a zone that does not start at the page's corner draws every
-    // stick away from the finger by the size of the inset.
-    html.touch-controls #joysticks-containers {
-        left: calc(-1 * var(--inset-left));
-        top: calc(-1 * var(--inset-top));
-        width: calc(100% + var(--inset-left) + var(--inset-right));
-        height: calc(100% + var(--inset-top) + var(--inset-bottom));
-    }
-
-    html.touch-controls #mobile-options button {
-        width: $tap;
-        min-width: $tap;
-        min-height: $tap;
-        font-size: 20px;
-    }
-
-    html.touch-controls #weapons-container .inventory-slot {
-        min-height: $tap;
-    }
-
-    // Five healing slots 44px tall in one column would reach into the minimap on a landscape
-    // phone (the minimap and the round buttons beside it sit above them and take their taps),
-    // so up to 1280px wide they sit in a grid under the minimap: two columns of three (138px
-    // tall), or one row of five when the screen is too short for that. Wider screens (tablets)
-    // keep the single column, which fits under their larger minimap.
-    html.touch-controls #healing-items-container {
-        @media (max-width: 1280px) {
-            display: grid;
-            grid-template-columns: repeat(2, auto);
-            gap: 3px;
-        }
-
-        @media (max-width: 1280px) and (max-height: 364px) {
-            grid-template-columns: repeat(5, auto);
-        }
-
-        // From 769 to 1280px wide the equipment slots (60px tall) come in from the left along
-        // the bottom edge: three columns of two, above them
-        @media (min-width: 769px) and (max-width: 1280px) {
-            bottom: 68px;
-            grid-template-columns: repeat(3, auto);
-        }
-
-        .item-slot {
-            min-height: $tap;
-            min-width: 64px;
+    // grouping containers: overlays of the whole HUD box
+    html.touch-controls #game-ui {
+        #top-left-container,
+        #mobile-options,
+        .ui-leaderboard,
+        #center-bottom-container,
+        #center-top-container,
+        #healing-items-container,
+        #weapons-container {
+            position: absolute !important;
+            inset: 0 !important;
+            width: auto !important;
+            height: auto !important;
+            margin: 0 !important;
+            padding: 0 !important;
+            transform: none !important;
+            background: none !important;
+            pointer-events: none;
         }
     }
 
-    html.touch-controls #scopes-container .inventory-slot {
-        min-width: $tap;
-        min-height: $tap;
+    // the elements of the table, placed by their inline rectangles
+    html.touch-controls #game-ui {
+        #minimap-border,
+        #team-container,
+        #touch-status,
+        #scopes-container,
+        #mobile-options button,
+        #kill-feed,
+        #healing-items-container .item-slot,
+        #weapons-container .inventory-slot,
+        #c4-detonate-btn,
+        #touch-reload,
+        #interact-message,
+        #health-bar-container,
+        #adrenaline-bar-container,
+        #equipment-container,
+        #perk-container {
+            position: absolute !important;
+            right: auto !important;
+            bottom: auto !important;
+            margin: 0 !important;
+            min-width: 0 !important;
+            min-height: 0 !important;
+            max-width: none !important;
+            transform: none !important;
+            box-sizing: border-box;
+        }
     }
 
-    // Tap the clip count to reload
-    html.touch-controls #weapon-clip-ammo {
-        min-height: $tap;
-        min-width: $tap;
+    // only these take touches; everything else lets them through to the sticks
+    html.touch-controls #game-ui {
+        #minimap-border,
+        #scopes-container .item-slot,
+        #mobile-options button,
+        #healing-items-container .item-slot,
+        #weapons-container .inventory-slot,
+        #c4-detonate-btn,
+        #touch-reload,
+        #interact-message,
+        #btn-close-minimap,
+        #spectating-container,
+        #btn-spectate-options,
+        #stop-recording-button,
+        #game-over-overlay {
+            pointer-events: auto;
+        }
     }
 
-    html.touch-controls #interact-message {
-        min-height: $tap;
+    // not on a phone: key hints, long names, the kill leader, the ammo columns (the reserve
+    // is on the reload button), the ammo box in the middle, debug lines
+    html.touch-controls #game-ui {
+        .slot-number,
+        .item-tooltip,
+        #weapons-container .item-name,
+        #equipment-container .item-name,
+        #ui-kill-leader,
+        #ammos-container,
+        #weapon-ammo-container,
+        #gas-and-debug,
+        #debug-hud,
+        #detonate-key,
+        #weapon-comparison,
+        #killstreak-indicator-container,
+        #health-bar-max,
+        #adrenaline-bar-amount,
+        #adrenaline-bar-min-max {
+            display: none !important;
+        }
     }
 
-    html.touch-controls #c4-detonate-btn,
-    html.touch-controls #btn-close-minimap,
-    html.touch-controls #spectating-container .btn {
-        min-height: $tap;
-        min-width: $tap;
+    // every control shows a press: a quick scale and brightness change, no layout shift
+    html.touch-controls #game-ui .pressed {
+        scale: 0.92;
+        filter: brightness(1.35);
+        transition: scale 60ms ease-out, filter 60ms ease-out;
+    }
+
+    html.touch-controls #game-ui {
+        // minimap: tap opens the big map
+        #minimap-border {
+            border-width: 3px;
+            border-radius: 6px;
+        }
+
+        // gas timer, players alive, kills: one row of chips
+        #touch-status {
+            display: flex;
+            justify-content: center;
+            align-items: center;
+            gap: 6px;
+
+            #counter-holder {
+                display: flex;
+                gap: 6px;
+                position: static;
+                margin: 0;
+                transform: none;
+            }
+
+            #gas-timer,
+            .counter {
+                display: flex;
+                align-items: center;
+                gap: 4px;
+                height: 26px;
+                margin: 0;
+                padding: 0 8px;
+                border-radius: 13px;
+                background: rgba(0, 0, 0, 0.45);
+                font-size: 14px;
+                line-height: 26px;
+                width: auto;
+                position: static;
+
+                img {
+                    width: 16px;
+                    height: 16px;
+                    margin: 0;
+                }
+
+                .counter-text,
+                #gas-timer-text {
+                    font-size: 14px;
+                    margin: 0;
+                    padding: 0;
+                }
+            }
+        }
+
+        #scopes-container {
+            display: flex;
+            justify-content: center;
+            gap: 4px;
+
+            &.touch-single-scope {
+                display: none !important;
+            }
+
+            .item-slot {
+                width: 44px;
+                height: 44px;
+                min-width: 44px;
+                padding: 0;
+                border-radius: 8px;
+
+                .item-image {
+                    width: 34px;
+                    height: 34px;
+                }
+            }
+        }
+
+        // menu, emote, ping: round buttons
+        #mobile-options button {
+            border-radius: 50%;
+            font-size: 20px;
+            padding: 0;
+
+            img {
+                width: 22px;
+            }
+        }
+
+        // three lines at most, small, right-aligned; takes no touches
+        #kill-feed {
+            display: flex;
+            flex-direction: column;
+            align-items: flex-end;
+            gap: 2px;
+            overflow: hidden;
+
+            .kill-feed-item {
+                font-size: 12px;
+                line-height: 14px;
+                padding: 1px 6px;
+                margin: 0;
+                max-width: 100%;
+                white-space: nowrap;
+                overflow: hidden;
+                text-overflow: ellipsis;
+
+                &:nth-child(n + 4) {
+                    display: none;
+                }
+
+                img {
+                    height: 12px;
+                }
+            }
+        }
+
+        // consumables: icon and count
+        #healing-items-container .item-slot {
+            display: flex;
+            align-items: center;
+            justify-content: center;
+            padding: 0;
+            border-radius: 8px;
+
+            .item-image {
+                width: 30px;
+                height: 30px;
+                margin: 0;
+            }
+
+            .item-count {
+                position: absolute;
+                right: 4px;
+                bottom: 1px;
+                font-size: 12px;
+                font-weight: 700;
+                margin: 0;
+            }
+        }
+
+        // weapons: icon, rounds in the magazine, a clear mark on the active one
+        #weapons-container .inventory-slot {
+            display: flex;
+            align-items: center;
+            justify-content: center;
+            padding: 0;
+            border-radius: 8px;
+            outline: none;
+
+            &.active {
+                background-color: rgba(255, 255, 255, 0.28);
+                box-shadow: inset 0 0 0 2px #ffffff;
+            }
+
+            .main-container {
+                position: absolute;
+                inset: 0;
+                display: flex;
+                align-items: center;
+                justify-content: center;
+                padding: 0;
+                margin: 0;
+            }
+
+            .item-image {
+                position: static;
+                width: 52px;
+                height: 34px;
+                margin: 0;
+                background-size: contain;
+                background-repeat: no-repeat;
+                background-position: center;
+                mask-size: contain;
+                mask-repeat: no-repeat;
+                mask-position: center;
+                transform: none;
+
+                &.is-fists {
+                    width: 28px;
+                    height: 28px;
+                }
+            }
+
+            .item-ammo {
+                position: absolute;
+                right: 4px;
+                bottom: 1px;
+                left: auto;
+                top: auto;
+                font-size: 12px;
+                font-weight: 700;
+                margin: 0;
+            }
+
+            .lock-icon {
+                position: absolute;
+                left: 3px;
+                top: 3px;
+                width: 10px;
+                margin: 0;
+            }
+        }
+
+        #c4-detonate-btn {
+            justify-content: center;
+            align-items: center;
+            padding: 6px;
+            border-radius: 50%;
+
+            .item-image {
+                width: 30px;
+                height: 30px;
+                margin: 0;
+            }
+        }
+
+        // reload: round, the magazine and the reserve of the active gun
+        #touch-reload {
+            display: flex;
+            flex-direction: column;
+            align-items: center;
+            justify-content: center;
+            gap: 0;
+            padding: 0;
+            border: 2px solid rgba(255, 255, 255, 0.75);
+            border-radius: 50%;
+            background: rgba(0, 0, 0, 0.5);
+            color: #ffffff;
+            font-family: inherit;
+            line-height: 1;
+            touch-action: manipulation;
+
+            i {
+                font-size: 10px;
+                opacity: 0.8;
+            }
+
+            #touch-reload-clip {
+                font-size: 17px;
+                font-weight: 700;
+
+                &.empty {
+                    color: #ff5a4f;
+                }
+            }
+
+            #touch-reload-reserve {
+                font-size: 10px;
+                opacity: 0.85;
+            }
+        }
+
+        // interact: a pill with an icon and a short label, shown only while something can be done
+        #interact-message {
+            display: flex;
+            align-items: center;
+            justify-content: center;
+            padding: 0 12px;
+            border-radius: 24px;
+            background: rgba(0, 0, 0, 0.6);
+            border: 2px solid rgba(255, 255, 255, 0.75);
+            text-align: left;
+
+            #interact-header {
+                display: flex;
+                align-items: center;
+                gap: 6px;
+                margin: 0;
+                min-width: 0;
+            }
+
+            #interact-key {
+                flex: none;
+                width: 20px;
+                height: 20px;
+                margin: 0;
+                padding: 0;
+                border: none;
+                background: none;
+                box-shadow: none;
+
+                img {
+                    width: 20px;
+                    height: 20px;
+                }
+            }
+
+            #interact-text {
+                display: -webkit-box;
+                -webkit-box-orient: vertical;
+                -webkit-line-clamp: 2;
+                overflow: hidden;
+                font-size: 13px;
+                line-height: 15px;
+                font-weight: 600;
+                margin: 0;
+            }
+        }
+
+        // health with adrenaline as a strip above it
+        #health-bar-container,
+        #adrenaline-bar-container {
+            padding: 0;
+            border-width: 0;
+            border-radius: 4px;
+            overflow: hidden;
+        }
+
+        #health-bar-amount {
+            font-size: 11px;
+            line-height: 16px;
+            top: 0;
+        }
+
+        // armour and backpack, perks: rows of small icons, no touches
+        #equipment-container,
+        #perk-container {
+            display: flex;
+            gap: 2px;
+            padding: 0;
+
+            .perk-set {
+                display: flex;
+                gap: 2px;
+                margin: 0;
+            }
+
+            .inventory-slot {
+                position: relative;
+                width: 22px;
+                height: 22px;
+                min-width: 0;
+                margin: 0;
+                padding: 1px;
+                border-radius: 4px;
+                outline: none;
+
+                .item-image {
+                    width: 20px;
+                    height: 20px;
+                    margin: 0;
+                }
+            }
+        }
+
+        #perk-container {
+            justify-content: flex-end;
+        }
+
+        // team panel of a party match: rows 22 high (the panel drawn at 36 %)
+        #team-container {
+            transform: scale(0.36) !important;
+            transform-origin: 0 0;
+            flex-direction: column;
+            width: max-content !important;
+            height: auto !important;
+        }
+
+        // not in the table: messages and spectating controls placed clear of it
+        #spectating-msg {
+            position: absolute;
+            left: 50%;
+            top: 30px;
+            transform: translateX(-50%);
+            white-space: nowrap;
+            font-size: 14px;
+        }
+
+        #btn-spectate-options {
+            min-width: 44px;
+            min-height: 44px;
+        }
+
+        #gas-msg {
+            position: absolute;
+            left: 50%;
+            top: 84px;
+            transform: translateX(-50%);
+            width: 60%;
+            text-align: center;
+        }
+
+        #recording-pill {
+            position: absolute;
+            left: 50%;
+            top: 84px;
+            transform: translateX(-50%);
+        }
+
+        #inventory-message {
+            position: absolute;
+            left: 50%;
+            bottom: 56px;
+            top: auto;
+            transform: translateX(-50%);
+            font-size: 14px;
+            white-space: nowrap;
+        }
+
+        // spectating: one row of 44 px buttons under the status chips
+        #spectating-container,
+        #spectating-container.mobile-mode {
+            position: absolute !important;
+            left: 50% !important;
+            top: 84px !important;
+            width: auto !important;
+            transform: translateX(-50%) !important;
+            flex-wrap: nowrap;
+            gap: 4px;
+            padding: 4px;
+
+            button {
+                width: 44px !important;
+                min-width: 44px;
+                height: 44px !important;
+                min-height: 44px;
+                padding: 0;
+                display: flex;
+                align-items: center;
+                justify-content: center;
+            }
+        }
+
+        #btn-close-minimap {
+            position: absolute;
+            min-width: 44px;
+            min-height: 44px;
+        }
+    }
+
+    // ---- Touch sticks: the zone under the HUD and the drawing above it ----
+
+    html.touch-controls.in-play #touch-sticks {
+        display: block;
+        position: absolute;
+        inset: 0;
+        touch-action: none;
+    }
+
+    html.touch-controls.in-play #touch-sticks-view {
+        display: block;
+        position: absolute;
+        inset: 0;
+        pointer-events: none;
+        overflow: hidden;
+        z-index: 10;
     }
 
     // End of match: the cards at 60% as on any screen up to 1280px, but by zoom where the
@@ -297,25 +770,6 @@ $tap: 44px; // smallest tap target (Apple's guideline; Android's 48dp is close t
         align-items: safe center;
     }
 
-    // The team panel of a party match: in a column to the right of the minimap's round
-    // buttons, clear of the healing slots under the minimap (where it sat before), and
-    // below the gas timer and the position readout under it (which end 115px down)
-    html.touch-controls #team-container {
-        @media (max-width: 1280px) {
-            left: 210px;
-            top: 120px;
-            flex-direction: column;
-            transform: scale(45%);
-            transform-origin: 0% 0%;
-        }
-
-        // Too short for a column of four above the healing slots, which are one row of
-        // five there (up to x 337): a row instead, still under the gas timer
-        @media (max-width: 1280px) and (max-height: 364px) {
-            flex-direction: row;
-        }
-    }
-
     html.touch-controls #game-over-buttons-holder {
         transform: none;
         bottom: auto;
@@ -339,6 +793,98 @@ $tap: 44px; // smallest tap target (Apple's guideline; Android's 48dp is close t
 // Shown only by the rule above; never on a desktop
 #rotate-overlay {
     display: none;
+}
+
+// The touch sticks (drawn by `scripts/utils/touchSticks.ts`); shown only by the rules above
+#touch-sticks,
+#touch-sticks-view {
+    display: none;
+}
+
+.touch-stick,
+.touch-stick-ghost {
+    position: absolute;
+    left: 0;
+    top: 0;
+    border-radius: 50%;
+    will-change: transform;
+}
+
+.touch-stick-ghost {
+    border: 2px solid #ffffff;
+    transition: opacity 150ms linear;
+
+    &.locked {
+        background: rgba(0, 0, 0, 0.15);
+    }
+}
+
+.touch-stick-base {
+    position: absolute;
+    inset: 0;
+    border: 2px solid #ffffff;
+    border-radius: 50%;
+    background: rgba(0, 0, 0, 0.2);
+}
+
+// where firing starts: a thin circle that lights up while firing
+.touch-stick-ring {
+    position: absolute;
+    border: 1.5px solid #ffffff;
+    border-radius: 50%;
+    opacity: 0.55;
+
+    &.firing {
+        opacity: 1;
+        border-width: 3px;
+        border-color: #ff8a3d !important;
+        box-shadow: 0 0 8px rgba(255, 138, 61, 0.8);
+    }
+}
+
+.touch-stick-knob {
+    position: absolute;
+    border-radius: 50%;
+    background: #ffffff;
+    opacity: 0.6;
+    will-change: transform;
+}
+
+// Reads the inset variables for the phone HUD layout
+#touch-inset-probe {
+    position: fixed;
+    left: 0;
+    top: 0;
+    width: 0;
+    height: 0;
+    visibility: hidden;
+    pointer-events: none;
+    padding: var(--inset-top) var(--inset-right) var(--inset-bottom) var(--inset-left);
+}
+
+// A slot held to drop: a ring fills around it (touch controls)
+.hold-ring {
+    position: absolute;
+    inset: -3px;
+    width: calc(100% + 6px);
+    height: calc(100% + 6px);
+    pointer-events: none;
+    overflow: visible;
+
+    rect {
+        fill: none;
+        stroke: #ffd34d;
+        stroke-width: 5;
+        vector-effect: non-scaling-stroke;
+        stroke-dasharray: 100;
+        stroke-dashoffset: 100;
+        animation: hold-ring-fill linear forwards;
+    }
+}
+
+@keyframes hold-ring-fill {
+    from { stroke-dashoffset: 100; }
+    to { stroke-dashoffset: 0; }
 }
 
 // Frame-rate readout on the end screen (only when frame statistics are switched on)

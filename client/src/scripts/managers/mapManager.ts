@@ -13,8 +13,10 @@ import { GameConsole } from "../console/gameConsole";
 import { Game } from "../game";
 import { DIFF_LAYER_HITBOX_OPACITY, FOOTSTEP_HITBOX_LAYER, PIXI_SCALE, TEAMMATE_COLORS } from "../utils/constants";
 import { SuroiSprite, drawGroundGraphics, drawHitbox, toPixiCoords } from "../utils/pixi";
+import { TouchHud } from "../utils/touchHud";
 import { translate } from "../utils/translations/translations";
 import { CameraManager } from "./cameraManager";
+import { MapPingWheelManager } from "./emoteWheelManager";
 import { GasManager, GasRender } from "./gasManager";
 import { InputManager } from "./inputManager";
 import { SoundManager } from "./soundManager";
@@ -139,8 +141,10 @@ class MapManagerClass {
 
         if (InputManager.isMobile) {
             this._borderContainer.on("pointerup", e => {
-                this.switchToBigMap();
                 e.stopImmediatePropagation();
+                // a ping picked on the wheel goes where the minimap was tapped
+                if (MapPingWheelManager.placePendingPing(e.clientX ?? 0, e.clientY ?? 0)) return;
+                this.switchToBigMap();
             });
         }
 
@@ -661,7 +665,8 @@ class MapManagerClass {
         if (!this._initialized) return;
 
         this._border.visible = this._expanded;
-        const uiScale = GameConsole.getBuiltInCVar("cv_ui_scale");
+        // with touch controls the phone HUD has its own scale (and the minimap is 104 design pixels)
+        const uiScale = InputManager.isMobile ? TouchHud.scale : GameConsole.getBuiltInCVar("cv_ui_scale");
 
         if (Game.spectating) {
             UIManager.ui.spectatingContainer.toggle(UIManager.ui.spectatingOptions.hasClass("fa-eye-slash"));
@@ -677,11 +682,22 @@ class MapManagerClass {
             this.margins = Vec(screenWidth / 2 - (this._minimapWidth / 2), screenHeight / 2 - (this._minimapHeight / 2));
 
             const closeButton = $("#btn-close-minimap");
-            const closeButtonPos = Numeric.min(
-                this.margins.x + this._minimapWidth + 16,
-                screenWidth - (closeButton.outerWidth() ?? 0)
-            ) / uiScale;
-            closeButton.css("left", `${closeButtonPos}px`);
+            if (InputManager.isMobile && TouchHud.active) {
+                // inside the phone HUD box, beside the map's top right corner, on the screen
+                const layout = TouchHud.layout;
+                const width = (closeButton.outerWidth() ?? 44) * uiScale;
+                const right = layout ? layout.box.x + layout.box.w : screenWidth;
+                const x = Numeric.min(this.margins.x + this._minimapWidth + 12, right - width);
+                const { x: left, y: top } = TouchHud.toDesign(x, Numeric.max(this.margins.y, layout?.box.y ?? 0));
+                closeButton[0].style.setProperty("left", `${left}px`, "important");
+                closeButton[0].style.setProperty("top", `${top}px`, "important");
+            } else {
+                const closeButtonPos = Numeric.min(
+                    this.margins.x + this._minimapWidth + 16,
+                    screenWidth - (closeButton.outerWidth() ?? 0)
+                ) / uiScale;
+                closeButton.css("left", `${closeButtonPos}px`);
+            }
 
             this._border.clear();
             this._border.setStrokeStyle({

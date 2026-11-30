@@ -6,7 +6,7 @@ import { Ammos } from "@common/definitions/items/ammos";
 import { HealingItems } from "@common/definitions/items/healingItems";
 import { type GunDefinition } from "@common/definitions/items/guns";
 import { PerkCategories, PerkIds, type PerkDefinition } from "@common/definitions/items/perks";
-import { DEFAULT_SCOPE, type ScopeDefinition } from "@common/definitions/items/scopes";
+import { DEFAULT_SCOPE, Scopes, type ScopeDefinition } from "@common/definitions/items/scopes";
 import { Skins } from "@common/definitions/items/skins";
 import { Loots } from "@common/definitions/loots";
 import { type GameOverData } from "@common/packets/gameOverPacket";
@@ -195,6 +195,9 @@ class UIManagerClass {
         infectionBar: $<HTMLDivElement>("#infection-bar"),
 
         killFeed: $<HTMLDivElement>("#kill-feed"),
+        touchReload: $<HTMLButtonElement>("#touch-reload"),
+        touchReloadClip: $<HTMLSpanElement>("#touch-reload-clip"),
+        touchReloadReserve: $<HTMLSpanElement>("#touch-reload-reserve"),
 
         gameUi: $<HTMLDivElement>("#game-ui"),
 
@@ -1013,6 +1016,7 @@ class UIManagerClass {
         const activeWeapon = inventory.weapons[activeIndex];
         const count = activeWeapon?.count;
 
+        let reserve: number | string | undefined;
         if (activeWeapon === undefined || count === undefined) {
             this.ui.ammoCounterContainer.hide();
         } else {
@@ -1037,6 +1041,7 @@ class UIManagerClass {
                 }
 
                 showReserve = totalAmmo !== 0;
+                reserve = totalAmmo;
 
                 this.ui.reserveAmmo
                     .show()
@@ -1050,6 +1055,16 @@ class UIManagerClass {
 
             if (InputManager.isMobile) {
                 this.ui.reloadIcon.toggle(activeWeapon.definition.defType !== DefinitionType.Throwable);
+            }
+        }
+
+        // touch controls: the reload button beside the aim stick shows the gun's magazine and reserve
+        if (InputManager.isMobile) {
+            const isGun = activeWeapon?.definition.defType === DefinitionType.Gun && count !== undefined;
+            this.ui.touchReload.toggle(isGun);
+            if (isGun) {
+                this.ui.touchReloadClip.text(count).toggleClass("empty", count === 0);
+                this.ui.touchReloadReserve.text(reserve ?? 0);
             }
         }
 
@@ -1361,6 +1376,15 @@ class UIManagerClass {
         (
             this._scopeSlotCache[this.inventory.scope.idString] ??= $(`#${this.inventory.scope.idString}-slot`)
         ).addClass("active");
+
+        // touch controls: the scopes show only when there is more than one to choose from
+        if (InputManager.isMobile) {
+            let owned = 0;
+            for (const scope of Scopes) {
+                if ((this.inventory.items[scope.idString] ?? 0) > 0) owned++;
+            }
+            $("#scopes-container").toggleClass("touch-single-scope", owned <= 1 && !UI_DEBUG_MODE);
+        }
     }
 
     private _killMessageTimeoutID?: number;

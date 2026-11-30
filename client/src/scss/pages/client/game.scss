@@ -2567,23 +2567,6 @@
     }
 }
 
-#joysticks-containers {
-    user-select: none;
-    width: 100vw;
-    height: 100vh;
-    position: absolute;
-    top: 0;
-    left: 0;
-    display: flex;
-    z-index: 1000;
-
-    div {
-        height: 100%;
-        width: 50%;
-        display: flex;
-    }
-}
-
 #weapons-container,
 #healing-items-container,
 #ammos-container,
