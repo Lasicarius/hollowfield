@@ -997,6 +997,7 @@ export const Game = new (class Game {
     }
 
     private _pageHidden = document.hidden;
+    private _quietUntilFrame = false;
 
     /**
      * The page was hidden or shown. Updates keep arriving while it is hidden (where the
@@ -1010,7 +1011,11 @@ export const Game = new (class Game {
         if (hidden === this._pageHidden) return;
         this._pageHidden = hidden;
         ParticleManager.paused = hidden;
-        SoundManager.quiet = hidden;
+        // sounds stay off until the first frame is drawn: the timers that ran out while the
+        // page was hidden all fire in that frame, and would start their sounds at once
+        // (out of a match no frame is drawn, so there they start again at once)
+        SoundManager.quiet = hidden || this.gameStarted;
+        this._quietUntilFrame = !hidden && this.gameStarted;
         if (hidden) return;
 
         for (const bullet of [...this.bullets]) bullet.destroy();
@@ -1646,6 +1651,11 @@ export const Game = new (class Game {
     }
 
     render(): void {
+        // the first frame after the page was shown: one-off sounds may start again
+        if (this._quietUntilFrame) {
+            this._quietUntilFrame = false;
+            SoundManager.quiet = false;
+        }
         if (!this.gameStarted) return;
         const delta = this.pixi.ticker.deltaMS;
 
