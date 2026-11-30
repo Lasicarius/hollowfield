@@ -3,6 +3,7 @@ import { Bullets, type BulletDefinition } from "@common/definitions/bullets";
 import { type ExplosionDefinition } from "@common/definitions/explosions";
 import type { SingleGunNarrowing } from "@common/definitions/items/guns";
 import { PerkData, PerkIds } from "@common/definitions/items/perks";
+import { Scopes } from "@common/definitions/items/scopes";
 import { Loots, type LootDefinition } from "@common/definitions/loots";
 import { MapPings, type MapPing } from "@common/definitions/mapPings";
 import { ModeDefinition, ModeName, Modes } from "@common/definitions/modes";
@@ -1194,6 +1195,14 @@ export class Game implements GameData {
         player.playerId = verifyPlayerToken(packet.playerToken);
 
         player.isMobile = packet.isMobile;
+        // A touch player starts on the closer of the two views everyone holds (see the tuning module)
+        if (player.isMobile) {
+            const scope = Scopes.fromStringSafe(Tuning.match.touchStartScope);
+            if (scope !== undefined && player.inventory.items.hasItem(scope.idString)) {
+                player.inventory.scope = scope;
+                player.effectiveScope = scope;
+            }
+        }
         const skin = packet.skin;
         if (
             skin.defType === DefinitionType.Skin

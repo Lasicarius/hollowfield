@@ -16,6 +16,7 @@ import { tmpdir } from "node:os";
 import { basename, dirname, join } from "node:path";
 import { WebSocket } from "ws";
 import { GameConstants, ObjectCategory } from "../../common/src/constants";
+import { Scopes } from "../../common/src/definitions/items/scopes";
 import { Skins } from "../../common/src/definitions/items/skins";
 import { DisconnectCode, Platform } from "../../common/src/handshake";
 import { InputPacket, type InputData } from "../../common/src/packets/inputPacket";
@@ -157,6 +158,8 @@ interface Session {
     readonly received: PacketType[]
     /** This player's position, from update packets */
     position?: Vector
+    /** The zoom level of this player's view, from update packets */
+    zoom?: number
     /** Resolves with the close code and reason */
     readonly closed: Promise<{ code: number, reason: string }>
     /** Rejects if the upgrade is refused; resolves when the socket is open */
@@ -211,6 +214,7 @@ function connect(address: string, firstMessage?: ArrayBuffer | Uint8Array, heade
 
             if (packet.type !== PacketType.Update) continue;
             ownId ??= packet.playerData?.id?.id;
+            if (packet.playerData?.zoom !== undefined) session.zoom = packet.playerData.zoom;
             for (const object of [...(packet.fullDirtyObjects ?? []), ...(packet.partialDirtyObjects ?? [])]) {
                 if (object.id !== ownId) continue;
                 const position = (object.data as { position?: Vector }).position;
@@ -331,6 +335,13 @@ async function main(): Promise<void> {
         await Promise.all([keyboard.opened, touch.opened]);
         await until(() => keyboard.position !== undefined && touch.position !== undefined);
         const start = { keyboard: { ...keyboard.position } as Vector, touch: { ...touch.position } as Vector };
+
+        // Both hold the 1x and the 2x scope from the start; only the one selected differs
+        await until(() => keyboard.zoom !== undefined && touch.zoom !== undefined, 3000);
+        check("a keyboard player starts on the farther view (the 2x scope)",
+            keyboard.zoom === Scopes.fromString("2x_scope").zoomLevel, `zoom ${keyboard.zoom}`);
+        check("a touch player starts on the closer view (the 1x scope)",
+            touch.zoom === Scopes.fromString("1x_scope").zoomLevel, `zoom ${touch.zoom}`);
 
         const still = { up: false, down: false, left: false, right: false };
         const base = { attacking: false, turning: false, actions: [], pingSeq: 0 } as const;

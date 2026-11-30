@@ -29,7 +29,14 @@ export const DefaultTuning = {
         /** Time between two bots arriving while a match fills. */
         botFillInterval: 0.25,
         /** A match with no real player connected (playing or watching) is closed after this long. */
-        closeWhenEmptyAfter: 15
+        closeWhenEmptyAfter: 15,
+        /**
+         * The scope a player on a touch device has selected when a match starts. Everyone holds the
+         * 1x and the 2x scope from the start and begins on the 2x; a phone draws that view so small
+         * that touch players begin on the closer one and switch to the farther one with a tap.
+         * An id the player does not hold from the start is ignored.
+         */
+        touchStartScope: "1x_scope"
     },
 
     /** The infected. They are driven by the same controller as bots but are never participants. */
