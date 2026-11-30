@@ -195,21 +195,99 @@
     font-size: 17px;
     @include variables.text-shadow;
 
+    // While the gas moves the timer pulses from orange to dark and back. Two layers under
+    // the text do it with opacity alone (no repaint per frame): the dark one below, the
+    // orange one fading out and in above it, their opacities chosen so the result has the
+    // same colour at every moment as fading the background itself
     &.advancing {
-        animation: advancing 2s linear infinite;
-    }
+        position: relative;
+        isolation: isolate;
+        background-color: transparent;
 
-    @keyframes advancing {
-        0% {
-            background-color: rgba(palette.$orange, 0.67);
+        &::before,
+        &::after {
+            content: "";
+            position: absolute;
+            inset: 0;
+            z-index: -1;
+            border-radius: inherit;
+            pointer-events: none;
+            animation: advancing-dark 2s linear infinite;
         }
 
-        50% {
+        &::before {
             background-color: #000000aa;
         }
 
-        100% {
+        &::after {
             background-color: rgba(palette.$orange, 0.67);
+            animation-name: advancing-light;
+        }
+    }
+
+    @keyframes advancing-dark {
+        0% {
+            opacity: 0;
+        }
+
+        10% {
+            opacity: 0.431;
+        }
+
+        20% {
+            opacity: 0.669;
+        }
+
+        30% {
+            opacity: 0.82;
+        }
+
+        40% {
+            opacity: 0.924;
+        }
+
+        50% {
+            opacity: 1;
+        }
+
+        60% {
+            opacity: 0.924;
+        }
+
+        70% {
+            opacity: 0.82;
+        }
+
+        80% {
+            opacity: 0.669;
+        }
+
+        90% {
+            opacity: 0.431;
+        }
+
+        100% {
+            opacity: 0;
+        }
+    }
+
+    // on phones the chip is not positioned, but its pulse layers need it as their box
+    html.touch-controls #game-ui #touch-status &.advancing {
+        position: relative;
+        background: transparent;
+    }
+
+    @keyframes advancing-light {
+        0% {
+            opacity: 1;
+        }
+
+        50% {
+            opacity: 0;
+        }
+
+        100% {
+            opacity: 1;
         }
     }
 
@@ -292,21 +370,89 @@
             padding: 7px;
         }
 
+        // red to dark and back, with opacity only (see the gas timer's pulse)
         &.downed {
-            animation: downed 1s linear infinite;
-        }
+            isolation: isolate;
+            background-color: transparent;
 
-        @keyframes downed {
-            0% {
-                background-color: #ff0000aa;
+            &::before,
+            &::after {
+                content: "";
+                position: absolute;
+                inset: 0;
+                z-index: -1;
+                border-radius: inherit;
+                pointer-events: none;
+                animation: downed-dark 1s linear infinite;
             }
 
-            50% {
+            &::before {
                 background-color: #000000aa;
             }
 
-            100% {
+            &::after {
                 background-color: #ff0000aa;
+                animation-name: downed-light;
+            }
+        }
+
+        @keyframes downed-dark {
+            0% {
+                opacity: 0;
+            }
+
+            10% {
+                opacity: 0.429;
+            }
+
+            20% {
+                opacity: 0.667;
+            }
+
+            30% {
+                opacity: 0.818;
+            }
+
+            40% {
+                opacity: 0.923;
+            }
+
+            50% {
+                opacity: 1;
+            }
+
+            60% {
+                opacity: 0.923;
+            }
+
+            70% {
+                opacity: 0.818;
+            }
+
+            80% {
+                opacity: 0.667;
+            }
+
+            90% {
+                opacity: 0.429;
+            }
+
+            100% {
+                opacity: 0;
+            }
+        }
+
+        @keyframes downed-light {
+            0% {
+                opacity: 1;
+            }
+
+            50% {
+                opacity: 0;
+            }
+
+            100% {
+                opacity: 1;
             }
         }
 
@@ -924,6 +1070,8 @@
     }
     */
 
+    // Both bars are full width and scaled from the left by the script: a transform is
+    // drawn by the compositor, where a width would lay the page out on every change
     #health-bar,
     #health-bar-animation {
         position: absolute;
@@ -932,11 +1080,12 @@
         border-radius: 2px;
         height: 100%;
         width: 100%;
+        transform-origin: left center;
     }
 
     #health-bar {
         background-color: palette.$light;
-        transition: width ease-in-out 50ms;
+        transition: transform ease-in-out 50ms;
     }
 
     #shield-bar {
@@ -1021,21 +1170,46 @@
         }
     }
 
-    .flashing {
-        animation: 0.5s ease-in-out 0.5s infinite flashing;
+    // Low health: the bar pulses from black to red and back. Two layers over the bar do it
+    // with opacity alone (no repaint per frame): black, and red fading in and out over it,
+    // which gives the same colours as fading the background from black to red
+    .flashing::before,
+    .flashing::after {
+        content: "";
+        position: absolute;
+        inset: 0;
+        border-radius: inherit;
+        opacity: 0;
+        animation: 0.5s ease-in-out 0.5s infinite flashing-cover;
+    }
+
+    .flashing::before {
+        background-color: #000000;
+    }
+
+    .flashing::after {
+        background-color: #ff0000;
+        animation-name: flashing;
+    }
+
+    @keyframes flashing-cover {
+        0%,
+        100% {
+            opacity: 1;
+        }
     }
 
     @keyframes flashing {
         0% {
-            background-color: #000000;
+            opacity: 0;
         }
 
         50% {
-            background-color: #ff0000;
+            opacity: 1;
         }
 
         100% {
-            background-color: #000000;
+            opacity: 0;
         }
     }
 }
@@ -1078,7 +1252,12 @@
         width: 0;
     }
 
+    // full width, scaled from the left by the script (see the health bar)
     #adrenaline-bar {
+        width: 100%;
+        transform: scaleX(0);
+        transform-origin: left center;
+        transition: transform ease-in-out 50ms;
         background: palette.$orange;
         background: palette.$orange;
 

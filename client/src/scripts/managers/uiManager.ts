@@ -48,6 +48,25 @@ function safeRound(value: number): number {
 /**
  * This class manages the game UI
  */
+/**
+ * Writes an inline style only when it differs from what was last written: a write that
+ * changes nothing still makes the browser recalculate the element's style.
+ */
+const writtenStyles = new WeakMap<HTMLElement, Map<string, string>>();
+function setStyle(element: HTMLElement, property: string, value: string): void {
+    let written = writtenStyles.get(element);
+    if (written === undefined) writtenStyles.set(element, written = new Map());
+    if (written.get(property) === value) return;
+    written.set(property, value);
+    element.style.setProperty(property, value);
+}
+
+/** Writes an element's text only when it changed. */
+function setText(element: HTMLElement, value: string | number): void {
+    const text = String(value);
+    if (element.textContent !== text) element.textContent = text;
+}
+
 class UIManagerClass {
     private maxHealth = GameConstants.player.defaultHealth;
 
@@ -677,6 +696,8 @@ class UIManagerClass {
     }
 
     private _oldHealthPercent = 100;
+    /** The damage trail behind the health bar while it shrinks to the new health. */
+    private _healthAnimation?: Animation;
 
     updateUI(data: PlayerData): void {
         const {
@@ -798,24 +819,28 @@ class UIManagerClass {
             const normalizedHealth = this.health / this.maxHealth;
             const healthPercent = 100 * normalizedHealth;
 
-            this.ui.healthBar
-                .width(`${healthPercent}%`)
-                .css("background-color", this.getHealthColor(normalizedHealth, Game.activePlayer?.downed))
-                .toggleClass("flashing", healthPercent <= 25);
+            // The bars are scaled (drawn by the compositor) rather than resized (which
+            // lays out the page), and nothing is written that has not changed
+            const bar = this.ui.healthBar[0];
+            setStyle(bar, "transform", `scaleX(${normalizedHealth})`);
+            setStyle(bar, "background-color", this.getHealthColor(normalizedHealth, Game.activePlayer?.downed));
+            const flashing = healthPercent <= 25;
+            if (bar.classList.contains("flashing") !== flashing) bar.classList.toggle("flashing", flashing);
 
-            this.ui.healthAnim.stop();
+            const anim = this.ui.healthAnim[0];
+            this._healthAnimation?.cancel();
+            this._healthAnimation = undefined;
             if (this._oldHealthPercent - healthPercent >= 1) { // only animate larger changes in health
-                this.ui.healthAnim
-                    .width(`${this._oldHealthPercent}%`)
-                    .animate({ width: `${healthPercent}%` }, 500);
-            } else {
-                this.ui.healthAnim.width(`${healthPercent}%`);
+                this._healthAnimation = anim.animate(
+                    [{ transform: `scaleX(${this._oldHealthPercent / 100})` }, { transform: `scaleX(${normalizedHealth})` }],
+                    { duration: 500, easing: "ease-in-out" }
+                );
             }
+            setStyle(anim, "transform", `scaleX(${normalizedHealth})`);
             this._oldHealthPercent = healthPercent;
 
-            this.ui.healthBarAmount
-                .text(safeRound(this.health))
-                .css("color", healthPercent <= 40 || Game.activePlayer?.downed ? "#ffffff" : "#000000");
+            setText(this.ui.healthBarAmount[0], safeRound(this.health));
+            setStyle(this.ui.healthBarAmount[0], "color", healthPercent <= 40 || Game.activePlayer?.downed ? "#ffffff" : "#000000");
         }
 
         if (teammates && Game.isTeamMode) {
@@ -904,10 +929,9 @@ class UIManagerClass {
         if (hasMinMax || hasAdrenaline) {
             const percent = 100 * this.adrenaline / this.maxAdrenaline;
 
-            this.ui.adrenalineBar.width(`${percent}%`);
-            this.ui.adrenalineBarAmount
-                .text(safeRound(this.adrenaline))
-                .css("color", this.adrenaline < 7 ? "#ffffff" : "#000000");
+            setStyle(this.ui.adrenalineBar[0], "transform", `scaleX(${percent / 100})`);
+            setText(this.ui.adrenalineBarAmount[0], safeRound(this.adrenaline));
+            setStyle(this.ui.adrenalineBarAmount[0], "color", this.adrenaline < 7 ? "#ffffff" : "#000000");
         }
 
         if (shield !== undefined) {
@@ -1353,7 +1377,7 @@ class UIManagerClass {
                 this._playSlotAnimation(itemSlot);
             }
 
-            countElem.text(count);
+            if (countElem.length) setText(countElem[0], count);
 
             if (Game.activePlayer) {
                 const backpack = Game.activePlayer.equipment.backpack;
@@ -1364,10 +1388,12 @@ class UIManagerClass {
 
             itemSlot.toggleClass("has-item", isPresent);
 
-            itemSlot.css("outline", count === 0 || itemDef.noDrop || Game.spectating ? "none" : "");
+            if (itemSlot.length) {
+                setStyle(itemSlot[0], "outline", count === 0 || itemDef.noDrop || Game.spectating ? "none" : "");
 
-            if ((itemDef.defType === DefinitionType.Ammo || itemDef.defType === DefinitionType.HealingItem) && itemDef.hideUnlessPresent) {
-                itemSlot.css("visibility", isPresent ? "visible" : "hidden");
+                if ((itemDef.defType === DefinitionType.Ammo || itemDef.defType === DefinitionType.HealingItem) && itemDef.hideUnlessPresent) {
+                    setStyle(itemSlot[0], "visibility", isPresent ? "visible" : "hidden");
+                }
             }
 
             if (itemDef.defType === DefinitionType.Scope && !UI_DEBUG_MODE) {
