@@ -195,6 +195,8 @@ export const CVarCasters = Object.freeze({
     pf_show_pos: Casters.toBoolean,
     pf_show_inout: Casters.toBoolean,
     pf_net_graph: Casters.generateUnionCaster([0, 1, 2]),
+    // records frame times during a match and shows the frame rate on the end screen
+    pf_frame_stats: Casters.toBoolean,
     // 0: off
     // 1: label only
     // 2: graph & label
@@ -385,6 +387,7 @@ export const defaultClientCVars: SimpleCVarMapping = Object.freeze({
     pf_show_pos: false,
     pf_show_inout: false,
     pf_net_graph: 1,
+    pf_frame_stats: false,
 
     db_show_hitboxes: false,
     db_show_hitboxes_players: false,

@@ -216,6 +216,20 @@ $tap: 44px; // smallest tap target (Apple's guideline; Android's 48dp is close t
     display: none;
 }
 
+// Frame-rate readout on the end screen (only when frame statistics are switched on)
+#frame-stats {
+    max-width: 90%;
+    margin-top: 8px;
+    padding: 4px 8px;
+    border-radius: 6px;
+    background: rgba(0, 0, 0, 0.6);
+    font-family: monospace;
+    font-size: 12px;
+    text-align: center;
+    user-select: text;
+    -webkit-user-select: text;
+}
+
 @keyframes rotate-overlay-turn {
     0%, 20% { transform: rotate(0deg); }
     50%, 70% { transform: rotate(-90deg); }

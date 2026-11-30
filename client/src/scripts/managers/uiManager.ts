@@ -409,6 +409,22 @@ class UIManagerClass {
 
     gameOverScreenTimeout: number | undefined;
 
+    private _frameStats: JQuery<HTMLDivElement> | undefined;
+
+    /**
+     * Shows the frame-rate readout (see `Game.reportFrameStats`) at the bottom of the
+     * end screen, or removes it when `text` is undefined.
+     */
+    showFrameStats(text: string | undefined): void {
+        if (text === undefined) {
+            this._frameStats?.remove();
+            this._frameStats = undefined;
+            return;
+        }
+        this._frameStats ??= $<HTMLDivElement>('<div id="frame-stats"></div>').appendTo(this.ui.gameOverOverlay);
+        this._frameStats.text(text);
+    }
+
     showGameOverScreen(packet: GameOverData): void {
         Game.gameOver = true;
 

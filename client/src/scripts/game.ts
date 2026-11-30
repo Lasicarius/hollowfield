@@ -59,6 +59,7 @@ import { SyncedParticle } from "./objects/syncedParticle";
 import { autoPickup, fetchServerData, finalizeUI, resetPlayButtons, setUpUI, teamSocket, unlockPlayButtons, updateDisconnectTime } from "./ui";
 import { EMOTE_SLOTS, LAYER_TRANSITION_DELAY, PERK_MESSAGE_FADE_TIME, PIXI_SCALE, UI_DEBUG_MODE } from "./utils/constants";
 import { DebugRenderer } from "./utils/debugRenderer";
+import { FrameRecorder, formatFrameSummary } from "./utils/frameStats";
 import { setUpNetGraph } from "./utils/graph/netGraph";
 import { Identity } from "./utils/identity";
 import { loadSpritesheets, SuroiSprite } from "./utils/pixi";
@@ -653,6 +654,14 @@ export const Game = new (class Game {
 
     readonly netGraph = setUpNetGraph();
 
+    /**
+     * Frame times of the current match, recorded only when `pf_frame_stats` is on
+     * or the page was opened with `?perf=1` (read once, the address is left alone).
+     */
+    readonly frameRecorder = new FrameRecorder();
+    readonly frameStatsFromUrl = new URLSearchParams(window.location.search).get("perf") === "1";
+    private _recordFrames = false;
+
     readonly fontObserver = new FontFaceObserver("Inter", { weight: 600 }).load();
 
     music!: Sound;
@@ -1016,6 +1025,7 @@ export const Game = new (class Game {
                 break;
             case PacketType.GameOver:
                 UIManager.showGameOverScreen(packet);
+                this.reportFrameStats(true);
                 break;
             case PacketType.Kill:
                 UIManager.processKillPacket(packet);
@@ -1121,6 +1131,10 @@ export const Game = new (class Game {
         ui.canvas.addClass("active");
         ui.splashUi.fadeOut(400, () => resetPlayButtons());
 
+        this.frameRecorder.reset();
+        this._recordFrames = this.frameStatsFromUrl || GameConsole.getBuiltInCVar("pf_frame_stats");
+        UIManager.showFrameStats(undefined);
+
         ui.killLeaderLeader.html(translate("msg_waiting_for_leader"));
         ui.killLeaderCount.text("0");
         ui.spectateKillLeader.addClass("btn-disabled");
@@ -1138,6 +1152,10 @@ export const Game = new (class Game {
             ui.gameMenu.fadeOut(250);
             ui.splashOptions.addClass("loading");
             ui.loaderText.text("");
+
+            // Left before the end of the match: the numbers still go to the console
+            if (!this.gameOver) this.reportFrameStats(false);
+            this._recordFrames = false;
 
             SoundManager.stopAll();
             this.gameOver = true;
@@ -1200,6 +1218,9 @@ export const Game = new (class Game {
         if (!this.gameStarted) return;
         const delta = this.pixi.ticker.deltaMS;
 
+        // elapsedMS is the real time since the last rendered frame (deltaMS is capped at 100 ms)
+        if (this._recordFrames) this.frameRecorder.add(this.pixi.ticker.elapsedMS);
+
         // execute timeouts
         const now = Date.now();
         for (const timeout of this._timeouts) {
@@ -1260,6 +1281,32 @@ export const Game = new (class Game {
             const fps = Math.round(this.pixi.ticker.FPS);
             this.netGraph.fps.addEntry(fps);
         }
+    }
+
+    /**
+     * Writes the frame-rate summary of the match so far to the console and,
+     * if `showOnScreen`, to the end screen. Does nothing unless frames are recorded.
+     */
+    reportFrameStats(showOnScreen: boolean): void {
+        if (!this._recordFrames) return;
+
+        const renderer = this.pixi.renderer;
+        const wantHighRes = InputManager.isMobile
+            ? GameConsole.getBuiltInCVar("mb_high_res_textures")
+            : GameConsole.getBuiltInCVar("cv_high_res_textures");
+        // Same rule as loadSpritesheets: WebGL without 4096 px textures gets the low-resolution atlas
+        const gl = (renderer as { gl?: WebGLRenderingContext }).gl;
+        const highRes = wantHighRes && (gl === undefined || gl.getParameter(gl.MAX_TEXTURE_SIZE) >= 4096);
+
+        const text = formatFrameSummary(this.frameRecorder.summary(), {
+            devicePixelRatio: window.devicePixelRatio || 1,
+            renderResolution: renderer.resolution,
+            atlas: highRes ? "high-res" : "low-res",
+            canvasWidth: this.pixi.canvas.width,
+            canvasHeight: this.pixi.canvas.height
+        });
+        console.log(text);
+        if (showOnScreen) UIManager.showFrameStats(text);
     }
 
     private _lastUpdateTime = 0;
