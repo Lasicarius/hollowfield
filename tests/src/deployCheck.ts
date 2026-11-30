@@ -13,7 +13,7 @@
 */
 
 import { WebSocket } from "ws";
-import { Brand, unfilledBrandSettings } from "../../common/src/brand";
+import { Brand, releaseHost, unfilledBrandSettings } from "../../common/src/brand";
 import { GameConstants } from "../../common/src/constants";
 import { Skins } from "../../common/src/definitions/items/skins";
 import { DisconnectCode, Platform, platformTag } from "../../common/src/handshake";
@@ -242,9 +242,17 @@ async function checkPages(mainPage: Reply): Promise<void> {
     }
 
     // Only the released host may be indexed; the deployment removes the build's
-    // noindex tag there and nowhere else
-    const domain = Brand.domain.trim().replace(/^https?:\/\//, "").replace(/\/+$/, "");
-    const released = domain !== "" && new URL(base).host === domain;
+    // noindex tag there and nowhere else, comparing its own host with the
+    // build's release-host.txt
+    const domain = releaseHost();
+    const releaseHostFile = await get("/release-host.txt");
+    check(
+        "release-host.txt is served and names this checkout's release host",
+        // An empty file may come back as 204 from some static servers
+        (releaseHostFile.status === 200 || (releaseHostFile.status === 204 && domain === "")) && releaseHostFile.text === (domain === "" ? "" : `${domain}\n`),
+        `status ${releaseHostFile.status}, ${JSON.stringify(releaseHostFile.text.slice(0, 120))}, checkout "${domain}"`
+    );
+    const released = domain !== "" && new URL(base).hostname === domain;
     const wrongIndexing = [...texts]
         .filter(([, text]) => metaContents(text, "robots").some(content => /noindex/i.test(content)) === released)
         .map(([path]) => path);
@@ -350,6 +358,11 @@ async function main(): Promise<void> {
         `server ${info.protocolVersion}, checkout ${GameConstants.protocolVersion}`
     );
     check("the server requires the client build that is being served", info.clientBuildId === build && info.enforceClientBuild === true, `server wants "${info.clientBuildId}" (enforced: ${info.enforceClientBuild}), build.json says "${build}"`);
+
+    const healthReply = await get("/api/health");
+    const health = healthReply.json<{ ok?: boolean, build?: string | null }>() ?? {};
+    check("health answers 200 with ok true", healthReply.status === 200 && health.ok === true, `status ${healthReply.status}: ${healthReply.text.slice(0, 200)}`);
+    check("health reports the build that is being served", health.build === build && build !== "", `health says "${health.build}", build.json says "${build}"`);
 
     const foreign = await get("/api/serverInfo", { headers: { Origin: foreignOrigin } });
     check("another site's origin is refused", foreign.status === 403, `status ${foreign.status}`);
