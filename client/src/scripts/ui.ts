@@ -616,7 +616,10 @@ export async function fetchServerData(): Promise<"ok" | "failed" | "update"> {
 }
 
 /** The line in the play panel that shows the region in use, and the list it opens. */
+let regionLineReady = false;
 function setUpRegionLine(): void {
+    if (regionLineReady) return;
+    regionLineReady = true;
     const line = $<HTMLDivElement>("#region-line");
     const button = $<HTMLButtonElement>("#region-line-btn");
     const text = $<HTMLSpanElement>("#region-line-text");
@@ -1794,8 +1797,11 @@ export async function setUpUI(): Promise<void> {
         waitingForInviteRegion = true;
         void inviteRegionReady().then(state => {
             waitingForInviteRegion = false;
-            // The link stays in the address, so a reload tries the party's region again
+            // The link and the tab's note of its region stay, so a reload tries the party's
+            // region again; this page goes on with the player's own choice
             if (state === "down") {
+                visitInviteRegion = undefined;
+                applyRegionChoice();
                 backToMenu("region_invite_unreachable");
                 return;
             }
