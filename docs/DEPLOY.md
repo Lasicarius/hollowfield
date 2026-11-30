@@ -106,7 +106,7 @@ Every environment variable the container's start script (`deploy/entrypoint.sh`,
 | `CLIENT_BUILD_ID` | read from `client/dist/build.json` | The client build the server requires. |
 | `ENFORCE_CLIENT_BUILD` | `true` | Set to `false` to report a newer build without refusing older ones. |
 | `MATCH_LOG` | `/data/matches.jsonl` | Where match results are appended, one file per UTC day: `/data/matches.jsonl` means `/data/matches-2026-11-30.jsonl` and so on. A file at the undated path itself, from before logs were dated, is deleted once nothing has been written to it for the retention period. `off` disables it. |
-| `LOG_RETENTION_DAYS` | `90` | Days the dated match logs and the analytics events are kept; older ones are deleted at start and once a day. A whole number from 1 to 36500; the entrypoint drops anything else with a warning. |
+| `LOG_RETENTION_DAYS` | `90` | Days the dated match logs and the analytics events are kept; older ones are deleted at start and once a day. A whole number from 1 to 36500. The entrypoint drops a value that is not 1 to 5 digits or is 0, with a warning; the server ignores a larger one (36501 to 99999) without a word and keeps 90. |
 | `ANALYTICS_DB` | `/data/analytics.db` in the container, unset elsewhere | The analytics database (SQLite) in the main server. `off` in the container, or unset outside it, records nothing. |
 | `STATS_SECRET` | unset | Password of the stats page at `/api/stats` (HTTP basic authentication, any user name). Unset, the page does not exist. Use a long random value, for example `openssl rand -hex 24`: a value shorter than 20 characters leaves the page off, with a warning at start, because the right password is always let in and only its length makes guessing from many addresses hopeless. |
 | `DISCORD_URL` | unset | A community link for the client's Discord button, written into `config.js` as `discordUrl` at start. Only a plain `https://` address (host, optional port, a path of letters, digits and `. _ ~ / -`) is written; anything else is left out with a warning, and without it the button follows the build's own setting. |
@@ -140,6 +140,8 @@ A value of `MAX_GAMES`, `MAX_PLAYERS_PER_GAME`, `MAX_SOCKETS_PER_ADDRESS`, `MAX_
 
 The game rules live in the server config file. The image uses `deploy/server.config.json`: the `village` map, solo, the map's own spawn rule (`"spawn": { "mode": "default" }`, so the village's edge spawns apply), a cap on participants per game (`maxPlayersPerGame`: real players and bots count, zombies do not), 5 games, party lobbies (squad, up to 4), per-address limits of 32 game sockets and 60 joins a minute per game, at most 3 lobbies open at once and 20 lobby sockets (new lobbies and joins) a minute per address (`maxCustomTeams`, `maxLobbyRequests`), and **no roles**. The numbers of a village match (gas, join window, spawn band, zombies, bots) are in `server/src/data/tuning.ts` and can be changed without a rebuild through `TUNING`, or through a config file mounted at the path in `SERVER_CONFIG`. A `tuning` key in `deploy/server.config.json` is copied into the image at build time, so changing it needs a rebuild. `server/config.example.json` defines developer roles with well-known passwords; never deploy it as it is.
 
+**Party lobbies** are set only in the config file; no environment variable turns them on. `"parties": { "teamMode": "squad", "maxSize": 4 }` turns them on (remove the key to turn them off: `/team` then answers 404 and the menu has no Play with friends), `maxSize` is the most members a lobby holds (at most the team size of `teamMode`), `maxCustomTeams` the lobbies one address may have open at once and `maxLobbyRequests` (`{ "count", "duration" }` in milliseconds) the lobby sockets one address may open in that window. In the container, change them by mounting a config file at the path in `SERVER_CONFIG`. `server/config.example.json`, the file a local run starts from, has no `parties` key, so lobbies are off there until it is added.
+
 ## Option B: a server you manage (no container)
 
 Requirements: Bun 1.3 or newer, NGINX, a domain with a certificate (for example from Let's Encrypt).
@@ -149,10 +151,11 @@ git clone https://github.com/Lasicarius/hollowfield.git /opt/game && cd /opt/gam
 bun install --frozen-lockfile
 ART_OVERLAY_DIR=/path/to/private/art-overlay SPRITESHEET_MODES=normal bun build:client
 cp deploy/server.config.json server/config.json      # then edit it if needed
+rm -rf client/.html-templates                        # the previous build's pages, if any
 PUBLIC_URL=https://play.example.com bash deploy/prepare-client.sh client/dist
 ```
 
-The build needs an x86-64 Linux machine (or macOS); see the note on the sprite packer above. Run `deploy/prepare-client.sh` again after every client build, because a build replaces its output: it writes `client/dist/config.js` (where the API is, plus `discordUrl` when `DISCORD_URL` is set), puts the public address in for the `__PUBLIC_URL__` token in the built pages (canonical links and share cards, which are broken without it), and removes the noindex robots tag when the build's `release-host.txt` names this host. It is the same step the container runs at start.
+The build needs an x86-64 Linux machine (or macOS); see the note on the sprite packer above. Run `deploy/prepare-client.sh` again after every client build, because a build replaces its output, and delete `client/.html-templates` first: on its first run the script keeps a copy of the built pages there and builds every later run's pages from that copy, so without the delete it puts the old build's `index.html` back, naming scripts the new build no longer has. The script writes `client/dist/config.js` (where the API is, plus `discordUrl` when `DISCORD_URL` is set), puts the public address in for the `__PUBLIC_URL__` token in the built pages (canonical links and share cards, which are broken without it), and removes the noindex robots tag when the build's `release-host.txt` names this host. It is the same step the container runs at start.
 
 Run the server under a process manager with these variables:
 
@@ -284,7 +287,7 @@ Do not put a CDN or proxy in front that overrides these headers for `index.html`
 ## Releasing a new version
 
 1. Build the client. Each build gets a new build id and writes `client/dist/build.json`.
-2. Put the new `client/dist` in place (and run `deploy/prepare-client.sh` on it outside the container).
+2. Put the new `client/dist` in place. Outside the container, delete `client/.html-templates` and then run `deploy/prepare-client.sh` on it (see Option B); the container starts from a fresh image each time and needs neither.
 3. If the server code or the protocol changed, restart the server. If only the client changed, no restart is needed: the server re-reads `build.json` within five seconds.
 
 From then on the server requires the new build. A player who still has the old client open is told to update the next time they press Play, or at their next page load, and the page reloads itself onto the new build. A player in a match is not interrupted.
@@ -346,13 +349,13 @@ The main server watches its game processes. Each one sends a heartbeat every fiv
 | A game process dies while its game is being built | Same, and everyone waiting for that game gets "no game available" at once instead of waiting. |
 | A game takes longer than 30 seconds to become joinable | Its process is killed (`Game <n>: the game was not ready within 30 s; killing its process`, an error) and the waiting players get "no game available". |
 | A game that cannot be built (an error while building a new match in a process that already ran one) | The process exits at once, with the same result. |
-| A game process stops answering | After 15 seconds of silence its game is no longer handed to new players; after 30 seconds the process is killed (`no word from its process for 30 s`, an error) and the slot freed. Its match ends. |
-| An unhandled promise rejection in a game process or in the main server | Logged as an error; the process keeps running and the match goes on. Without the handler this Bun version would end the process with status 1. The main server counts them in `/api/health`. |
+| A game process stops answering | After 15 seconds of silence (three missed heartbeats) plain Play no longer hands its game out, and `/api/health` may answer 503 `stalled`; members of a party already started into it can still be sent there. after 30 seconds the process is killed (`no word from its process for 30 s`, an error) and the slot freed. Its match ends. |
+| An unhandled promise rejection in a game process or in the main server | Logged as an error; the process keeps running and the match goes on. Without the handler this Bun version would end the process with status 1. `unhandledRejections` in `/api/health` counts only the main server's own; a game process's are only in the log. |
 | An uncaught exception in the main server | It stops its game processes and exits with status 1; the container exits and the platform restarts it. |
 | The main server stops answering (stuck, but running) | The watchdog's checks fail. Sixty seconds after start, then every 15 seconds, it calls `/api/health` with a 10-second limit; after four failures in a row it sends the main server `SIGTERM`, then `SIGKILL` 10 seconds later if it is still there. The container exits and is restarted. A 503 because every slot is full is not a failure. |
 | The main server or NGINX exits for any reason | The entrypoint stops the other and exits with that process's status, or 1 if it was 0, so a restart policy that acts on failures acts. Only a stop asked for by the platform (`SIGTERM`, `SIGINT`) exits 0. |
 
-On Railway the restart policy is "on failure", at most 10 times in a row; after that the service stays down until someone redeploys, which the uptime check below reports. A restart ends every match in progress, like a deploy.
+On Railway the restart policy is Railway's default, "on failure", at most 10 times in a row; nothing in this repository sets it (there is no `railway.json` or `railway.toml`), so check or change it in the service's settings on the dashboard; after that the service stays down until someone redeploys, which the uptime check below reports. A restart ends every match in progress, like a deploy.
 
 ## Rolling back
 
