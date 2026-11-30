@@ -16,8 +16,9 @@
  *    tag removed when the build's release-host.txt names the host of
  *    PUBLIC_URL, and the configuration script tag replaced by the same
  *    configuration inline (one request less before the page can start);
- *  - writes a gzip copy (level 9) next to each file it writes, for NGINX's
- *    gzip_static, and removes a stale one.
+ *  - writes a gzip copy (level 9) and a Brotli copy (quality 11) next to each
+ *    file it writes, for NGINX's gzip_static and brotli_static, and removes a
+ *    stale one.
  *
  * The pages as built are kept in .html-templates next to the folder, with the
  * build id they came from. A new build (another id in build.json, or a page
@@ -35,7 +36,7 @@
 
 import { existsSync, mkdirSync, readdirSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { dirname, join, relative, resolve } from "node:path";
-import { gzipSync } from "node:zlib";
+import { brotliCompressSync, constants, gzipSync } from "node:zlib";
 import { isRegionId, parseRegions, plainOrigin, type RegionEntry } from "../server/src/utils/regionList";
 
 function env(name: string): string | undefined {
@@ -130,17 +131,17 @@ if (!existsSync(dist) || !statSync(dist).isDirectory()) {
 /** Smallest file worth a gzip copy, as NGINX's gzip_min_length in the image */
 const gzipMinBytes = 1024;
 
-/** Writes a file, and a gzip copy of it when it is large enough (a stale copy is removed). */
+/** Writes a file, and compressed copies of it when it is large enough (stale copies are removed). */
 function writeServed(path: string, content: string): void {
     writeFileSync(path, content);
     const bytes = Buffer.byteLength(content);
     if (bytes >= gzipMinBytes) {
         writeFileSync(`${path}.gz`, gzipSync(content, { level: 9 }));
+        writeFileSync(`${path}.br`, brotliCompressSync(content, { params: { [constants.BROTLI_PARAM_QUALITY]: 11 } }));
     } else {
         rmSync(`${path}.gz`, { force: true });
+        rmSync(`${path}.br`, { force: true });
     }
-    // A Brotli copy from the image build would describe the page as built
-    rmSync(`${path}.br`, { force: true });
 }
 
 writeServed(join(dist, "config.js"), `${configScript}\n`);

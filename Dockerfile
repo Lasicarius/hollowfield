@@ -34,14 +34,15 @@ ARG SOURCEMAP=false
 RUN BUILD_ID="${BUILD_ID:-$(cat .build-id 2>/dev/null || true)}" \
     SPRITESHEET_MODES="$SPRITESHEET_MODES" SOURCEMAP="$SOURCEMAP" \
     bun build:client
-# Text files compressed once at level 9, served by NGINX's gzip_static
+# Text files compressed once (gzip level 9 and Brotli quality 11), served by
+# NGINX's gzip_static and brotli_static
 RUN bun deploy/precompress.ts client/dist
 
 # ---- Runtime -----------------------------------------------------------------
 FROM oven/bun:1.3-slim AS runtime
 
 RUN apt-get update \
-    && apt-get install -y --no-install-recommends nginx ca-certificates \
+    && apt-get install -y --no-install-recommends nginx libnginx-mod-http-brotli-static ca-certificates \
     && rm -rf /var/lib/apt/lists/*
 
 WORKDIR /app

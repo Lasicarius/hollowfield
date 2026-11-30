@@ -1,8 +1,9 @@
 /**
  * Compresses the text files of a built client once, at the highest gzip
- * level, next to each file (`main-1a2b.js` gets `main-1a2b.js.gz`), so NGINX
- * can send the copy (`gzip_static on`) instead of compressing every response
- * on the fly at a low level.
+ * level and the highest Brotli quality, next to each file (`main-1a2b.js`
+ * gets `main-1a2b.js.gz` and `main-1a2b.js.br`), so NGINX can send a copy
+ * (`gzip_static on`, `brotli_static on`) instead of compressing every
+ * response on the fly at a low level.
  *
  *   bun deploy/precompress.ts client/dist
  *
@@ -15,7 +16,7 @@
 
 import { readdirSync, readFileSync, statSync, writeFileSync } from "node:fs";
 import { join, relative } from "node:path";
-import { gzipSync } from "node:zlib";
+import { brotliCompressSync, constants, gzipSync } from "node:zlib";
 
 const dist = process.argv[2];
 if (dist === undefined || !statSync(dist, { throwIfNoEntry: false })?.isDirectory()) {
@@ -30,6 +31,7 @@ const minBytes = 1024;
 let files = 0;
 let before = 0;
 let after = 0;
+let afterBrotli = 0;
 
 function walk(folder: string): void {
     for (const entry of readdirSync(folder, { withFileTypes: true })) {
@@ -45,12 +47,15 @@ function walk(folder: string): void {
         if (content.byteLength < minBytes) continue;
         const compressed = gzipSync(content, { level: 9 });
         writeFileSync(`${path}.gz`, compressed);
+        const brotli = brotliCompressSync(content, { params: { [constants.BROTLI_PARAM_QUALITY]: 11 } });
+        writeFileSync(`${path}.br`, brotli);
         files++;
         before += content.byteLength;
         after += compressed.byteLength;
+        afterBrotli += brotli.byteLength;
     }
 }
 
 walk(dist);
 const kb = (bytes: number): string => `${(bytes / 1024).toFixed(0)} KB`;
-console.log(`Precompressed ${files} files: ${kb(before)} -> ${kb(after)} (gzip -9)`);
+console.log(`Precompressed ${files} files: ${kb(before)} -> ${kb(after)} (gzip -9), ${kb(afterBrotli)} (Brotli 11)`);

@@ -16,6 +16,9 @@
 # processes, and "auto" would start one per core of the host (dozens on a
 # shared platform host, each with its own memory).
 worker_processes 2;
+# Serves the .br copies made when the image is built (Debian's
+# libnginx-mod-http-brotli-static, installed by the Dockerfile)
+load_module modules/ngx_http_brotli_static_module.so;
 pid /tmp/nginx.pid;
 error_log /dev/stderr warn;
 
@@ -44,6 +47,9 @@ http {
     # JSON among it) is compressed on the fly as before.
     gzip on;
     gzip_static on;
+    # A browser that accepts Brotli gets the .br copy (smaller than gzip -9);
+    # files without one fall back to gzip as above
+    brotli_static on;
     gzip_vary on;
     gzip_min_length 1024;
     gzip_types text/css application/javascript text/javascript application/json image/svg+xml text/plain;
