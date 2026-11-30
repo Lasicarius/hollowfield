@@ -438,7 +438,7 @@ async function main(): Promise<void> {
     const c = await startServer("leavers", {}, { map: "normal" });
     try {
         console.log("\nMatch log on a map where leaving kills");
-        const readLog = (): Array<Record<string, unknown>> => existsSync(c.matchLog)
+        const readLog = (): Record<string, unknown>[] => existsSync(c.matchLog)
             ? readFileSync(c.matchLog, "utf8").trim().split("\n").filter(line => line !== "").map(line => JSON.parse(line) as Record<string, unknown>)
             : [];
         const address = (await getGame(c, ownVersion)).address as string;
