@@ -156,10 +156,15 @@ $tap: 44px; // smallest tap target (Apple's guideline; Android's 48dp is close t
         height: calc(100% - var(--inset-top) - var(--inset-bottom)) !important;
     }
 
-    // Joystick zones fill the inset HUD box, not the whole screen (was 100vw x 100vh)
+    // The joystick zones cover the whole screen, edge to edge, although the HUD box they
+    // sit in is inset: the stick library draws a stick at the finger's page coordinates
+    // inside its zone, so a zone that does not start at the page's corner draws every
+    // stick away from the finger by the size of the inset.
     html.touch-controls #joysticks-containers {
-        width: 100%;
-        height: 100%;
+        left: calc(-1 * var(--inset-left));
+        top: calc(-1 * var(--inset-top));
+        width: calc(100% + var(--inset-left) + var(--inset-right));
+        height: calc(100% + var(--inset-top) + var(--inset-bottom));
     }
 
     html.touch-controls #mobile-options button {
