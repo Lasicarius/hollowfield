@@ -34,7 +34,7 @@ export const DefaultTuning = {
 
     /** The infected. They are driven by the same controller as bots but are never participants. */
     zombies: {
-        /** Placed around buildings and streets when the match is created. */
+        /** Placed around buildings and streets when the first real player joins a game. */
         initialCount: 35,
         /** No more than this many are alive at once, however many trickle in. */
         maxAlive: 45,
@@ -57,6 +57,37 @@ export const DefaultTuning = {
         noiseMemory: 10,
         /** How far an idle zombie strays from where it was placed. */
         wanderRadius: 12,
+        /** Seconds an idle zombie stands still between two shambles, at random in this range. */
+        idlePause: { min: 1, max: 4 },
+        /** A zombie starts clawing once its target is this close, centre to centre, in units. */
+        attackRange: 5,
+        /** A chased player is dropped for another only when the other is closer than this fraction of the chased one's distance. */
+        switchTargetRatio: 0.6,
+        /** Seconds a zombie keeps walking to where it last saw its target, after giving up the chase, before it idles. */
+        searchTime: 8,
+        /**
+         * Whether a shot carries between the bunker (the basement layer) and the surface. Off: a
+         * shot in the bunker is heard only down there and on its stairs, and one on the surface
+         * only up there.
+         */
+        noiseReachesBunker: false,
+        /** Where the first zombies are placed. */
+        placement: {
+            /** Zombies placed in the bunker under the church. */
+            bunker: 2,
+            /** Share of the others placed inside the larger buildings. */
+            insideShare: 0.25,
+            /** Share of the others placed on a street; the rest go just outside a building. */
+            streetShare: 0.35,
+            /** "Just outside a building" means at most this many units from its walls. */
+            nearBuilding: 14,
+            /** Units kept between two zombies. */
+            spacing: 9,
+            /** Units kept between a zombie and the inner edge of the band where players start. */
+            edgeClearance: 24,
+            /** Units kept between a new zombie and every real player. */
+            playerClearance: 40
+        },
         /** Zombies do not take gas damage, so the ones outside the zone are still there when it closes. */
         gasImmune: true,
         /** Idle zombies left outside the safe zone drift into it, so the horde thickens as the zone shrinks. */
@@ -68,7 +99,9 @@ export const DefaultTuning = {
             /** Seconds between waves. */
             interval: 10,
             /** Zombies per wave. */
-            perWave: 1
+            perWave: 1,
+            /** A zombie walking in is created at least this many units from every real player, out of their sight. */
+            minDistance: 90
         }
     },
 
@@ -80,6 +113,32 @@ export const DefaultTuning = {
         reactionTime: { min: 0.35, max: 0.9 },
         /** Typical aiming mistake in degrees, against a standing and against a moving target. */
         aimError: { standing: 7, moving: 13 },
+        /** Each bot's aiming mistake is the one above times a factor drawn from 1 - spread .. 1 + spread. */
+        aimErrorSpread: 0.3,
+        /** A bot fires in bursts: seconds of holding the trigger, then seconds of pause, each drawn from its range. */
+        burst: { fire: { min: 0.25, max: 0.6 }, pause: { min: 0.35, max: 0.9 } },
+        /** Seconds a bot keeps stepping one way sideways while fighting, drawn from this range, before it changes its mind. */
+        strafeTime: { min: 0.6, max: 1.6 },
+        /** Chance that a bot moves sideways during a strafe period rather than standing its ground. */
+        strafeChance: 0.6,
+        /** Zombies closer than this many units are fought; farther ones are left alone (shots draw more). */
+        zombieRange: 14,
+        /** A bot without a usable gun fights with its fists only an unarmed enemy (or a zombie) closer than this; otherwise it backs off. */
+        fistRange: 8,
+        /** A bot reloads an empty gun when no enemy is closer than this many units; otherwise it backs off first. */
+        reloadSafeDistance: 15,
+        /** Seconds after being hit during which a bot fights back at whoever hit it, if it can see them. */
+        hitMemory: 3,
+        /** Loot containers with more health than this are not worth breaking open. */
+        containerMaxHealth: 250,
+        /** Seconds between two looks around for loot. */
+        lootScanInterval: 0.5,
+        /** Seconds a bot spends looking around inside a building before it moves on, drawn from this range. */
+        lookAroundTime: { min: 2, max: 5 },
+        /** A bot that has not got closer to its goal for this many seconds drops it and picks another. */
+        giveUpAfter: 5,
+        /** A bot going into the zone heads for a point this fraction of the zone's radius away from its centre. */
+        zoneInner: 0.45,
         /** A bot does not open fire beyond this distance. */
         maxFiringRange: 45,
         /** A bot stops to heal below this health when nobody is shooting at it. */
@@ -98,7 +157,12 @@ export const DefaultTuning = {
         decisionsPerSecond: 10,
         /** Decisions per second for those farther than `farFromHumans` from every real player. */
         slowDecisionsPerSecond: 2,
+        /** Units from every real player beyond which an agent decides at the slow rate. */
         farFromHumans: 110,
+        /** Zombies or bots created in one tick at most; the rest wait for the next ticks (a tick can announce at most 255). */
+        spawnsPerTick: 3,
+        /** Zombies or bots removed in one tick at most when an empty lobby is cleared. */
+        removalsPerTick: 10,
         /** Size of one cell of the walkability grid used for path finding. */
         pathCellSize: 2,
         /** A path to a moving target is recomputed at most this often. */

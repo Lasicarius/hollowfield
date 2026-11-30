@@ -368,6 +368,7 @@ export const Village: MapDefinition = {
     fixedRivers: [CREEK],
     places,
     exactPlaces: true,
+    ai: { zombies: true, bots: true },
     onGenerate(map) {
         generateVillage(map);
     }

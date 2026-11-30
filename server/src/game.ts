@@ -47,6 +47,7 @@ import { Projectile, ProjectileParams } from "./objects/projectile";
 import { SyncedParticle } from "./objects/syncedParticle";
 import { PluginManager } from "./pluginManager";
 import MatchLogPlugin from "./plugins/matchLogPlugin";
+import { AiPlugin } from "./ai/brain";
 import { Team } from "./team";
 import { Config } from "./utils/config";
 import { Grid } from "./utils/grid";
@@ -314,6 +315,10 @@ export class Game implements GameData {
         this.grid = new Grid(this, width, height);
         this.map = new GameMap(this, map, mapOptions);
         this.gas = new Gas(this);
+
+        // Zombies and bots, for maps that ask for them. Loaded here, synchronously, so it
+        // sees the first player join.
+        if (this.map.mapDef.ai !== undefined) this.pluginManager.loadPlugin(AiPlugin);
 
         this.pluginManager.emit("game_created", this);
         this.log(`Created in ${Date.now() - this._start} ms`);

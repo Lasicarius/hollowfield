@@ -116,6 +116,17 @@ export interface MapDefinition {
         readonly finalAttempts?: number
     }
 
+    /**
+     * Zombies and bots. When set, every game on this map loads the controller in
+     * `server/src/ai/brain.ts`: with `zombies` it places zombies when the first real
+     * player joins and lets more walk in during the match; with `bots` it fills the
+     * match with bots up to `Tuning.match.targetParticipants`.
+     */
+    readonly ai?: {
+        readonly zombies: boolean
+        readonly bots: boolean
+    }
+
     readonly onGenerate?: (map: GameMap, params: string[]) => void
 }
 

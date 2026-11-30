@@ -1,0 +1,495 @@
+import { GameConstants, Layer } from "@common/constants";
+import { randomFloat } from "@common/utils/random";
+import { Tuning } from "../data/tuning";
+import { type Game } from "../game";
+import { type Player } from "../objects/player";
+import { GamePlugin } from "../pluginManager";
+import { type Agent, type MutablePoint } from "./agent";
+import { BotAgent } from "./bot";
+import { BotNames } from "./names";
+import { Navigation } from "./nav/navigation";
+import { removeAiPlayer, spawnBot, spawnZombie } from "./participants";
+import { MapPlaces, openGround, planZombieSpots } from "./placement";
+import { ZombieAgent, ZombieState } from "./zombie";
+
+/*
+    The controller for every zombie and bot in one game.
+
+    It is a plugin, loaded by the game itself when the map's definition has an `ai`
+    entry (see `MapDefinition.ai`). It creates zombies and bots, decides what each
+    does about ten times a second, feeds the result to `player.processInputs` (the
+    path a network input takes) and lets go of them when they die. It never touches
+    the tick loop, physics or the network code: all of its work happens in the
+    `game_tick` event, which the tick log reports as `ai`.
+
+    Life of a game:
+    - Nothing happens until the first real player (one with a socket) joins: an
+      empty game costs nothing. Then the path finder is built, the first zombies
+      are placed (a few per tick), and after `match.botFillDelay` bots start
+      arriving, one every `match.botFillInterval`, until real players plus bots
+      reach `match.targetParticipants` or the game stops taking joins.
+    - Once the match is under way, zombies trickle in from the edge of the map.
+    - If every real player leaves before the match starts, the bots and zombies are
+      removed after `match.closeWhenEmptyAfter` seconds and the game is as new; the
+      next real player gets a fresh fill. (A started match with no real player
+      left is closed by the game itself.)
+
+    Scheduling: each agent decides `ai.decisionsPerSecond` times a second when a
+    real player is within `ai.farFromHumans`, otherwise `ai.slowDecisionsPerSecond`.
+    Decision times are staggered, so each tick handles a slice of the agents. Path
+    searches are metered by the path finder (`ai.pathsPerTick`).
+
+    Perception is done here, not with the engine's visibility (socketless players
+    do not keep it): squared distances over the living players first, line of
+    sight only for those already in range.
+*/
+
+const registry = new WeakMap<Game, AiPlugin>();
+
+/** Running totals of the controller's own work, for tests and logs. */
+export interface AiStats {
+    decisions: number
+    /** Milliseconds spent in `game_tick`, in all. */
+    time: number
+    ticks: number
+    worstTick: number
+}
+
+export class AiPlugin extends GamePlugin {
+    /** The controller of a game, if it has one. */
+    static of(game: Game): AiPlugin | undefined {
+        return registry.get(game);
+    }
+
+    /** Whether this game fills itself with bots and zombies (its map asks for it), or only drives agents handed to it. */
+    get populate(): { readonly zombies: boolean, readonly bots: boolean } {
+        const ai = this.game.map.mapDef.ai;
+        return { zombies: ai?.zombies ?? false, bots: ai?.bots ?? false };
+    }
+
+    private _nav?: Navigation;
+    private _places?: MapPlaces;
+
+    readonly zombies = new Map<Player, ZombieAgent>();
+    readonly bots = new Map<Player, BotAgent>();
+    /** Every agent, in a stable order for the scheduler. */
+    private readonly _agents: Agent[] = [];
+
+    /** Real players' positions this tick (living ones, and whoever a dead one is watching). */
+    private readonly _humans: MutablePoint[] = [];
+    private _humanCount = 0;
+
+    /** Shots fired since the last tick. */
+    private readonly _shots: Array<{ x: number, y: number, layer: Layer, shooter: Player }> = [];
+    private _shotCount = 0;
+
+    // population
+    private _active = false;
+    private readonly _zombieQueue: MutablePoint[] = [];
+    private _fillFrom = 0;
+    private _nextFill = 0;
+    private _botsAdded = 0;
+    private readonly _usedNames = new Set<string>();
+    private _nextTrickle = 0;
+    private _emptySince?: number;
+    private _clearing = false;
+
+    readonly stats: AiStats = { decisions: 0, time: 0, ticks: 0, worstTick: 0 };
+
+    constructor(game: Game) {
+        super(game);
+        registry.set(game, this);
+    }
+
+    /**
+     * The path finder; built on first use (about 25 MB for the village), dropped when the
+     * game is reset. This plugin keeps its grid up to date (see the obstacle events below).
+     */
+    get navigation(): Navigation {
+        return this._nav ??= new Navigation(this.game, { subscribe: false });
+    }
+
+    get places(): MapPlaces {
+        return this._places ??= new MapPlaces(this.game);
+    }
+
+    get started(): boolean {
+        return this.game.startedTime !== Number.MAX_VALUE;
+    }
+
+    protected override initListeners(): void {
+        this.on("player_did_join", ({ player }) => {
+            if (player.socket === undefined) return;
+            this._onRealPlayer();
+        });
+
+        // Every gunshot (melee swings and grenades emit this too)
+        this.on("inv_item_use", item => {
+            if (!item.isGun) return;
+            const owner = item.owner;
+            if (owner.isZombie) return;
+            const shots = this._shots;
+            const shot = shots[this._shotCount] ??= { x: 0, y: 0, layer: Layer.Ground, shooter: owner };
+            shot.x = owner.position.x;
+            shot.y = owner.position.y;
+            shot.layer = owner.layer;
+            shot.shooter = owner;
+            this._shotCount++;
+        });
+
+        this.on("player_did_piercing_damaged", ({ player, source }) => {
+            if (player.socket !== undefined || player.isZombie) return;
+            const bot = this.bots.get(player);
+            if (bot !== undefined && typeof source === "object" && source !== null && "isPlayer" in source && source.isPlayer) {
+                bot.hitBy(source as Player, this.game.now);
+            }
+        });
+
+        this.on("player_did_die", ({ player }) => this._drop(player));
+        this.on("player_disconnect", player => this._drop(player));
+
+        // Keep the path finder's grid in step with doors, crates and walls
+        this.on("obstacle_did_destroy", ({ obstacle }) => this._nav?.obstacleChanged(obstacle));
+        this.on("obstacle_did_damage", ({ obstacle }) => this._nav?.obstacleChanged(obstacle));
+        this.on("obstacle_did_interact", ({ obstacle }) => this._nav?.obstacleChanged(obstacle));
+        this.on("obstacle_did_generate", obstacle => this._nav?.obstacleChanged(obstacle));
+
+        this.on("game_tick", () => this._tick());
+    }
+
+    // ------------------------------------------------------------------ agents
+
+    /** Starts driving a zombie created elsewhere; it idles around `anchor` (default: where it stands). */
+    adoptZombie(player: Player, anchor?: MutablePoint): ZombieAgent {
+        const agent = new ZombieAgent(this, player, anchor ?? { x: player.position.x, y: player.position.y, layer: player.layer });
+        agent.nextDecision = this.game.now + Math.random() * 1000 / Tuning.ai.decisionsPerSecond;
+        this.zombies.set(player, agent);
+        this._agents.push(agent);
+        return agent;
+    }
+
+    /** Starts driving a bot created elsewhere. */
+    adoptBot(player: Player): BotAgent {
+        const agent = new BotAgent(this, player);
+        agent.nextDecision = this.game.now + Math.random() * 1000 / Tuning.ai.decisionsPerSecond;
+        this.bots.set(player, agent);
+        this._agents.push(agent);
+        return agent;
+    }
+
+    agentOf(player: Player): Agent | undefined {
+        return this.zombies.get(player) ?? this.bots.get(player);
+    }
+
+    private _drop(player: Player): void {
+        const agent = this.zombies.get(player) ?? this.bots.get(player);
+        if (agent === undefined) return;
+        this.zombies.delete(player);
+        this.bots.delete(player);
+        const i = this._agents.indexOf(agent);
+        if (i !== -1) {
+            // order does not matter to the scheduler
+            this._agents[i] = this._agents[this._agents.length - 1];
+            this._agents.pop();
+        }
+        agent.dispose();
+    }
+
+    // ------------------------------------------------------------------ perception
+
+    /** Squared distance from a point to the nearest real player this tick (Infinity when there is none). */
+    distanceToHumansSq(x: number, y: number): number {
+        let best = Infinity;
+        for (let i = 0; i < this._humanCount; i++) {
+            const h = this._humans[i];
+            const d = (h.x - x) ** 2 + (h.y - y) ** 2;
+            if (d < best) best = d;
+        }
+        return best;
+    }
+
+    /** Whether `b` is in `a`'s line of sight (walls, closed doors and the ground between layers block it). */
+    canSee(a: Player, b: Player): boolean {
+        return this.navigation.hasLineOfSight(
+            { x: a.position.x, y: a.position.y, layer: a.layer },
+            { x: b.position.x, y: b.position.y, layer: b.layer }
+        );
+    }
+
+    /**
+     * The nearest participant (a real player or a bot, never a zombie) within `range` that
+     * `viewer` can see. `current` is kept unless another visible one is closer than `ratio`
+     * times its distance.
+     */
+    nearestVisibleParticipant(viewer: Player, range: number, current?: Player, ratio = 1): Player | undefined {
+        const vx = viewer.position.x;
+        const vy = viewer.position.y;
+        const range2 = range * range;
+        let currentD = Infinity;
+        if (current !== undefined && !current.dead && !current.disconnected) {
+            const d = (current.position.x - vx) ** 2 + (current.position.y - vy) ** 2;
+            if (d <= range2 && this.canSee(viewer, current)) currentD = d;
+        }
+        // Closest first: try candidates in order of distance, one line of sight check each
+        const best: Player | undefined = currentD < Infinity ? current : undefined;
+        const bound = currentD < Infinity ? currentD * ratio * ratio : range2;
+        let floor = -1;
+        for (;;) {
+            let next: Player | undefined;
+            let nextD = bound;
+            for (const p of this.game.livingPlayers) {
+                if (p === viewer || p === current || p.isZombie || p.dead) continue;
+                const d = (p.position.x - vx) ** 2 + (p.position.y - vy) ** 2;
+                if (d > floor && d < nextD) {
+                    nextD = d;
+                    next = p;
+                }
+            }
+            if (next === undefined) return best;
+            if (this.canSee(viewer, next)) return next;
+            floor = nextD;
+        }
+    }
+
+    /**
+     * A walkable point inside the next safe zone, within `fraction` of its radius from its
+     * centre, on the ground; undefined if none was found in a few tries.
+     */
+    pointInZone(fraction: number): MutablePoint | undefined {
+        const gas = this.game.gas;
+        const nav = this.navigation;
+        const r = gas.newRadius * fraction;
+        for (let i = 0; i < 8; i++) {
+            const a = Math.random() * Math.PI * 2;
+            const d = Math.sqrt(Math.random()) * r;
+            const p = nav.nearestWalkable({ x: gas.newPosition.x + Math.cos(a) * d, y: gas.newPosition.y + Math.sin(a) * d, layer: Layer.Ground }, 4);
+            if (p !== undefined && openGround(nav, p.x, p.y, p.layer)) return { x: p.x, y: p.y, layer: p.layer };
+        }
+        return undefined;
+    }
+
+    // ------------------------------------------------------------------ the tick
+
+    private _tick(): void {
+        const start = performance.now();
+        const game = this.game;
+        const now = game.now;
+
+        this._updateHumans();
+        this._population(now);
+
+        if (this._agents.length > 0) {
+            this._hearShots(now);
+            this._think(now);
+        }
+        this._shotCount = 0;
+
+        const spent = performance.now() - start;
+        const stats = this.stats;
+        stats.time += spent;
+        stats.ticks++;
+        if (spent > stats.worstTick) stats.worstTick = spent;
+    }
+
+    private _updateHumans(): void {
+        let n = 0;
+        const humans = this._humans;
+        for (const p of this.game.connectedPlayers) {
+            if (p.socket === undefined) continue;
+            const seen = p.dead ? p.spectating : p;
+            if (seen === undefined) continue;
+            const h = humans[n] ??= { x: 0, y: 0, layer: Layer.Ground };
+            h.x = seen.position.x;
+            h.y = seen.position.y;
+            h.layer = seen.layer;
+            n++;
+        }
+        this._humanCount = n;
+    }
+
+    private _think(now: number): void {
+        const fast = 1000 / Tuning.ai.decisionsPerSecond;
+        const slow = 1000 / Tuning.ai.slowDecisionsPerSecond;
+        const far2 = Tuning.ai.farFromHumans ** 2;
+        for (const agent of this._agents) {
+            if (now < agent.nextDecision) continue;
+            const p = agent.player;
+            if (p.dead || p.disconnected) continue;
+            const near = this.distanceToHumansSq(p.position.x, p.position.y) <= far2;
+            // Keep the stagger: step from the planned time, unless it fell far behind
+            const interval = near ? fast : slow;
+            agent.nextDecision = Math.max(agent.nextDecision + interval, now + interval * 0.5);
+            agent.decide(now);
+            this.stats.decisions++;
+        }
+    }
+
+    /** Gunshots pull in idle and investigating zombies within earshot. */
+    private _hearShots(now: number): void {
+        const n = this._shotCount;
+        if (n === 0 || this.zombies.size === 0) return;
+        const range2 = Tuning.zombies.noiseRange ** 2;
+        const acrossBunker = Tuning.zombies.noiseReachesBunker;
+        for (let s = 0; s < n; s++) {
+            const shot = this._shots[s];
+            // Several shots from one shooter in a tick count once
+            let repeat = false;
+            for (let k = s + 1; k < n; k++) if (this._shots[k].shooter === shot.shooter) { repeat = true; break; }
+            if (repeat) continue;
+            const below = shot.layer <= Layer.Basement;
+            for (const zombie of this.zombies.values()) {
+                if (zombie.state !== ZombieState.Idle && zombie.state !== ZombieState.Investigate) continue;
+                const z = zombie.player;
+                if (!acrossBunker && (z.layer <= Layer.Basement) !== below) continue;
+                if ((z.position.x - shot.x) ** 2 + (z.position.y - shot.y) ** 2 > range2) continue;
+                zombie.hear(shot.x, shot.y, shot.layer, now);
+            }
+        }
+    }
+
+    // ------------------------------------------------------------------ population
+
+    private _onRealPlayer(): void {
+        if (this._clearing) return;
+        this._emptySince = undefined;
+        if (this._active) return;
+        this._active = true;
+        const now = this.game.now;
+
+        if (this.populate.zombies) {
+            const avoid: MutablePoint[] = [];
+            for (let i = 0; i < this._humanCount; i++) avoid.push({ ...this._humans[i] });
+            for (const p of this.game.livingPlayers) avoid.push({ x: p.position.x, y: p.position.y, layer: p.layer });
+            const spots = planZombieSpots(this.places, this.navigation, Tuning.zombies.initialCount, avoid);
+            this._zombieQueue.push(...spots);
+        }
+        if (this.populate.bots) {
+            this._fillFrom = now + Tuning.match.botFillDelay * 1000;
+            this._nextFill = this._fillFrom;
+            this._botsAdded = 0;
+        }
+        this._nextTrickle = 0;
+    }
+
+    private _population(now: number): void {
+        const game = this.game;
+        if (!this._active) return;
+
+        // A lobby every real player left before the start: empty it after a while
+        if (!this.started && game.realPlayerCount === 0) {
+            this._emptySince ??= now;
+            if (now - this._emptySince >= Tuning.match.closeWhenEmptyAfter * 1000) this._clearing = true;
+        } else {
+            this._emptySince = undefined;
+        }
+        if (this._clearing) {
+            this._clearLobby();
+            return;
+        }
+        if (game.over) return;
+
+        let spawns = Tuning.ai.spawnsPerTick;
+
+        // The first zombies, a few per tick
+        while (spawns > 0 && this._zombieQueue.length > 0) {
+            const spot = this._zombieQueue.shift() as MutablePoint;
+            if (game.livingZombies.size >= Tuning.zombies.maxAlive) {
+                this._zombieQueue.length = 0;
+                break;
+            }
+            const zombie = spawnZombie(game, { position: spot, layer: spot.layer });
+            if (zombie !== undefined) this.adoptZombie(zombie, spot);
+            spawns--;
+        }
+
+        // Bots, one at a time, until the match is full or closed to joins
+        if (this.populate.bots && game.allowJoin && now >= this._nextFill && spawns > 0) {
+            if (game.realPlayerCount + this._botsAdded < Tuning.match.targetParticipants) {
+                const bot = spawnBot(game, this._botName());
+                this._botsAdded++;
+                if (bot !== undefined) this.adoptBot(bot);
+                spawns--;
+            }
+            this._nextFill = now + Tuning.match.botFillInterval * 1000;
+        }
+
+        // Zombies walking in from the edge once the match is under way
+        const T = Tuning.zombies.trickle;
+        if (this.populate.zombies && this.started && spawns > 0) {
+            if (this._nextTrickle === 0) this._nextTrickle = game.startedTime + T.startAfter * 1000;
+            if (now >= this._nextTrickle) {
+                this._nextTrickle = now + T.interval * 1000;
+                for (let i = 0; i < T.perWave && game.livingZombies.size < Tuning.zombies.maxAlive; i++) {
+                    const from = this._edgeSpot();
+                    if (from === undefined) break;
+                    const zombie = spawnZombie(game, { position: from, layer: from.layer });
+                    if (zombie === undefined) break;
+                    const agent = this.adoptZombie(zombie);
+                    const to = this.pointInZone(0.6);
+                    if (to !== undefined) agent.travelTo(to, now);
+                }
+            }
+        }
+    }
+
+    private _botName(): string {
+        const free = BotNames.filter(name => !this._usedNames.has(name));
+        let name = free.length > 0 ? free[Math.floor(Math.random() * free.length)] : undefined;
+        if (name === undefined) {
+            let i = 2;
+            const base = BotNames[Math.floor(Math.random() * BotNames.length)].slice(0, GameConstants.player.nameMaxLength - 3);
+            while (this._usedNames.has(name = `${base} ${i}`)) i++;
+        }
+        this._usedNames.add(name);
+        return name;
+    }
+
+    /** A point near the edge of the land, far from and out of sight of every real player. */
+    private _edgeSpot(): MutablePoint | undefined {
+        const { width, height } = this.game.map;
+        const nav = this.navigation;
+        const band = this.places.edgeBand;
+        const min2 = Tuning.zombies.trickle.minDistance ** 2;
+        for (let i = 0; i < 20; i++) {
+            const depth = randomFloat(band - 30, band);
+            const along = Math.random();
+            let x: number;
+            let y: number;
+            switch (Math.floor(Math.random() * 4)) {
+                case 0: x = depth; y = along * height; break;
+                case 1: x = width - depth; y = along * height; break;
+                case 2: x = along * width; y = depth; break;
+                default: x = along * width; y = height - depth; break;
+            }
+            const p = nav.nearestWalkable({ x, y, layer: Layer.Ground }, 4);
+            if (p === undefined || !openGround(nav, p.x, p.y, p.layer)) continue;
+            if (this.distanceToHumansSq(p.x, p.y) < min2) continue;
+            let seen = false;
+            for (let h = 0; h < this._humanCount && !seen; h++) seen = nav.hasLineOfSight(this._humans[h], p);
+            if (seen) continue;
+            return { x: p.x, y: p.y, layer: p.layer };
+        }
+        return undefined;
+    }
+
+    /** Takes the bots and zombies out of a lobby that every real player left, a few per tick, then resets. */
+    private _clearLobby(): void {
+        this._zombieQueue.length = 0;
+        let budget = Tuning.ai.removalsPerTick;
+        for (const agent of [...this._agents]) {
+            if (budget-- <= 0) return;
+            const player = agent.player;
+            this._drop(player);
+            removeAiPlayer(this.game, player);
+        }
+        if (this._agents.length > 0) return;
+        // As new: nothing left to drive, no path finder held, a fresh fill for the next real player
+        this._clearing = false;
+        this._active = false;
+        this._emptySince = undefined;
+        this._nav = undefined;
+        this._places = undefined;
+        this._usedNames.clear();
+        this._botsAdded = 0;
+    }
+}
