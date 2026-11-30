@@ -1,0 +1,15 @@
+{
+    "$schema": "../server/config.schema.json",
+    "hostname": "127.0.0.1",
+    "port": 8000,
+    "map": "normal",
+    "teamMode": "solo",
+    "spawn": { "mode": "default" },
+    "maxPlayersPerGame": 80,
+    "maxGames": 5,
+    "ipHeader": "X-Real-IP",
+    "maxSimultaneousConnections": 64,
+    "maxJoinAttempts": { "count": 80, "duration": 10000 },
+    "matchLog": "/data/matches.jsonl",
+    "roles": {}
+}

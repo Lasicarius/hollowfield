@@ -1,0 +1,10 @@
+.git
+**/node_modules
+client/dist
+client/.spritesheet-cache
+server/config.json
+server/identity.secret
+server/logs
+.scratch
+*.log
+.DS_Store
