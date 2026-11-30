@@ -1,6 +1,6 @@
 # Wire protocol
 
-This is the protocol between a client and the servers: the HTTP API a client starts from, the join handshake, and the binary protocol between a client and a game worker. It is written from the code in `common/`, `server/` and `client/` (upstream Suroi v0.30.5 plus this fork's changes). Every claim names the file and function it was read from. Byte dumps in "Worked examples" are real output of `tests/src/protocolExamples.ts`.
+This is the protocol between a client and the servers: the HTTP API a client starts from, the join handshake, and the binary protocol between a client and a game worker. It is written from the code in `common/`, `server/` and `client/` (upstream Suroi v0.30.5 plus this fork's changes). Every claim names the file and function it was read from. Byte dumps in "Worked examples" are real output of `tests/src/protocolExamples.ts`. The messages between the page and the iOS app that shows it are not part of this protocol and change nothing in it; they are listed under "The iOS app" in `docs/ARCHITECTURE.md` and in the header comment of `client/src/scripts/utils/nativeShell.ts`.
 
 Paths are relative to the repository root. "u8", "u16", "u24", "u32" are unsigned integers of 1, 2, 3, 4 bytes; "i8" is a signed byte; "f32" is an IEEE-754 single. All multi-byte values are big-endian (see "Byte order").
 
@@ -31,6 +31,8 @@ The version travels as the first two bytes of the Join packet and in the JSON of
 | 1001 | The Join packet starts with the frozen prefix (version, platform, build id) and carries the anonymous player token. `survivor` and `zombie` appended to `Skins`. |
 | 1002 | `zombie_claws` appended to `Melees` (index 26). `Loots` concatenates the item lists with Melees third, so `zombie_claws` is `Loots` index 118 and every `Loots` entry from 118 up (all throwables, healing items, armours, backpacks, scopes, skins and perks) moved up by one. `Loots` has 290 entries. `Emotes` contains one emote per gun, melee and throwable (`common/src/definitions/emotes.ts`), so it gained `zombie_claws` at index 230 and the nine throwable emotes moved up by one (240 entries). Five wrecked vehicles appended at the end of `Obstacles` (indices 491 to 495) and `village_church`, `village_streets` and `village_fields` at the end of `Buildings` (228 to 230). No existing index in those two lists moved. Player data gained the optional `zombieKills` field (see "Player data"). The `zombie` skin gained `noDrop`, `noSwap`, `hideEquipment` and a new `SkinDefinition` field `zombie`. No serializer reads these, so they change behaviour, not layout. |
 | 1003 | The Kill packet encoder no longer writes the `kills` byte for credit state `01` (the credited player is the victim) without an attacker: before, it wrote a byte the decoder never read, and every packet after it in that message was misread (Hazard 1, as it was). The layout the decoder reads did not change, so a decoder written to this document reads both versions' streams; a 1002 server sent the stray byte to it. Only team modes have downed players, and party lobbies now send players into team games, so the case is reachable in normal play. Team ids, one byte on the wire, are now kept from 1 to 255 and reused, with 0 for no team (a zombie); that changes values, not the layout. No definition list changed. |
+
+Added at 1003 without a bump, because none of it is in the game's byte stream: the close codes 4005 and 4006 on the game socket, the `key` query parameter of `/play`, the lobby message `Loaded` (8), the optional lobby fields `waitMs`, `players[].loaded`, `players[].away` and `Started.key`, the lobby close code 4100, the route `GET /api/ping`, and the build comparison by time in `checkVersion`. An older page that sends no `key` is refused from a party's match.
 
 **What may never change, in any version.** A client that is years out of date must still be told to update, so these are frozen: the wire byte of the Join packet (3), the Join prefix (see "Join"), the meaning of the `DisconnectCode` close codes, and the `protocolVersion` and `clientBuildId` fields of the HTTP API.
 
@@ -87,7 +89,7 @@ Optional query: `checkPunishments=true`.
 | `parties` | object, optional | `{ maxSize }`: present only when party lobbies are on (the server config's `parties`), with the most players one lobby takes. See `GET /team`. |
 | `punishment` | object, optional | Present only when asked for and a moderation API is configured. |
 
-The client calls this for its configured API on page load, then once per other region.
+The client calls this on page load for its configured API and, at the same time, for every address in the `regions` of its run-time configuration, and goes on with the first good answer; then it calls it once for every other listed region it has not asked yet (`fetchServerData` in `client/src/scripts/ui.ts`). It keeps at most 13 regions, only entries with a plain `http` or `https` origin, each id and each address once.
 
 ### `GET /api/getGame`
 
@@ -113,7 +115,11 @@ Refusal:
 | `no_game_available` | Every game slot is busy, or the party with that `teamID` has no game that takes joins. Try again later. |
 | `rate_limited` | HTTP 429: too many unknown lobby codes from this address (only with `teamID`). The body also carries `protocolVersion`, `clientBuildId` and `enforceClientBuild`. Try again in a minute. |
 
-Both sides decide with the same function, `checkVersion` in `common/src/handshake.ts`: the protocol versions must be equal, and if `enforceClientBuild` is true the build ids must be equal.
+Both sides decide with the same function, `checkVersion` in `common/src/handshake.ts`: the protocol versions must be equal, and if `enforceClientBuild` is true the client's build must not be older than the server's (`isOlderBuild`). Build ids of the form `<commit>-<unix seconds>` (a hexadecimal commit of 7 to 40 characters, a dash, ten digits) are ordered by their time, so a client newer than the server is let in; any other id, or two ids with the same time, must be equal.
+
+### `GET /api/ping`
+
+For a client measuring how far away a region is. `204 No Content` with no body, `Cache-Control: no-store`, the CORS headers of the `api` wrapper (so an origin not on the allow-list gets 403 `origin_not_allowed`) and `Timing-Allow-Origin` set to the request's `Origin` (or `*` when every origin is allowed or the request has none), so a page can read the request's network timing. The server does no work for it and logs nothing. Any query is ignored; the client adds `?w=1` to its first, uncounted request and `?n=1` to `?n=4` to the timed ones, so no cache in between can answer. Only a 204 counts as an answer (see "Regions in the client" in `docs/ARCHITECTURE.md`).
 
 ### `POST /api/identity`
 
@@ -140,7 +146,7 @@ Nothing about the request other than the body is stored: no address, no header.
 
 ### `GET /api/health`
 
-Liveness for a watchdog or an uptime check. 200 while matchmaking can hand out or create a game, 503 when it cannot. No origin check and no CORS header, so any client may call it but a page on another origin cannot read the answer; `Cache-Control: no-store`, `X-Robots-Tag: noindex`. Body: `{ "ok", "reason"?, "build", "protocol", "uptime", "games": { "max", "running", "joinable", "creating" }, "unhandledRejections" }`, where `reason` is `full` (every slot holds a live game nobody can join) or `stalled` (a game process is silent, being killed or overdue), or `error` (the check itself failed; the body is then only `{ "ok": false, "reason": "error" }`), `build` the client build the server expects (or `null`), `protocol` its `protocolVersion` and `uptime` seconds since the main server started. Counts only, never player data. See `docs/DEPLOY.md`.
+Liveness for a watchdog or an uptime check. 200 while matchmaking can hand out or create a game, 503 when it cannot. No origin check and no CORS header, so any client may call it but a page on another origin cannot read the answer; `Cache-Control: no-store`, `X-Robots-Tag: noindex`. Body: `{ "ok", "reason"?, "build", "protocol", "region", "identity", "uptime", "games": { "max", "running", "joinable", "creating" }, "unhandledRejections" }`, where `reason` is `full` (every slot holds a live game nobody can join) or `stalled` (a game process is silent, being killed or overdue), or `error` (the check itself failed; the body is then only `{ "ok": false, "reason": "error" }`), `build` the client build the server expects (or `null`), `protocol` its `protocolVersion`, `region` its region id, `identity` an 8-digit hexadecimal fingerprint of its identity secret (never the secret; regions that share players must show the same one) and `uptime` seconds since the main server started. Counts only, never player data. See `docs/DEPLOY.md`.
 
 ### `GET /api/stats`, `GET /api/stats.json`
 
@@ -159,6 +165,8 @@ Before the upgrade the request can be refused with a real HTTP status and a plai
 | 403 | The `Origin` is not on the allow-list (no CORS headers), the address is barred by the moderation API, or the lobby is locked. |
 | 404 | Party lobbies are off, or there is no lobby with that code. |
 | 409 | The lobby is full (`maxSize` members). |
+
+A member coming back to a place the lobby keeps for them (see "Kept places" below), with a `token` that verifies to the same anonymous id, is let in even when the lobby is locked or full.
 | 426 | Not a WebSocket upgrade. |
 | 429 | Too many lobbies open from this address (`maxCustomTeams`), too many lobby sockets opened from it in the window (`maxLobbyRequests`), or too many unknown codes asked for (the same limit as on `/api/getGame` with a `teamID`). Addresses count as for every per-address limit: IPv4 whole, IPv6 by its /64. |
 
@@ -167,24 +175,32 @@ After the upgrade, messages are JSON text frames of at most 1,024 bytes; a large
 | Type | Name | Direction | Body |
 | --- | --- | --- | --- |
 | 0 | Join | server | `teamID` (the code), `isLeader`, `autoFill`, `locked`, `forceStart`: sent once, to the member who just joined |
-| 1 | Update | server | `players` (`id`, `isLeader`, `ready`, `name`, `skin`, `badge?`, `nameColor?`), `isLeader`, `ready`, `forceStart` |
+| 1 | Update | server | `players` (`id`, `isLeader`, `ready`, `name`, `skin`, `badge?`, `nameColor?`, `loaded?`, `away?`), `isLeader`, `ready`, `forceStart`, `waitMs?`. `players[].loaded` is `false` while that member's page is still loading what a match needs (absent otherwise), `players[].away` is `true` while the member's page is gone and their place is kept. `waitMs` is present while the leader's Start waits for members still loading: the milliseconds before the match starts anyway. |
 | 2 | Settings | both | `autoFill?`, `locked?`, `forceStart?`; only the leader's are applied, then sent to everyone |
 | 3 | KickPlayer | client | `playerId` (the member's index); leader only |
-| 4 | Start | client | The leader starts (with force start on, the default), or a member toggles ready |
-| 5 | Started | server | The party has a game: each member asks `/api/getGame?teamID=<code>` for it and connects to `/play?teamID=<code>` |
+| 4 | Start | client | The leader starts (with force start on, the default), or a member toggles ready. While the Start waits, the leader's Start again starts at once |
+| 5 | Started | server | `key?`: the party has a game: each member asks `/api/getGame?teamID=<code>` for it and connects to `/play?teamID=<code>&key=<key>` with the key sent to them. A member the lobby has no key for (one who joined after the start) gets none |
 | 6 | KeepAlive | server | Every 60 s |
 | 7 | NoGame | server | `reason: "no_game_available"`: no game could be had; the lobby stays open and the leader may start again |
+| 8 | Loaded | client | `loaded` (boolean): whether this member's page has everything a match needs; sent when it changes. A page that never sends it counts as ready |
 
-Member names are cleaned as in a Join packet and lose `< > & " '` and the backtick. A party's game takes only as many players with its code as the party had members when it started; any other socket with the code is refused with HTTP 403 on `/play`.
+Member names are cleaned as in a Join packet and lose `< > & " '` and the backtick.
+
+**Starting.** When the leader starts and some members are still loading (`loaded` false) or away, the Start waits until all are ready or for at most `parties.readyWait` seconds (20, `server/src/data/tuning.ts`), whichever is first, and `Update` carries `waitMs`. The leader's Start again starts at once. A member with a verified anonymous id whose socket closes during the wait keeps the place, and counts as loading until back.
+
+**Keys.** A team game admits a party's code only with an unused key the lobby issued, each key once (`Started.key`, 22 characters of base64url, random, held only in memory and never logged); any other socket with the code, a used key or no key is refused with HTTP 403 on `/play`. A member removed from the lobby loses their unused key. A member who comes back to the lobby (a reload) while the party's match takes joins is sent `Started` again with a new key, and the old one is taken back. A Start while the party's match has been started and has not begun starts nothing new: only members with no key, and the sender if they used theirs and its socket has closed since, are sent `Started` with a new key; nobody else is sent anything. Unused keys hold their places in the match until they are used or taken back.
+
+**Leaving and kept places.** A page that leaves the lobby on purpose closes the socket with code 4100 (`LOBBY_LEAVE_CODE` in `common/src/typings.ts`); the code carries the meaning because the server gets no close reason. Any other close counts as a lost page. A lost leader, a lost last member, or any member lost while the leader's Start waits, who has a verified anonymous id, keeps the place for `parties.keepPlaceFor` seconds (15): `away` in `Update`, and the leader leads again on return. Anyone else is removed at once. A lobby whose only members are kept places does not count against `maxCustomTeams` until someone is back.
 
 ### Match log
 
 Not an endpoint, but part of the contract with whatever reads results later. For every real player the game writes one JSON object per line, from `server/src/plugins/matchLogPlugin.ts` through `server/src/utils/datedLog.ts`, to one file per UTC day next to the path named by `matchLog` (default `server/logs/matches.jsonl`): `matches.jsonl` means `matches-2026-11-30.jsonl` and so on. Files older than the retention period (`LOG_RETENTION_DAYS`, 90 days by default) are deleted at start and once a day, and so is the undated file at the configured path itself, written before logs were dated, once it was last written to before that period.
 
-`time` (ISO 8601), `region`, `game`, `matchId` (the match's own id, the same in every line of that match and in its analytics events), `party` (true when the player came with a party), `map`, `teamMode`, `playerId` (the anonymous id, or `null`), `name`, `platform` (tag), `input` (`"touch"` or `"keyboard+mouse"`), `build`, `outcome` (`"won"`, `"died"` or `"left"`), `rank` (1 for a win, else `aliveCount + 1` when the player died or left. Unlike the GameOver packet it is not raised to 2, so a player who dies or leaves when no other participant is alive, for example one killed by a zombie before the match starts, is logged with rank 1 and the outcome `died` or `left`), `kills`, `zombieKills`, `realPlayers`, `bots`, `damageDone`, `damageTaken`, `timeAlive` (seconds), `cause` and, when another identified real player got the kill, `killerId`. No IP address is written.
+`time` (ISO 8601), `region`, `game`, `matchId` (the match's own id, the same in every line of that match and in its analytics events), `party` (true when the player came with a party), `map`, `teamMode`, `playerId` (the anonymous id, or `null`), `name`, `platform` (tag), `input` (`"touch"` or `"keyboard+mouse"`), `build`, `outcome` (`"won"`, `"died"` or `"left"`), `rank` (1 for a win, else `aliveCount + 1` when the player died or left. Unlike the GameOver packet it is not raised to 2, so a player who dies or leaves when no other participant is alive, for example one killed by a zombie before the match starts, is logged with rank 1 and the outcome `died` or `left`), `kills`, `zombieKills`, `realPlayers`, `bots`, `damageDone`, `damageTaken`, `timeAlive` (seconds), `cause`, when another identified real player got the kill `killerId`, and `rttMs`. No IP address is written.
 
 - `kills` counts participants only: real players and bots. Zombies killed are in `zombieKills` and never in `kills`.
 - `realPlayers` and `bots` are how many real players (this one included) and bots had joined the match when the line was written (`Game.realPlayersJoined`, `Game.botsJoined`), counting those who had already left. Zombies are not counted.
+- `rttMs` is the median round trip of the player's game socket in whole milliseconds, from WebSocket ping frames the game sends every 5 seconds (`linkPingIntervalMs`, `server/src/utils/linkStats.ts`; control frames, not part of the byte stream), or `null` when no answer came before the line was written.
 - `cause` says what killed the player. When the killer was a player-entity it is `self` (the player's own doing), `player` (a real player, the only case with a `killerId`), `bot` or `zombie`. Otherwise it is the damage source in lower case (`gas`, `bleedout`, `disconnect`, ...) or `object`. A `won` line has no `cause`.
 
 Bots and zombies have no socket and get no line of their own. `left` means the player closed the connection while still alive. The game then kills the body, so a `left` line carries the placement that gave and the cause `disconnect` (or the attacker's kind, with a `killerId` for a real player, when someone who had just hit the leaver gets the kill). On a map whose spawn mode is `fixed` leaving does not kill, and `rank` is `null`. A connection that is refused, or closed before it joins, writes nothing.
@@ -193,11 +209,13 @@ Bots and zombies have no socket and get no line of their own. `left` means the p
 
 ### Where a client gets its addresses
 
-A client is built once and must run in a desktop browser, a mobile browser, the Telegram webview and native app shells. Inside a native shell the page's own address is something like `capacitor://localhost`, so no address is ever derived from `window.location` (`client/src/scripts/config.ts`).
+A client is built once and must run in a desktop browser, a mobile browser, the Telegram webview and native app shells. Inside a native shell the page's own address may be something like `capacitor://localhost` (the iOS app loads the page from the game's own web address, but nothing may rely on that), so no address is ever derived from `window.location` (`client/src/scripts/config.ts`).
 
 1. The client knows one URL, the API base. It is `window.__GAME_CONFIG__.apiUrl` if set (by `config.js`, a small uncached file served beside `index.html` that a deployment can replace, or by a native shell before the page loads), else the `VITE_API_URL` the client was built with, else the local development server in development builds.
 2. `GET {apiUrl}/api/serverInfo` returns the versions the server accepts and the region list.
 3. `GET {region.apiUrl}/api/getGame` returns the WebSocket address of a game.
+
+The run-time configuration may also list `regions` (`{ id, apiUrl }`), addresses the client asks for `serverInfo` at the same time as `apiUrl`, so a page starts even when its configured region is down. Which region a client then plays in, and how it measures and remembers it, is client behaviour, described under "Regions in the client" in `docs/ARCHITECTURE.md`.
 
 ### Sequence
 
@@ -222,16 +240,16 @@ client                                              servers
   | Input packet, on change or about every 100 ms --> |
 ```
 
-The WebSocket URL may carry these query parameters, all optional: `teamID`, `autoFill`, `role`, `password`, `nameColor`, `lobbyClearing`, `weaponPreset`. The upgrade is refused with HTTP 403 when the `Origin` is not allowed or, in a team game, when `teamID` is a code the game was not given or whose places are all taken; with HTTP 429 when an address exceeds the connection or join-attempt limits (IPv4 addresses count whole, IPv6 by their /64; requests without the address header share one count); and, as upstream does it, with status 200 and the body `403 Forbidden` when the game no longer accepts joins or the address is barred by the moderation API. A browser sees each of these only as a socket that never opened. In a solo game `teamID` is ignored.
+The WebSocket URL may carry these query parameters, all optional: `teamID`, `key`, `autoFill`, `role`, `password`, `nameColor`, `lobbyClearing`, `weaponPreset`. `key` is the party member's key from the lobby's `Started` message and is required with `teamID` in a team game. The upgrade is refused with HTTP 403 when the `Origin` is not allowed or, in a team game, when `teamID` comes without a key the party's lobby issued for this game, or with one already used; and, as upstream does it, with status 200 and the body `403 Forbidden` when the game no longer accepts joins or the address is barred by the moderation API. A browser sees each of these only as a socket that never opened. In a solo game `teamID` and `key` are ignored. Two refusals are made after the upgrade instead, so the page can tell the player why: an address over the connection or join-attempt limits (IPv4 addresses count whole, IPv6 by their /64; requests without the address header share one count) gets a socket that is closed at once with 4005, and a join that would take the match past `maxPlayersPerGame` (participants alive, joins whose socket is open but whose Join packet has not been handled, and places held by unused party keys) one closed at once with 4006. Nothing is sent before either close (see "Disconnect reasons").
 
 The server checks versions in `Game.activatePlayer` (`server/src/game.ts`) before anything else, including plugins. If the client is not acceptable the socket is closed with code 4001 or 4002 and nothing else is sent: an outdated client never receives a Map, Joined or Update packet.
 
 ### What an outdated client does
 
-The comparison runs three times: on page load, before every match, and when a socket is closed with code 4001 or 4002. On a mismatch the client shows an update screen (`client/src/scripts/utils/updateScreen.ts`):
+The comparison runs three times: on page load, before every match, and when a socket is closed with code 4001 or 4002. On page load and before a match, only the configured server (the one that serves the page's build) and a party's own region send the page to the update screen; another region that refuses the client is simply not offered, or passed over for the next one. A socket closed with 4001 or 4002 shows it whatever the region. On a mismatch the client shows an update screen (`client/src/scripts/utils/updateScreen.ts`):
 
 - **Web, including the Telegram webview:** it reloads after 1.5 seconds with `?v=<expected build id>` added to the URL. `index.html` and `config.js` must be served without caching and every other file has a content hash in its name, so a reload fetches the current build; the parameter defeats caches that ignore that. If the page already carries the parameter for the build it is being asked for and is still out of date, it does not reload again: it says the update has not arrived yet and offers a manual retry. This is what happens when the servers were updated before the static files.
-- **Native shell (`ios`, `android`):** a reload cannot fetch a newer client, so the screen asks the player to update the app and opens `updateUrl` if the shell configured one.
+- **Native shell (`ios`, `android`):** a shell that loads the page from the server reloads exactly like the web; this is the default (`shellUpdate: "reload"` in the run-time configuration, or no `shellUpdate`). Only a shell whose client is part of the app sets `shellUpdate: "store"`, and then the screen asks the player to update the app and opens `updateUrl` if the shell configured one.
 
 Unregistering service workers and clearing `CacheStorage` happens before the reload. The client registers neither today; a wrapper might.
 
@@ -270,7 +288,7 @@ There is no session resume. When a socket closes for any reason, `Game.removePla
 
 - On a map whose spawn mode is not `fixed` (every real map, `village` included) a living player is killed immediately. If another player damaged them in the last 12 seconds (`combatLogTimeoutMs`), that player is credited with the kill; otherwise the death is recorded as `Disconnect`. The combat-log window decides only who gets the kill. It is not a grace period.
 - The player object stays in the world as a corpse; its loot drops as for any death.
-- A new connection is a new player in whatever game `getGame` returns. A party member is the one exception in part: a page that reloads asks `getGame?teamID=<code>` again and, while the party's game takes joins, comes back into it as a new player on the party's team, even when the party is full, because a member who left no longer holds a place (`Game.addPlayer`). Its earlier body stays dead.
+- A new connection is a new player in whatever game `getGame` returns. A party member is the one exception in part: a page that reloads rejoins its lobby, is sent `Started` with a new key while the party's game takes joins, and is pulled back into that game by itself as a new player on the party's team, even when the party is full, because a member who left no longer holds a place (`Game.addPlayer`). Its earlier body stays dead.
 
 A phone that loses signal for two seconds, or a tab that iOS suspends, therefore loses the match. To add resume later, without changing the Join prefix: have the server issue a per-match session token in the Joined packet, keep a disconnected player's object alive (invulnerable or not is a design choice) for a short window instead of killing it, and accept a Join that carries the token by re-attaching the new socket to the existing object and sending full state. The anonymous player token already identifies the installation, so the server can also refuse a second live session for one identity. This needs one protocol bump.
 
@@ -878,7 +896,7 @@ These are payload bytes. Each message also costs WebSocket, TLS and TCP/IP frami
 What a phone on mobile data would notice:
 
 - **Not the in-match traffic.** Under 10 kB/s including framing in the worst case measured, about 30 MB an hour.
-- **The first load.** A first visit in the `normal` mode downloads about 0.45 MB of script (gzipped), 3.8 MB of sprite atlases (2.1 MB at low resolution), a 6.1 MB audio atlas and the menu music. Roughly 11 to 15 MB before the first match. The audio atlas is the largest single item.
+- **The first load.** A first visit in the `normal` mode downloads about 0.45 MB of script (gzipped), 3.8 MB of sprite atlases (2.1 MB at low resolution) and a 6.1 MB audio atlas, roughly 11 to 15 MB before the first match (figures from before the start-up was reordered; not measured again). The audio atlas is the largest single item. The menu now waits only for the scripts, styles, fonts, translations and the server list; the atlases download in the background, a match waits for them, and the menu music streams once they are in (see "Start-up" in `docs/ARCHITECTURE.md`).
 - **Packet loss.** Everything rides one TCP connection at 40 messages a second, so one lost packet delays all later ones. Expect visible stalls on a weak signal.
 - **Any drop of the connection ends the match** for that player (see "Not built yet: reconnecting").
 - **Radio and battery.** The client sends about 25 small messages a second even when idle input repeats, so the radio never sleeps during a match.
@@ -893,6 +911,8 @@ The game server ends a connection by closing the WebSocket with one of these cod
 | 4002 | `ClientOutdated` | Same protocol, but the server enforces a client build and the build id differs. | Update screen. |
 | 4003 | `JoinTimeout` | No Join packet within 5 seconds of the socket opening. | Shows the reason; back to the menu. |
 | 4004 | `Rejected` | A server plugin refused the join. | Shows the reason. |
+| 4005 | `TooManyFromAddress` | Too many game sockets are open, or too many joins were tried, from the player's address (an IPv6 /64). The socket is accepted and closed at once, before any packet. | Its own sentence ("too many players are connected from your network"); back to the menu or the party's lobby. |
+| 4006 | `GameFull` | The match already holds `maxPlayersPerGame` participants, counting bots, joins in flight and places promised to party members. Accepted and closed at once, before any packet. | Its own sentence ("that match just filled up"); back to the menu or the party's lobby. |
 | 4010 | `GameEnded` | The match finished; sent to everyone still connected one second after the winner is decided. | Normal end of match. |
 | 4011 | `GameKilled` | The server shut the match down (map switch, restart). | Shows the reason; back to the menu. |
 | 4020 | `TooMuchTraffic` | The socket sent more than the limits allow: a frame over 1,024 bytes (`maxFrameBytes`), a text frame, more than 4 packets in one frame (`maxPacketsPerFrame`), or more frames than a budget that refills at 80 a second (`framesPerSecond`) up to 4,800 (`frameBurst`, a 120-second stall at 40 inputs a second); or a frame the server cannot decode, or 5 frames it could decode but failed to handle (`maxMessageErrors`). A new socket's frame budget starts at 160 (`frameStartBudget`), not at the full 4,800. Limits in `server/src/gameManager.ts` and `Game.onMessage`. A frame over 16 KiB is closed by the WebSocket layer itself, without this code. | Shows the reason; back to the menu. It is not an update code. |
