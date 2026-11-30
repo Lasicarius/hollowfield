@@ -683,8 +683,7 @@ export async function setUpUI(): Promise<void> {
     };
 
     /** Shows "Getting ready 62%" on the Play button until everything a match needs is in. */
-    const waitForMatchFiles = async(): Promise<void> => {
-        const button = ui.playSoloBtn;
+    const waitForMatchFiles = async(button: JQuery<HTMLElement> = ui.playSoloBtn): Promise<void> => {
         const original = button.html();
         const show = (fraction: number): void => {
             button.text(translate("boot_getting_ready", { percent: String(Math.floor(fraction * 100)) }));
@@ -1240,6 +1239,20 @@ export async function setUpUI(): Promise<void> {
         lobbyStarting = true;
         setLobbyStatus(undefined);
         updateLobbyControls();
+        // The leader's own files still arriving: the party's match accepts players only for
+        // a short while after it starts, so the start waits until the leader can join it
+        if (!spritesheetsLoaded || !Boot.progress.isComplete("match")) {
+            void waitForMatchFiles(ui.btnStartGame).then(() => {
+                updateLobbyControls();
+                if (teamSocket === undefined || !joinedTeam || !globalIsLeader) {
+                    lobbyStarting = false;
+                    updateLobbyControls();
+                    return;
+                }
+                sendLobby({ type: CustomTeamMessages.Start });
+            });
+            return;
+        }
         sendLobby({ type: CustomTeamMessages.Start });
     });
 
