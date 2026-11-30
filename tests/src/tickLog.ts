@@ -43,7 +43,7 @@ const ramLine = /\[Game (\d+)\] RAM usage: ([\d.]+) MB/;
 // biome-ignore lint/suspicious/noControlCharactersInRegex: colour codes are what it removes
 const ansi = /\u001B\[[0-9;]*m/g;
 
-export interface Summary {
+interface Summary {
     windows: number
     tickAverage: number
     tickWorst: number
@@ -58,7 +58,7 @@ export interface Summary {
 }
 
 /** Reads the tick windows and RAM figures out of a log's text. */
-export function readLog(text: string, minPlayers = 0): { windows: Window[], ram: Map<number, number> } {
+function readLog(text: string, minPlayers = 0): { windows: Window[], ram: Map<number, number> } {
     const windows: Window[] = [];
     const ram = new Map<number, number>();
     for (const raw of text.split("\n")) {
@@ -90,7 +90,7 @@ export function readLog(text: string, minPlayers = 0): { windows: Window[], ram:
     return { windows, ram };
 }
 
-export function summarize(windows: readonly Window[], ramMb?: number): Summary {
+function summarize(windows: readonly Window[], ramMb?: number): Summary {
     const n = windows.length;
     const sum = (pick: (w: Window) => number): number => windows.reduce((a, w) => a + pick(w), 0);
     const max = (pick: (w: Window) => number): number => windows.reduce((a, w) => Math.max(a, pick(w)), 0);
@@ -158,9 +158,7 @@ async function main(): Promise<void> {
     if (ramTotal !== undefined) console.log("(total peak RAM adds each game process's own peak; they need not have happened at once)");
 }
 
-if (import.meta.main) {
-    main().catch((e: unknown) => {
-        console.error(e);
-        process.exit(1);
-    });
-}
+main().catch((e: unknown) => {
+    console.error(e);
+    process.exit(1);
+});
