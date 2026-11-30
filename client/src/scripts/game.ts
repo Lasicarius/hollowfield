@@ -1015,6 +1015,10 @@ export const Game = new (class Game {
                     ui.splashMsg.show();
                 }
                 ui.btnSpectate.addClass("btn-disabled");
+                // The match is over for this player either way. After a socket error the
+                // page stays where it is, so the back button is handed back here.
+                setInPlay(false);
+                releaseBackGuard();
                 if (!this.error) void this.endGame();
             } else {
                 for (const sound of SoundManager.updatableSounds) {
