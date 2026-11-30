@@ -153,7 +153,7 @@ Purchased packs are reference only. They are shaded and textured, so nothing fro
 
 ## Sprites added for the village
 
-The `village` map (`server/src/data/villageMap.ts`) uses upstream buildings and props that the `normal` sheet did not pack before, and a few new frames. `client/public/img/game/manifests/normal.txt` now also lists, under two comments of its own:
+The `village` map (`server/src/data/villageMap.ts`) uses upstream buildings and props that the `normal` sheet did not pack before, and a few new frames. `client/public/img/game/manifests/normal.txt` now also lists the following (the village's buildings and obstacles under two comments of their own):
 
 - Buildings: the `barn`, `carport` and `village_church` folders, `medical_camp/medical_camp_office_floor.svg` and `medical_camp/medical_camp_office_ceiling.svg`, and the whole `hay_shed` and `hay_shed_fall` folders (only `hay_shed_ceiling_2.svg` was listed before).
 - Decals: `vaccine_syringe_residue.svg`.
