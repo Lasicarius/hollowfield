@@ -682,6 +682,20 @@ async function analyticsOn(): Promise<void> {
         check("refused guesses count against their own address, which then gets nothing for a while",
             attackerRight.status === 429, String(attackerRight.status));
 
+        console.log("\nLobbies opened and closed in a loop");
+        // Every new lobby is an invite created: past a budget over all addresses
+        // (a burst of 300) the events are no longer recorded
+        for (let i = 0; i < 330; i++) {
+            const churn = openLobby(server, 100 + (i % 50), { name: "churn" });
+            await lobbyJoined(churn);
+            churn.socket.close();
+        }
+        await sleep(1500);
+        const invitesStored = storedEvents(dbPath).filter(event => event.kind === "invite_created").length;
+        check("330 lobbies opened and closed: at most about 300 invite events are recorded, and the server says why",
+            invitesStored >= 290 && invitesStored <= 305 && server.output().includes("more invite events than the budget allows"),
+            `${invitesStored} invite_created rows`);
+
         console.log("\nA restart during a match");
         const stayerToken = await newToken(server, 12);
         const stayerId = stayerToken.split(".")[1];
