@@ -30,8 +30,13 @@ console.log("start");
       PASSIVE        "true" makes bots walk but never attack, so the match stays full for the whole run
       ORIGIN         Origin header to send, for servers with an origin allow-list
 
+    A client that matchmaking cannot place (no game available, or the request
+    fails) is counted as refused and the run goes on; the report says how many
+    clients each game got and how many were refused.
+
     The server's tick duration is not visible from here; read it from the game
-    server's log ("ms/tick: ...").
+    server's log with src/tickLog.ts. docs/DEPLOY.md describes a full capacity
+    measurement.
 */
 const env = (name: string): string | undefined => process.env[name]?.trim() || undefined;
 
@@ -45,6 +50,10 @@ const config = {
     passive: env("PASSIVE") === "true",
     origin: env("ORIGIN")
 };
+
+/** Clients placed per game id, and clients matchmaking refused, by reason */
+const placed = new Map<number, number>();
+const refused = new Map<string, number>();
 
 /** Bytes and messages across all bots, for the bandwidth report. */
 const traffic = { bytesIn: 0, bytesOut: 0, messagesIn: 0, messagesOut: 0, largestMessage: 0 };
@@ -363,23 +372,51 @@ class Bot {
     }
 }
 
-const createBot = async(id: number): Promise<Bot> => {
+/**
+ * Asks matchmaking for a game and connects a client to it. Resolves with
+ * undefined, and counts the refusal, when no game is available or the request
+ * fails: a capacity run goes on past the point where the server is full.
+ */
+const createBot = async(id: number): Promise<Bot | undefined> => {
     const query = new URLSearchParams({
         protocol: GameConstants.protocolVersion.toString(),
         build: env("BUILD_ID") ?? "loadtest",
         platform: "web-desktop"
     });
-    const gameData = await (
-        await fetch(`${config.mainAddress}/api/getGame?${query.toString()}`, config.origin ? { headers: { origin: config.origin } } : undefined)
-    ).json() as { success: true, gameID: number, address: string } | { success: false, reason?: string };
-
-    if (!gameData.success) {
-        throw new Error(`Error finding game: ${gameData.reason ?? "no reason given"}`);
+    let gameData: { success: true, gameID: number, address: string } | { success: false, reason?: string };
+    try {
+        gameData = await (
+            await fetch(`${config.mainAddress}/api/getGame?${query.toString()}`, config.origin ? { headers: { origin: config.origin } } : undefined)
+        ).json() as typeof gameData;
+    } catch (e) {
+        gameData = { success: false, reason: `request failed (${e instanceof Error ? e.message : String(e)})` };
     }
 
-    // The game's address comes from the API, exactly as it does for the real client
-    return new Bot(id, gameData.gameID, gameData.address);
+    if (!gameData.success) {
+        const reason = gameData.reason ?? "no reason given";
+        refused.set(reason, (refused.get(reason) ?? 0) + 1);
+        if (refused.get(reason) === 1) console.log(`Client ${id} refused by matchmaking: ${reason} (counted from now on, not logged)`);
+        return undefined;
+    }
+
+    try {
+        // The game's address comes from the API, exactly as it does for the real client
+        const bot = new Bot(id, gameData.gameID, gameData.address);
+        placed.set(gameData.gameID, (placed.get(gameData.gameID) ?? 0) + 1);
+        return bot;
+    } catch (e) {
+        const reason = `could not connect (${e instanceof Error ? e.message : String(e)})`;
+        refused.set(reason, (refused.get(reason) ?? 0) + 1);
+        return undefined;
+    }
 };
+
+/** One line: clients placed in each game, and refusals by reason */
+function placementSummary(): string {
+    const games = [...placed.entries()].sort(([a], [b]) => a - b).map(([game, n]) => `game ${game}: ${n}`);
+    const refusals = [...refused.entries()].map(([reason, n]) => `${reason}: ${n}`);
+    return `clients per game: ${games.join(", ") || "none"} | refused: ${refusals.join(", ") || "none"}`;
+}
 
 const startTime = Date.now();
 let lastReport = { time: startTime, ...traffic };
@@ -397,6 +434,7 @@ function report(final = false): void {
         `| largest message ${traffic.largestMessage} B`
     );
     lastReport = { time: now, ...traffic };
+    console.log(`[load] ${placementSummary()}`);
 
     if (final) {
         const total = (now - startTime) / 1000;
@@ -418,12 +456,17 @@ void (async() => {
     console.log("scheduling joins");
 
     for (let i = 1; i <= botCount; i++) {
-        bots.push(await createBot(i));
+        const bot = await createBot(i);
+        if (bot) bots.push(bot);
         if (i === botCount) allBotsJoined = true;
         if (i === 1) console.log("here we go");
         await new Promise(resolve => setTimeout(resolve, joinDelay));
     }
-})();
+    console.log(`[load] all join attempts made: ${placementSummary()}`);
+})().catch((e: unknown) => {
+    console.error("The join loop failed:", e);
+    allBotsJoined = true;
+});
 
 console.log("setting up loop");
 setInterval(async() => {
@@ -436,8 +479,9 @@ setInterval(async() => {
             const index = bots.indexOf(bot);
             if (index === -1) continue;
 
-            if (config.rejoinOnDeath) {
-                bots[index] = await createBot(index + 1);
+            const replacement = config.rejoinOnDeath ? await createBot(index + 1) : undefined;
+            if (replacement) {
+                bots[index] = replacement;
             } else {
                 bots.splice(index, 1);
             }
