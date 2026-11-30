@@ -270,3 +270,113 @@ describe("no text selection during play on a touch device", () => {
         expect(html.indexOf('id="username-input"')).toBeLessThan(gameStart);
     });
 });
+
+// Layout of the gas timer against the team panel, the end screen cards, the
+// party lobby and the menu footer on phones
+
+const phones = landscapePhones.filter(([, vp]) => vp.height <= 465);
+
+/** Where the gas timer is drawn, and the whole gas area: the timer, the coordinates under it, and room to the right edge of the top-left group. */
+function gasBoxes(vp: Viewport): { timer: Box, block: Box } {
+    const tlTop = px(computed(["#top-left-container"], "top", vp));
+    const tlLeft = px(computed(["#top-left-container"], "left", vp));
+    const button = ["#mobile-options button", "html.touch-controls #mobile-options button"];
+    const buttonHeight = Math.max(px(computed(button, "height", vp)), px(computed(button, "min-height", vp)));
+    const buttonMargin = px(computed(button, "margin", vp));
+    const mapSize = px(computed(["#minimap-border"], "height", vp));
+    const containerHeight = Math.max(mapSize, 3 * (buttonHeight + 2 * buttonMargin));
+    const gas = ["#gas-and-debug", ".gas-and-debug-mobile-patch"];
+    const padding = px(computed(gas, "padding", vp));
+    const left = tlLeft + px(computed(gas, "left", vp)) + px(computed(gas, "margin-left", vp));
+    const bottom = tlTop + containerHeight - px(computed(gas, "bottom", vp));
+    const timerWidth = px(computed(["#gas-timer", "#gas-and-debug #gas-timer"], "width", vp));
+    const timerMargin = px(computed(["#gas-timer"], "margin", vp));
+    const timerHeight = 26; // one 15px line of text with 4px padding above and below
+    const readout = px(computed(["#gas-and-debug #coordinates-hud"], "height", vp));
+    const height = padding + timerMargin + timerHeight + timerMargin + readout + padding;
+    const top = bottom - height;
+    const scale = /scale\(([\d.]+)%\)/.exec(computed([".gas-and-debug-mobile-patch"], "transform", vp) ?? "");
+    const k = scale ? Number(scale[1]) / 100 : 1;
+    const at = (x: number, y: number): [number, number] => [left + (x - left) * k, top + (y - top) * k];
+    const [tl, tt] = at(left + padding, top + padding + timerMargin);
+    const [tr, tb] = at(left + padding + timerWidth, top + padding + timerMargin + timerHeight);
+    const [, bb] = at(left, bottom);
+    return { timer: { left: tl, top: tt, right: tr, bottom: tb }, block: { left, top, right: tlLeft + 340, bottom: bb } };
+}
+
+/** The team panel holding `entries` players (including the viewer), drawn without names as on screens at most 465px tall. */
+function teamPanel(vp: Viewport, entries: number): Box {
+    const sel = ["#team-container", "html.touch-controls #team-container"];
+    const left = px(computed(sel, "left", vp));
+    const top = px(computed(sel, "top", vp));
+    const k = Number(/scale\(([\d.]+)%\)/.exec(computed(sel, "transform", vp) ?? "")?.[1] ?? 100) / 100;
+    const gap = px(computed(sel, "gap", vp));
+    const item = 48 + 2 * 7;
+    const length = (entries * item + (entries - 1) * gap) * k;
+    return computed(sel, "flex-direction", vp) === "row"
+        ? { left, top, right: left + length, bottom: top + item * k }
+        : { left, top, right: left + item * k, bottom: top + length };
+}
+
+describe("team panel on a landscape phone", () => {
+    for (const entries of [2, 4]) {
+        test.each(phones)(`%s, ${entries} in the party: clear of the gas timer and readout, the healing slots and the round buttons`, (_name, vp) => {
+            const panel = teamPanel(vp, entries);
+            const { timer, block } = gasBoxes(vp);
+            const { healing, mobileOptions } = hudLayout(vp);
+            expect(overlaps(panel, timer)).toBe(false);
+            expect(overlaps(panel, block)).toBe(false);
+            expect(overlaps(panel, healing)).toBe(false);
+            expect(overlaps(panel, mobileOptions)).toBe(false);
+            expect(panel.bottom).toBeLessThanOrEqual(vp.height - inset(vp, "top") - inset(vp, "bottom"));
+        });
+    }
+});
+
+describe("end screen cards on a landscape phone", () => {
+    const cards = ["#player-game-over-cards", "html.touch-controls #player-game-over-cards"];
+    const CARD = 224; // card width at full size: a 200px block plus 12px padding on both sides
+    const CARD_HEIGHT = 159; // card height at full size on screens up to 1280px wide
+    test.each(phones)("%s: four cards drawn whole and centred; the row takes only the room it is drawn in", (_name, vp) => {
+        const hudWidth = vp.width - inset(vp, "left") - inset(vp, "right");
+        const zoom = Number(computed(cards, "zoom", vp) ?? 1);
+        const transform = computed(cards, "transform", vp);
+        expect(zoom).toBeCloseTo(0.6);
+        expect(transform).toBe("none");
+        const gap = px(computed(cards, "gap", vp));
+        const row = (4 * CARD + 3 * gap) * zoom;
+        const wraps = computed(cards, "flex-wrap", vp) === "wrap";
+        expect(row <= hudWidth || wraps).toBe(true);
+        expect(computed(cards, "bottom", vp)).toBe("auto");
+    });
+
+    test("iPhone SE / 8 with Play with friends: the whole end screen fits the 351px HUD box", () => {
+        const vp = landscapePhones[0][1];
+        const hudHeight = vp.height - inset(vp, "top") - inset(vp, "bottom");
+        const zoom = Number(computed(cards, "zoom", vp) ?? 1);
+        const top = 127; // space taken above the cards by the banner, the title and the rank
+        const buttons = 98; // the buttons wrap into two 45px rows with an 8px gap below 643px wide
+        expect(top + CARD_HEIGHT * zoom + 10 + buttons).toBeLessThanOrEqual(hudHeight);
+    });
+});
+
+describe("party lobby held upright", () => {
+    test("the cards row is as wide as the dialog, so a lone card's half share is half the dialog", () => {
+        const vp = { width: 390, height: 844 };
+        const sel = ["#create-team-menu #create-team-container #create-team-players"];
+        expect(computed(sel, "width", vp)).toBe("100%");
+        expect(computed(sel, "margin-left", vp)).toBe("0");
+        expect(computed(sel, "margin-right", vp)).toBe("0");
+    });
+});
+
+describe("menu footer on a phone", () => {
+    for (const vp of [{ width: 390, height: 844 }, { width: 360, height: 640 }, { width: 844, height: 390 }, { width: 667, height: 375 }]) {
+        test(`${vp.width}x${vp.height}: build line and links in the page's flow; links 44px tall`, () => {
+            for (const id of ["#splash-version", "#splash-partners"]) {
+                expect(computed([id, `html.touch-device ${id}`], "position", vp)).toBe("static");
+            }
+            expect(px(computed(["#splash-version a", "#splash-partners a"], "min-height", vp))).toBeGreaterThanOrEqual(44);
+        });
+    }
+});
