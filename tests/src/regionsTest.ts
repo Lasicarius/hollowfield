@@ -117,6 +117,7 @@ async function startServer(name: string, port: number, env: Record<string, strin
             IDENTITY_SECRET_FILE: join(dir, "identity.secret"),
             REGIONS: "",
             REGION_FLAG: "",
+            REGION_NAME: "",
             ALLOWED_ORIGINS: "",
             ...env
         },
@@ -609,13 +610,14 @@ async function main(): Promise<void> {
 
     // Each kind once against a real server: it starts, warns once, and lists only itself
     const port = await portFor();
-    const startsWith = async(env: Record<string, string>): Promise<{ regions: string, warnings: string[], output: string }> => {
+    const startsWith = async(env: Record<string, string>): Promise<{ regions: string, names: string, warnings: string[], output: string }> => {
         const server = await startServer("invalid", port, { REGION_ID: "home", ...env });
         try {
-            const info = await (await fetch(`${server.apiUrl}/api/serverInfo`)).json() as { regions: Array<{ id: string, flag?: string }> };
+            const info = await (await fetch(`${server.apiUrl}/api/serverInfo`)).json() as { regions: Array<{ id: string, name: string, flag?: string }> };
             return {
                 regions: info.regions.map(r => `${r.id}${r.flag ?? ""}`).join(","),
-                warnings: server.output().split("\n").filter(line => line.includes("REGIONS ignored") || line.includes("REGION_FLAG")),
+                names: info.regions.map(r => r.name).join(","),
+                warnings: server.output().split("\n").filter(line => /REGIONS ignored|REGION_FLAG|REGION_ID|REGION_NAME/.test(line)),
                 output: server.output()
             };
         } finally {
@@ -632,6 +634,20 @@ async function main(): Promise<void> {
     check("REGION_FLAG with markup: ignored with one warning", badFlag.regions === "home" && badFlag.warnings.length === 1, badFlag.warnings.join(" | "));
     const goodFlag = await startsWith({ REGION_FLAG: "🇦🇪" });
     check("a good REGION_FLAG is shown", goodFlag.regions === "home🇦🇪" && goodFlag.warnings.length === 0);
+    for (const badId of ["EU<script>", "EU", "a".repeat(17), "eu east"]) {
+        const result = await startsWith({ REGION_ID: badId });
+        check(`REGION_ID ${JSON.stringify(badId)}: ignored with one warning, the server is "local"`,
+            result.regions === "local" && result.warnings.length === 1 && result.warnings[0].includes("REGION_ID"),
+            `${result.regions} | ${result.warnings.join(" | ")}`);
+    }
+    for (const badName of ["<img src=x onerror=alert(1)>", "Eu\u0007rope", "x".repeat(33)]) {
+        const result = await startsWith({ REGION_NAME: badName });
+        check(`REGION_NAME ${JSON.stringify(badName)}: ignored with one warning, the default name is served`,
+            result.names === "Local server" && result.warnings.length === 1 && result.warnings[0].includes("REGION_NAME"),
+            `${result.names} | ${result.warnings.join(" | ")}`);
+    }
+    const goodName = await startsWith({ REGION_NAME: "Gulf (Dubai)" });
+    check("a good REGION_ID and REGION_NAME are served", goodName.regions === "home" && goodName.names === "Gulf (Dubai)" && goodName.warnings.length === 0);
 
     console.log(`\n${passed} passed, ${failed} failed`);
     process.exit(failed === 0 ? 0 : 1);

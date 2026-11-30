@@ -14,7 +14,7 @@ import { type VersionInfo } from "@common/handshake";
 import { createHmac, randomBytes, timingSafeEqual } from "node:crypto";
 import { existsSync, readFileSync, statSync, writeFileSync } from "node:fs";
 import { Config } from "./config";
-import { isRegionFlag, parseRegions, type RegionEntry } from "./regionList";
+import { isRegionFlag, isRegionId, isRegionName, parseRegions, type RegionEntry } from "./regionList";
 
 function env(name: string): string | undefined {
     const value = process.env[name]?.trim();
@@ -55,19 +55,35 @@ export type { RegionEntry };
  */
 export const RegionProblems: string[] = [];
 
-const regionFlag = ((): string | undefined => {
-    const raw = env("REGION_FLAG");
-    if (raw === undefined) return Config.region?.flag;
-    if (isRegionFlag(raw)) return raw;
-    RegionProblems.push("REGION_FLAG must be 1 to 16 characters without markup; using the config file's flag, if any");
-    return Config.region?.flag;
-})();
+/**
+ * One of this server's own region settings: the environment variable when it
+ * is set and passes the same check as an entry of `REGIONS`, else the config
+ * file's value when that passes, else the fallback. A value that fails is
+ * ignored with one warning, so a client is never handed one that was not checked.
+ */
+function ownRegionSetting<T extends string | undefined>(
+    name: string,
+    configValue: string | undefined,
+    isValid: (value: unknown) => value is string,
+    rule: string,
+    fallback: T
+): string | T {
+    const raw = env(name);
+    if (raw !== undefined) {
+        if (isValid(raw)) return raw;
+        RegionProblems.push(`${name} must be ${rule}; using the config file's value, if any`);
+    }
+    if (configValue === undefined) return fallback;
+    if (isValid(configValue)) return configValue;
+    RegionProblems.push(`region in the config file: ${name.replace("REGION_", "").toLowerCase()} must be ${rule}; ignored`);
+    return fallback;
+}
 
 /** The region this server belongs to. */
 export const region: RegionEntry = {
-    id: env("REGION_ID") ?? Config.region?.id ?? "local",
-    name: env("REGION_NAME") ?? Config.region?.name ?? "Local server",
-    flag: regionFlag,
+    id: ownRegionSetting("REGION_ID", Config.region?.id, isRegionId, "1 to 16 of a-z, 0-9 and -", "local"),
+    name: ownRegionSetting("REGION_NAME", Config.region?.name, isRegionName, "1 to 32 characters without markup or control characters", "Local server"),
+    flag: ownRegionSetting("REGION_FLAG", Config.region?.flag, isRegionFlag, "1 to 16 characters without markup", undefined),
     apiUrl: publicUrl
 };
 

@@ -54,6 +54,11 @@ export function isRegionFlag(value: unknown): value is string {
     return isShownText(value, 16);
 }
 
+/** A region's name as players see it: at most 32 characters without markup. */
+export function isRegionName(value: unknown): value is string {
+    return isShownText(value, 32);
+}
+
 export type Parsed<T> = { readonly value: T } | { readonly problem: string };
 
 /**
@@ -81,7 +86,7 @@ export function parseRegions(raw: string): Parsed<RegionEntry[]> {
         if (unknown.length) return { problem: `${where} has an unknown field "${unknown[0].slice(0, 20)}"` };
         if (!isRegionId(id)) return { problem: `${where}: id must be 1 to 16 of a-z, 0-9 and -` };
         if (ids.has(id)) return { problem: `${where}: id "${id}" is listed twice` };
-        if (!isShownText(name, 32)) return { problem: `${where}: name must be 1 to 32 characters without markup or control characters` };
+        if (!isRegionName(name)) return { problem: `${where}: name must be 1 to 32 characters without markup or control characters` };
         const origin = plainOrigin(apiUrl);
         if (origin === undefined) return { problem: `${where}: apiUrl must be an http or https origin with no path` };
         if (flag !== undefined && !isRegionFlag(flag)) return { problem: `${where}: flag must be 1 to 16 characters without markup` };
