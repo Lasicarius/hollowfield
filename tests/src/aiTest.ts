@@ -653,6 +653,126 @@ async function child(): Promise<void> {
             break;
         }
 
+        // ============================================================== 5. every building
+        case "buildings": {
+            const seeds = (process.env.BUILDING_SEEDS ?? "51,52,53,54").split(",").map(Number);
+            interface Row { entered: Set<string>, left: Set<string>, stuck: number }
+            const rows = new Map<string, Row>();
+            const row = (name: string): Row => {
+                let r = rows.get(name);
+                if (r === undefined) rows.set(name, r = { entered: new Set(), left: new Set(), stuck: 0 });
+                return r;
+            };
+            let stuckBots = 0;
+            let stuckZombies = 0;
+            let worstStuck = 0;
+            const stuckWhere: string[] = [];
+            for (const seed of seeds) {
+                const game = newGame(seed);
+                const brain = brainOf(game);
+                addRealPlayer(game, "idle human");
+                run(0.1);
+                for (const place of brain.places.places) row(place.name);
+                const inside = new Map<PlayerT, string>();
+                const still = new Map<PlayerT, { x: number, y: number, since: number, counted: boolean }>();
+                for (let i = 0; i < 2 * 600 && !game.over; i++) {
+                    run(0.5);
+                    for (const p of game.livingPlayers) {
+                        if (p.socket !== undefined) continue;
+                        if (p.isBot) {
+                            const place = brain.places.placeAt(p.position.x, p.position.y, p.layer);
+                            const was = inside.get(p);
+                            const key = `${seed}:${p.name}`;
+                            if (place !== undefined && place.name !== was) row(place.name).entered.add(key);
+                            if (was !== undefined && place?.name !== was) row(was).left.add(key);
+                            if (place === undefined) inside.delete(p); else inside.set(p, place.name);
+                        }
+                        // Stuck: wanting to walk (and not fighting at arm's length) without moving
+                        const wants = p.movement.moving && !p.attacking;
+                        const s = still.get(p);
+                        if (s === undefined || !wants || Math.hypot(p.position.x - s.x, p.position.y - s.y) > 1) {
+                            still.set(p, { x: p.position.x, y: p.position.y, since: game.now, counted: false });
+                            continue;
+                        }
+                        const forSeconds = (game.now - s.since) / 1000;
+                        if (forSeconds > 10 && !s.counted) {
+                            s.counted = true;
+                            const place = brain.places.placeAt(p.position.x, p.position.y, p.layer);
+                            if (place !== undefined) row(place.name).stuck++;
+                            if (p.isZombie) stuckZombies++; else stuckBots++;
+                            stuckWhere.push(`${p.isZombie ? "zombie" : "bot"} at ${fmt(p.position.x, 0)},${fmt(p.position.y, 0)} layer ${p.layer}`);
+                        }
+                        if (forSeconds > worstStuck) worstStuck = forSeconds;
+                    }
+                }
+                endGame(game);
+            }
+            console.log("    building              entered by bots   left   stuck events");
+            for (const [name, r] of rows) {
+                console.log(`    ${name.padEnd(22)}${String(r.entered.size).padStart(15)}${String(r.left.size).padStart(7)}${String(r.stuck).padStart(15)}`);
+            }
+            const missing = [...rows].filter(([, r]) => r.entered.size === 0 || r.left.size === 0).map(([n]) => n);
+            check(`over ${seeds.length} matches bots entered and left every building, the bunker too`, missing.length === 0, missing.length ? `never: ${missing.join(", ")}` : `${rows.size} buildings`);
+            check("no bot or zombie stood stuck for more than 10 s", stuckBots + stuckZombies === 0,
+                `${stuckBots} bot and ${stuckZombies} zombie events, longest ${fmt(worstStuck)} s${stuckWhere.length ? `: ${stuckWhere.slice(0, 6).join("; ")}` : ""}`);
+            break;
+        }
+
+        // ============================================================== 6. a whole match
+        case "match": {
+            const seeds = (process.env.MATCH_SEEDS ?? "61").split(",").map(Number);
+            for (const seed of seeds) {
+                const game = newGame(seed);
+                const brain = brainOf(game);
+                const record = listen(game);
+                let shots = 0;
+                game.pluginManager.loadPlugin(class ShotCount extends GamePlugin {
+                    protected initListeners(): void {
+                        this.on("inv_item_use", item => { if (item.isGun && item.owner.isBot) shots++; });
+                    }
+                });
+                const human = addRealPlayer(game, "idle human");
+                let zombieCounted = false;
+                let maxZombies = 0;
+                const tasks = new Map<number, number>();
+                const t0 = game.now;
+                for (let i = 0; i < 9000 && !game.over; i++) {
+                    run(0.1);
+                    const living = [...game.livingPlayers];
+                    if (game.aliveCount !== living.filter(p => !p.isZombie).length) zombieCounted = true;
+                    maxZombies = Math.max(maxZombies, game.livingZombies.size);
+                    if (i % 10 === 0) for (const b of brain.bots.values()) tasks.set(b.task, (tasks.get(b.task) ?? 0) + 1);
+                    if (process.env.AI_DEBUG && i % 300 === 299) {
+                        console.log(`    debug t=${fmt((game.now - t0) / 1000, 0)} zombies ${game.livingZombies.size} bots ${brain.bots.size}`);
+                        for (const b of brain.bots.values()) {
+                            const inv = b.player.inventory;
+                            console.log(`      ${b.player.name.padEnd(14)} task ${b.task} hp ${fmt(b.player.health, 0)} w ${inv.weapons.slice(0, 2).map(w => w ? `${w.definition.idString}:${(w as unknown as { ammo: number }).ammo}` : "-").join(",")} act ${inv.activeWeaponIndex} pos ${fmt(b.player.position.x, 0)},${fmt(b.player.position.y, 0)} L${b.player.layer} vest ${inv.vest?.idString ?? "-"} items ${Object.entries(inv.items.asRecord()).filter(([, n]) => n > 0).map(([k, n]) => `${k}:${n}`).join(" ")}`);
+                        }
+                    }
+                }
+                const started = game.startedTime === Number.MAX_VALUE ? NaN : game.startedTime;
+                const length = (record.winAt - started) / 1000;
+                const botDeaths = record.deaths.filter(d => d.player.isBot);
+                const by = (f: (d: typeof botDeaths[number]) => boolean): number => botDeaths.filter(f).length;
+                const src = (d: { source: unknown }): PlayerT | undefined => (d.source as PlayerT)?.isPlayer ? d.source as PlayerT : undefined;
+                const toBots = by(d => src(d)?.isBot === true);
+                const toZombies = by(d => src(d)?.isZombie === true);
+                const toHumans = by(d => src(d) !== undefined && src(d)?.socket !== undefined);
+                const toGas = by(d => d.source === 4);
+                const other = botDeaths.length - toBots - toZombies - toHumans - toGas;
+                check(`seed ${seed}: the match ran to a winner`, record.winner !== undefined,
+                    `winner ${record.winner?.name ?? "none"} (${record.winner?.isBot ? "bot" : "real"}) after ${fmt(length)} s of game time from the start (${Math.floor(length / 60)}:${String(Math.round(length % 60)).padStart(2, "0")})`);
+                check(`seed ${seed}: players alive never counted a zombie`, !zombieCounted, `up to ${maxZombies} zombies alive`);
+                console.log(`    bot deaths: ${botDeaths.length} (to bots ${toBots}, to zombies ${toZombies}, to the gas ${toGas}, to the human ${toHumans}, other ${other}); `
+                    + `zombies killed ${record.deaths.filter(d => d.player.isZombie).length}; bot shots ${shots}; human ${human.dead ? "died" : "survived"}`);
+                const names = ["none", "zone", "fight", "heal", "loot", "break", "explore"];
+                console.log(`    bot time by task: ${[...tasks].sort((a, b) => a[0] - b[0]).map(([k, n]) => `${names[k]} ${n}`).join(", ")}`);
+                void t0;
+                endGame(game);
+            }
+            break;
+        }
+
         // ============================================================== 8. closing
         case "closing": {
             const wait = Tuning.match.closeWhenEmptyAfter;

@@ -1,7 +1,8 @@
-import { GameConstants, Layer } from "@common/constants";
+import { GameConstants, Layer, ObjectCategory } from "@common/constants";
 import { randomFloat } from "@common/utils/random";
 import { Tuning } from "../data/tuning";
 import { type Game } from "../game";
+import { type Obstacle } from "../objects/obstacle";
 import { type Player } from "../objects/player";
 import { GamePlugin } from "../pluginManager";
 import { type Agent, type MutablePoint } from "./agent";
@@ -111,6 +112,16 @@ export class AiPlugin extends GamePlugin {
 
     get places(): MapPlaces {
         return this._places ??= new MapPlaces(this.game);
+    }
+
+    private _containers?: Obstacle[];
+    /** Obstacles worth breaking for their loot: not explosive, not too sturdy, with something inside. */
+    get containers(): readonly Obstacle[] {
+        return this._containers ??= [...this.game.grid.pool.getCategory(ObjectCategory.Obstacle)].filter(o => {
+            const def = o.definition;
+            return def.hasLoot === true && def.explosion === undefined && def.indestructible !== true && !o.isDoor
+                && o.loot.length > 0 && o.maxHealth <= Tuning.bots.containerMaxHealth;
+        });
     }
 
     get started(): boolean {
@@ -490,6 +501,7 @@ export class AiPlugin extends GamePlugin {
         this._emptySince = undefined;
         this._nav = undefined;
         this._places = undefined;
+        this._containers = undefined;
         this._usedNames.clear();
         this._botsAdded = 0;
         // Someone arrived while the lobby was being emptied: they get a fresh fill

@@ -1,11 +1,832 @@
+import { GasState, Layer, ObjectCategory, PlayerActions } from "@common/constants";
+import { ArmorType } from "@common/definitions/items/armors";
+import { type GunDefinition } from "@common/definitions/items/guns";
+import { HealType, HealingItems, type HealingItemDefinition } from "@common/definitions/items/healingItems";
+import { type InputAction } from "@common/packets/inputPacket";
+import { InputActions } from "@common/constants";
+import { CircleHitbox } from "@common/utils/hitbox";
+import { DefinitionType } from "@common/utils/objectDefinitions";
+import { randomFloat } from "@common/utils/random";
+import { Tuning } from "../data/tuning";
+import { type GunItem } from "../inventory/gunItem";
+import { type Loot } from "../objects/loot";
+import { type Obstacle } from "../objects/obstacle";
 import { type Player } from "../objects/player";
-import { Agent } from "./agent";
+import { Actions, Agent, type MutablePoint } from "./agent";
+import { type AiPlugin } from "./brain";
+import { type FollowStep } from "./nav/pathFollower";
+import { type Place } from "./placement";
 
-/** A bot: a participant driven by the controller. */
+/*
+    A bot plays like a new player who should lose to an average human. At every
+    decision it does the first of these that applies:
+
+    1. The zone: outside the next safe zone, in the gas, or too near the zone's edge
+       while the gas moves, it walks in (toward a point part-way to the centre). It
+       still shoots at an enemy it has reacted to on the way.
+    2. A fight: an enemy participant it can see within `sightRange`, a zombie closer
+       than `zombieRange`, or whoever just hit it. Only after its own reaction time
+       does it turn to the enemy, with its own aiming error (larger against a moving
+       target, and no leading), and fire in short bursts when its gun has ammunition
+       and the enemy is within `maxFiringRange` and the gun's range, stepping
+       sideways now and then. With no usable gun it punches an unarmed enemy (or a
+       zombie) that is close, and otherwise backs away.
+    3. Healing: below `healBelow` health with no enemy in sight, it uses its best
+       healing item and stands still while it works.
+    4. Loot: it walks to useful loot it can see within `lootRange` and picks it up,
+       and breaks open loot containers (not explosive ones) with its fists.
+    5. Exploring: it heads for a building it has not been in, goes inside and looks
+       around, then moves on; passing the church it sometimes goes down into the
+       bunker (`enterBunkerChance`) and comes back up.
+    6. A goal it cannot reach, or one it makes no progress toward for `giveUpAfter`
+       seconds, is dropped for another.
+
+    It opens doors with the interact action, uses its best gun, reloads an empty gun
+    when nobody is close, and switches to fists when it has no ammunition left.
+*/
+
+export const enum BotTask {
+    None,
+    Zone,
+    Fight,
+    Heal,
+    Loot,
+    Break,
+    Explore
+}
+
+const DEG = Math.PI / 180;
+const EMPTY_MOVE = { angle: undefined as number | undefined, attack: false, rotation: undefined as number | undefined, distance: undefined as number | undefined };
+
+/** A rough value of a gun: its tier first, then its damage per second. */
+function gunScore(def: GunDefinition): number {
+    const dps = def.ballistics.damage * (def.bulletCount ?? 1) * 1000 / Math.max(def.fireDelay, 1);
+    return (5 - def.tier) * 1000 + Math.min(dps, 999);
+}
+
+/** Standard normal sample (Box-Muller), no allocation. */
+function gauss(): number {
+    const u = Math.max(Math.random(), 1e-9);
+    return Math.sqrt(-2 * Math.log(u)) * Math.cos(2 * Math.PI * Math.random());
+}
+
+const healingByPreference = (["medikit", "gauze", "tablets", "cola"] as const).map(id => HealingItems.fromString(id));
+const useActions = new Map<HealingItemDefinition, InputAction>(
+    healingByPreference.map(item => [item, Object.freeze({ type: InputActions.UseItem, item }) as InputAction])
+);
+
 export class BotAgent extends Agent {
-    hitBy(_attacker: Player, _now: number): void { /* filled in below */ }
+    /** This bot's delay between seeing an enemy and reacting to it, in ms. */
+    readonly reaction: number;
+    /** This bot's aiming mistake relative to the tuned one. */
+    readonly aimFactor: number;
 
-    decide(_now: number): void {
-        this.send(undefined, false);
+    task = BotTask.None;
+
+    // ---- fighting
+    enemy?: Player;
+    private _enemySince = 0;
+    private _ex = 0;
+    private _ey = 0;
+    private _eAt = 0;
+    private _attacker?: Player;
+    private _attackerUntil = 0;
+    private _firing = false;
+    private _burstUntil = 0;
+    private _strafe = 0;
+    private _strafeUntil = 0;
+
+    // ---- loot
+    private _loot?: Loot;
+    private _lootTries = 0;
+    private _container?: Obstacle;
+    private _containerHealth = 0;
+    private _containerSince = 0;
+    private _nextScan = 0;
+    /** Things not to go for again until the given time: loot, containers, places. */
+    private readonly _ignore = new Map<object, number>();
+
+    // ---- exploring
+    private readonly _visited = new Set<Place>();
+    private _place?: Place;
+    private _placePoint?: MutablePoint;
+    private _lookUntil = 0;
+    private _looking = false;
+    private _wantBunker = false;
+    private _wanderPoint?: MutablePoint;
+
+    // ---- the zone
+    private _zonePoint?: MutablePoint;
+    private _zoneStage = -1;
+
+    // ---- progress
+    private _watchX = 0;
+    private _watchY = 0;
+    private _watchAt = 0;
+    private _lastDoorAt = 0;
+
+    private readonly _probe = new CircleHitbox(1);
+    private readonly _move = { ...EMPTY_MOVE };
+
+    constructor(brain: AiPlugin, player: Player) {
+        super(brain, player);
+        const B = Tuning.bots;
+        this.reaction = randomFloat(B.reactionTime.min, B.reactionTime.max) * 1000;
+        this.aimFactor = randomFloat(1 - B.aimErrorSpread, 1 + B.aimErrorSpread);
+    }
+
+    /** Someone hurt this bot: it fights back for a while if it can see them. */
+    hitBy(attacker: Player, now: number): void {
+        if (attacker === this.player) return;
+        this._attacker = attacker;
+        this._attackerUntil = now + Tuning.bots.hitMemory * 1000;
+    }
+
+    decide(now: number): void {
+        const p = this.player;
+        if (p.dead) return;
+        const B = Tuning.bots;
+
+        const enemy = this._perceive(now);
+        const reacted = enemy !== undefined && now - this._enemySince >= this.reaction;
+        const move = this._move;
+        move.angle = undefined;
+        move.attack = false;
+        move.rotation = undefined;
+        move.distance = undefined;
+
+        const zone = this._zoneGoal();
+        let step: FollowStep | undefined;
+
+        if (zone !== undefined) {
+            this._setTask(BotTask.Zone);
+            this.setGoal(zone.x, zone.y, zone.layer, 2);
+            step = this.step(now);
+            if (step.unreachable) this._zonePoint = undefined;
+            move.angle = step.angle;
+            if (reacted && enemy !== undefined) this._shoot(enemy, now, false);
+            else this._upkeep(false);
+        } else if (reacted && enemy !== undefined) {
+            this._setTask(BotTask.Fight);
+            step = this._fight(enemy, now);
+        } else if (p.health < B.healBelow && enemy === undefined && this._heal()) {
+            this._setTask(BotTask.Heal);
+        } else {
+            if (now >= this._nextScan) {
+                this._nextScan = now + B.lootScanInterval * 1000;
+                this._scan(now);
+            }
+            if (this._loot !== undefined) {
+                this._setTask(BotTask.Loot);
+                step = this._goLoot(now);
+            } else if (this._container !== undefined) {
+                this._setTask(BotTask.Break);
+                step = this._goBreak(now);
+            } else {
+                this._setTask(BotTask.Explore);
+                step = this._explore(now);
+            }
+            if (this.task !== BotTask.Break) this._upkeep(true);
+        }
+
+        if (step !== undefined) {
+            if (step.doorInReach && step.door !== undefined && now - this._lastDoorAt > 800 && !move.attack) {
+                this._lastDoorAt = now;
+                this.actions.push(Actions.interact);
+                this.follower.replan();
+            } else if (step.blockerInReach && step.blocker !== undefined && this.task !== BotTask.Fight) {
+                // Something breakable in the way: punch through it
+                this._equip(2);
+                move.attack = true;
+                move.rotation = Math.atan2(step.blocker.position.y - p.position.y, step.blocker.position.x - p.position.x);
+            }
+        }
+
+        this._watchProgress(now);
+        this.send(move.angle, move.attack, move.rotation, move.distance);
+    }
+
+    private _setTask(task: BotTask): void {
+        if (task === this.task) return;
+        this.task = task;
+        this._watchAt = this.player.game.now;
+        this._watchX = this.player.position.x;
+        this._watchY = this.player.position.y;
+    }
+
+    // ------------------------------------------------------------------ perception
+
+    private _perceive(now: number): Player | undefined {
+        const brain = this.brain;
+        const p = this.player;
+        const B = Tuning.bots;
+        const px = p.position.x;
+        const py = p.position.y;
+
+        let best = brain.nearestVisibleParticipant(p, B.sightRange, this.enemy?.isZombie ? undefined : this.enemy, 0.7);
+        let bestD = best === undefined ? Infinity : (best.position.x - px) ** 2 + (best.position.y - py) ** 2;
+
+        // Zombies only when they get close
+        const zr2 = B.zombieRange * B.zombieRange;
+        for (const z of brain.game.livingZombies) {
+            if (z.dead) continue;
+            const d = (z.position.x - px) ** 2 + (z.position.y - py) ** 2;
+            if (d > zr2 || d >= bestD) continue;
+            if (!brain.canSee(p, z)) continue;
+            best = z;
+            bestD = d;
+        }
+
+        // Whoever just hurt it, if it can see them
+        const a = this._attacker;
+        if (a !== undefined) {
+            if (now > this._attackerUntil || a.dead || a.disconnected) {
+                this._attacker = undefined;
+            } else if (a !== best) {
+                const d = (a.position.x - px) ** 2 + (a.position.y - py) ** 2;
+                if (d < B.sightRange * B.sightRange && d < bestD * 1.5 && brain.canSee(p, a)) {
+                    best = a;
+                    bestD = d;
+                }
+            }
+        }
+
+        if (best !== this.enemy) {
+            // A new enemy: the reaction time starts now
+            this.enemy = best;
+            this._enemySince = now;
+            if (best !== undefined) {
+                this._ex = best.position.x;
+                this._ey = best.position.y;
+                this._eAt = now;
+            }
+        }
+        return best;
+    }
+
+    // ------------------------------------------------------------------ the zone
+
+    private _zoneGoal(): MutablePoint | undefined {
+        const gas = this.brain.game.gas;
+        if (gas.state === GasState.Inactive) return undefined;
+        const p = this.player;
+        const r = gas.newRadius;
+        const dx = p.position.x - gas.newPosition.x;
+        const dy = p.position.y - gas.newPosition.y;
+        const d = Math.hypot(dx, dy);
+        const needed = gas.isInGas(p.position)
+            || d > r
+            || (gas.state === GasState.Advancing && d > r * Tuning.bots.zoneMargin);
+        if (!needed) {
+            this._zonePoint = undefined;
+            return undefined;
+        }
+        if (this._zonePoint === undefined || this._zoneStage !== gas.stage) {
+            this._zoneStage = gas.stage;
+            // Toward the centre, not exactly to it: a point part-way in, a little to one side
+            const nav = this.brain.navigation;
+            const base = Math.atan2(dy, dx);
+            for (let i = 0; i < 8; i++) {
+                const a = base + randomFloat(-0.7, 0.7);
+                const rr = r * Tuning.bots.zoneInner * randomFloat(0.5, 1);
+                const q = nav.nearestWalkable({ x: gas.newPosition.x + Math.cos(a) * rr, y: gas.newPosition.y + Math.sin(a) * rr, layer: Layer.Ground }, 6);
+                if (q !== undefined) {
+                    this._zonePoint = { x: q.x, y: q.y, layer: q.layer };
+                    break;
+                }
+            }
+            this._zonePoint ??= { x: gas.newPosition.x, y: gas.newPosition.y, layer: Layer.Ground };
+        }
+        return this._zonePoint;
+    }
+
+    // ------------------------------------------------------------------ fighting
+
+    /** The slot of the best gun that can still fire (loaded first, then with ammunition to load), or -1. */
+    private _bestGun(): number {
+        const inv = this.player.inventory;
+        let best = -1;
+        let bestScore = -Infinity;
+        for (let slot = 0; slot < 2; slot++) {
+            const item = inv.weapons[slot];
+            if (item === undefined || !item.isGun) continue;
+            const gun = item as GunItem;
+            const reserve = inv.items.getItem(gun.definition.ammoType);
+            if (gun.ammo <= 0 && reserve <= 0) continue;
+            const score = gunScore(gun.definition) + (gun.ammo > 0 ? 10000 : 0);
+            if (score > bestScore) {
+                bestScore = score;
+                best = slot;
+            }
+        }
+        return best;
+    }
+
+    private _equip(slot: number): void {
+        const inv = this.player.inventory;
+        if (inv.activeWeaponIndex === slot || inv.weapons[slot] === undefined) return;
+        this.actions.push(Actions.equip[slot]);
+    }
+
+    /** Outside a fight: hold the best gun, reload an empty one. */
+    private _upkeep(allowReload: boolean): void {
+        const p = this.player;
+        const slot = this._bestGun();
+        if (slot === -1) {
+            this._equip(2);
+            return;
+        }
+        this._equip(slot);
+        const item = p.inventory.weapons[slot];
+        if (allowReload && item?.isGun && (item as GunItem).ammo <= 0 && p.action?.type !== PlayerActions.Reload && p.inventory.activeWeaponIndex === slot) {
+            this.actions.push(Actions.reload);
+        }
+    }
+
+    /** Aims at the enemy with this bot's error and fires in bursts; fills `_move`'s attack and rotation. */
+    private _aim(enemy: Player, now: number): number {
+        const p = this.player;
+        const dx = enemy.position.x - p.position.x;
+        const dy = enemy.position.y - p.position.y;
+        // How fast the enemy moves, from where it was at the last look
+        const dt = Math.max(now - this._eAt, 1);
+        const speed = Math.hypot(enemy.position.x - this._ex, enemy.position.y - this._ey) / dt * 1000;
+        this._ex = enemy.position.x;
+        this._ey = enemy.position.y;
+        this._eAt = now;
+        const E = Tuning.bots.aimError;
+        const err = (speed > 3 ? E.moving : E.standing) * this.aimFactor * DEG;
+        this._move.rotation = Math.atan2(dy, dx) + gauss() * err;
+        this._move.distance = Math.hypot(dx, dy);
+        return this._move.distance;
+    }
+
+    private _burst(now: number): boolean {
+        const B = Tuning.bots.burst;
+        if (now >= this._burstUntil) {
+            this._firing = !this._firing;
+            const range = this._firing ? B.fire : B.pause;
+            this._burstUntil = now + randomFloat(range.min, range.max) * 1000;
+        }
+        return this._firing;
+    }
+
+    /**
+     * Shoots at the enemy if the gun can: in range, loaded. Returns false when it cannot,
+     * so the caller decides what to do instead. `inFight` allows reloading behind cover-less
+     * retreat; on the way into the zone the bot only shoots.
+     */
+    private _shoot(enemy: Player, now: number, inFight: boolean): boolean {
+        const p = this.player;
+        const slot = this._bestGun();
+        if (slot === -1) return false;
+        this._equip(slot);
+        const gun = p.inventory.weapons[slot] as GunItem;
+        const d = this._aim(enemy, now);
+        if (gun.ammo <= 0) {
+            if (p.action?.type !== PlayerActions.Reload && p.inventory.activeWeaponIndex === slot) this.actions.push(Actions.reload);
+            return !inFight;
+        }
+        const range = Math.min(Tuning.bots.maxFiringRange, gun.definition.ballistics.range);
+        if (d > range) return false;
+        if (p.inventory.activeWeaponIndex === slot) this._move.attack = this._burst(now);
+        return true;
+    }
+
+    private _fight(enemy: Player, now: number): FollowStep | undefined {
+        const p = this.player;
+        const B = Tuning.bots;
+        const move = this._move;
+        const dx = enemy.position.x - p.position.x;
+        const dy = enemy.position.y - p.position.y;
+        const d = Math.hypot(dx, dy);
+        const toward = Math.atan2(dy, dx);
+        const slot = this._bestGun();
+
+        if (slot !== -1) {
+            const gun = p.inventory.weapons[slot] as GunItem;
+            if (gun.ammo <= 0) {
+                // Empty: reload, backing off first if the enemy is close
+                this._equip(slot);
+                this._aim(enemy, now);
+                if (p.action?.type !== PlayerActions.Reload && p.inventory.activeWeaponIndex === slot) this.actions.push(Actions.reload);
+                if (d < B.reloadSafeDistance) return this._backAway(enemy, now);
+                move.angle = this._strafeAngle(toward, now);
+                return undefined;
+            }
+            if (this._shoot(enemy, now, true)) {
+                // In range: hold ground or step sideways; keep zombies at arm's length
+                move.angle = enemy.isZombie && d < 7 ? toward + Math.PI : this._strafeAngle(toward, now);
+                return undefined;
+            }
+            // Out of range: close in on a participant; leave far zombies alone
+            if (enemy.isZombie) return this._explore(now);
+            this.setGoal(enemy.position.x, enemy.position.y, enemy.layer, 3);
+            const step = this.step(now);
+            move.angle = step.angle;
+            return step;
+        }
+
+        // No gun that can fire: fists, but only against a close, unarmed enemy
+        this._equip(2);
+        const unarmed = enemy.isZombie || !enemy.activeItem.isGun;
+        if (unarmed && d < B.fistRange) {
+            move.angle = toward;
+            move.rotation = toward;
+            move.attack = d < 5;
+            return undefined;
+        }
+        return this._backAway(enemy, now);
+    }
+
+    /** Sideways now and then, or standing; never into a wall. */
+    private _strafeAngle(toward: number, now: number): number | undefined {
+        const B = Tuning.bots;
+        if (now >= this._strafeUntil) {
+            this._strafeUntil = now + randomFloat(B.strafeTime.min, B.strafeTime.max) * 1000;
+            this._strafe = Math.random() < B.strafeChance ? (Math.random() < 0.5 ? -1 : 1) : 0;
+        }
+        if (this._strafe === 0) return undefined;
+        const angle = toward + this._strafe * Math.PI / 2;
+        if (!this._clear(angle, 3)) {
+            this._strafe = -this._strafe;
+            const other = toward + this._strafe * Math.PI / 2;
+            return this._clear(other, 3) ? other : undefined;
+        }
+        return angle;
+    }
+
+    /** Whether a body can walk `distance` units in a straight line that way. */
+    private _clear(angle: number, distance: number): boolean {
+        const p = this.player;
+        const nav = this.brain.navigation;
+        return nav.canWalkStraight(
+            { x: p.position.x, y: p.position.y, layer: p.layer },
+            { x: p.position.x + Math.cos(angle) * distance, y: p.position.y + Math.sin(angle) * distance, layer: p.layer }
+        );
+    }
+
+    private _backAway(enemy: Player, now: number): FollowStep | undefined {
+        const p = this.player;
+        const away = Math.atan2(p.position.y - enemy.position.y, p.position.x - enemy.position.x);
+        if (this._clear(away, 4)) {
+            this._move.angle = away;
+            return undefined;
+        }
+        // Cornered: go anywhere that is not toward the enemy
+        for (const turn of [0.8, -0.8, 1.6, -1.6]) {
+            if (this._clear(away + turn, 4)) {
+                this._move.angle = away + turn;
+                return undefined;
+            }
+        }
+        return this._explore(now);
+    }
+
+    // ------------------------------------------------------------------ healing
+
+    private _heal(): boolean {
+        const p = this.player;
+        if (p.action?.type === PlayerActions.UseItem) return true;
+        const items = p.inventory.items;
+        const missing = p.maxHealth - p.health;
+        let choice: HealingItemDefinition | undefined;
+        for (const item of healingByPreference) {
+            if (!items.hasItem(item.idString)) continue;
+            if (item.healType === HealType.Adrenaline) {
+                if (p.adrenaline >= p.maxAdrenaline * 0.9) continue;
+            } else if (item.idString === "medikit" && missing < 50 && items.hasItem("gauze")) {
+                continue;
+            }
+            choice = item;
+            break;
+        }
+        if (choice === undefined) return false;
+        this.clearGoal();
+        this.actions.push(useActions.get(choice) as InputAction);
+        return true;
+    }
+
+    // ------------------------------------------------------------------ loot
+
+    private _ignored(thing: object, now: number): boolean {
+        const until = this._ignore.get(thing);
+        if (until === undefined) return false;
+        if (now < until) return true;
+        this._ignore.delete(thing);
+        return false;
+    }
+
+    private _forget(thing: object, now: number, seconds: number): void {
+        this._ignore.set(thing, now + seconds * 1000);
+        if (this._ignore.size > 200) {
+            for (const [k, until] of this._ignore) if (until < now) this._ignore.delete(k);
+        }
+    }
+
+    /** How much the bot wants a piece of loot (0: not at all). */
+    private _want(loot: Loot): number {
+        const p = this.player;
+        const inv = p.inventory;
+        const def = loot.definition;
+        switch (def.defType) {
+            case DefinitionType.Gun: {
+                if (loot.canInteract(p) !== true) return 0;
+                if (inv.weapons[0] === undefined || inv.weapons[1] === undefined) return 3;
+                const worst = Math.min(
+                    gunScore((inv.weapons[0] as GunItem).definition),
+                    gunScore((inv.weapons[1] as GunItem).definition)
+                );
+                return gunScore(def) > worst + 500 ? 2 : 0;
+            }
+            case DefinitionType.Ammo: {
+                for (let slot = 0; slot < 2; slot++) {
+                    const item = inv.weapons[slot];
+                    if (item?.isGun && (item as GunItem).definition.ammoType === def.idString) {
+                        return loot.canInteract(p) === true ? 1.5 : 0;
+                    }
+                }
+                return 0;
+            }
+            case DefinitionType.HealingItem:
+                return def.healType !== HealType.Special && loot.canInteract(p) === true ? 1.2 : 0;
+            case DefinitionType.Armor: {
+                const current = def.armorType === ArmorType.Helmet ? inv.helmet : inv.vest;
+                return def.level > (current?.level ?? 0) ? 2 : 0;
+            }
+            case DefinitionType.Backpack:
+                return def.level > inv.backpack.level ? 1.5 : 0;
+            case DefinitionType.Scope:
+                return inv.items.hasItem(def.idString) ? 0 : 1;
+            default:
+                return 0;
+        }
+    }
+
+    /** Looks for the nearest wanted loot it can see, else the nearest container worth breaking. */
+    private _scan(now: number): void {
+        const brain = this.brain;
+        const p = this.player;
+        const px = p.position.x;
+        const py = p.position.y;
+        const B = Tuning.bots;
+        const range2 = B.lootRange * B.lootRange;
+
+        if (this._loot !== undefined && (this._loot.dead || this._want(this._loot) === 0)) this._loot = undefined;
+        if (this._container?.dead) this._container = undefined;
+
+        // Nearest wanted and visible loot; a few line of sight checks at most
+        let best: Loot | undefined;
+        let floor = -1;
+        for (let tries = 0; tries < 4; tries++) {
+            let next: Loot | undefined;
+            let nextD = range2;
+            for (const loot of brain.game.grid.pool.getCategory(ObjectCategory.Loot)) {
+                if (loot.dead || loot.layer !== p.layer) continue;
+                const d = (loot.position.x - px) ** 2 + (loot.position.y - py) ** 2;
+                if (d <= floor || d >= nextD) continue;
+                if (this._ignored(loot, now) || this._want(loot) === 0) continue;
+                next = loot;
+                nextD = d;
+            }
+            if (next === undefined) break;
+            if (nextD < 9 || brain.navigation.hasLineOfSight({ x: px, y: py, layer: p.layer }, { x: next.position.x, y: next.position.y, layer: next.layer })) {
+                best = next;
+                break;
+            }
+            floor = nextD;
+        }
+        if (best !== this._loot) {
+            this._loot = best;
+            this._lootTries = 0;
+        }
+        if (best !== undefined) return;
+
+        // A container in the same building, or a crate in the open close by
+        if (this._container !== undefined) return;
+        const place = brain.places.placeAt(px, py, p.layer);
+        let container: Obstacle | undefined;
+        let cd = range2;
+        for (const o of brain.containers) {
+            if (o.dead || o.layer !== p.layer || this._ignored(o, now)) continue;
+            const d = (o.position.x - px) ** 2 + (o.position.y - py) ** 2;
+            if (d >= cd) continue;
+            const inside = o.parentBuilding !== undefined && place !== undefined && o.parentBuilding === place.building;
+            if (!inside && d > 400) continue;
+            container = o;
+            cd = d;
+        }
+        if (container !== undefined) {
+            this._container = container;
+            this._containerHealth = container.health;
+            this._containerSince = now;
+        }
+    }
+
+    private _goLoot(now: number): FollowStep | undefined {
+        const p = this.player;
+        const loot = this._loot as Loot;
+        if (loot.dead) {
+            this._loot = undefined;
+            return this._explore(now);
+        }
+        const d = Math.hypot(loot.position.x - p.position.x, loot.position.y - p.position.y);
+        // Close enough to reach (or as close as the path finder gets): try to pick it up
+        if (d < 2.6 || (d < 4 && this.follower.goal !== undefined && this.follower.path === undefined)) {
+            if (++this._lootTries > 3) {
+                // It would not come: something else is in the way of picking it up
+                this._forget(loot, now, 30);
+                this._loot = undefined;
+                return undefined;
+            }
+            const def = loot.definition;
+            if (def.defType === DefinitionType.Gun) {
+                const inv = p.inventory;
+                if (inv.weapons[0] !== undefined && inv.weapons[1] !== undefined) {
+                    // Swap out the worse gun
+                    const s0 = gunScore((inv.weapons[0] as GunItem).definition);
+                    const s1 = gunScore((inv.weapons[1] as GunItem).definition);
+                    this._equip(s0 <= s1 ? 0 : 1);
+                }
+            }
+            this.actions.push(Actions.loot);
+            return undefined;
+        }
+        this.setGoal(loot.position.x, loot.position.y, loot.layer, 1);
+        const step = this.step(now);
+        if (step.unreachable || (step.arrived && ++this._lootTries > 3)) {
+            this._forget(loot, now, 30);
+            this._loot = undefined;
+        }
+        this._move.angle = step.angle;
+        return step;
+    }
+
+    private _goBreak(now: number): FollowStep | undefined {
+        const p = this.player;
+        const o = this._container as Obstacle;
+        if (o.dead) {
+            this._container = undefined;
+            // What fell out is looked for at once
+            this._nextScan = now;
+            return undefined;
+        }
+        if (o.health < this._containerHealth) {
+            this._containerHealth = o.health;
+            this._containerSince = now;
+        } else if (now - this._containerSince > Tuning.ai.breakWaitTime * 1000 * 3) {
+            this._forget(o, now, 60);
+            this._container = undefined;
+            return undefined;
+        }
+        const probe = this._probe;
+        probe.radius = p.hitbox.radius + 2;
+        probe.position.x = p.position.x;
+        probe.position.y = p.position.y;
+        if (o.hitbox.collidesWith(probe)) {
+            this._equip(2);
+            this._move.rotation = Math.atan2(o.position.y - p.position.y, o.position.x - p.position.x);
+            this._move.attack = p.inventory.activeWeaponIndex === 2;
+            return undefined;
+        }
+        this.setGoal(o.position.x, o.position.y, o.layer, 1);
+        const step = this.step(now);
+        if (step.unreachable || step.arrived) {
+            // Arrived but not within reach: it cannot be got at from here
+            this._forget(o, now, 60);
+            this._container = undefined;
+        }
+        this._move.angle = step.angle;
+        return step;
+    }
+
+    // ------------------------------------------------------------------ exploring
+
+    private _explore(now: number): FollowStep | undefined {
+        const brain = this.brain;
+        const p = this.player;
+        const places = brain.places;
+
+        if (places.places.length === 0) return this._wander(now);
+
+        const here = places.placeAt(p.position.x, p.position.y, p.layer);
+        let place = this._place;
+        if (place !== undefined && here === place && !this._looking) {
+            // Inside: look around for a while
+            this._visited.add(place);
+            if (place === places.church && places.bunker !== undefined && Math.random() < Tuning.bots.enterBunkerChance) {
+                this._wantBunker = true;
+            }
+            this._looking = true;
+            const L = Tuning.bots.lookAroundTime;
+            this._lookUntil = now + randomFloat(L.min, L.max) * 1000;
+            this._placePoint = places.pointInside(brain.navigation, place);
+        }
+        if (this._looking && now >= this._lookUntil) {
+            this._looking = false;
+            this._place = place = undefined;
+        }
+
+        if (place === undefined) {
+            place = this._pickPlace(now);
+            this._place = place;
+            this._looking = false;
+            this._placePoint = place === undefined ? undefined : places.pointInside(brain.navigation, place);
+            if (place !== undefined && this._placePoint === undefined) {
+                this._forget(place, now, 30);
+                this._place = undefined;
+            }
+        }
+        const point = this._placePoint;
+        if (place === undefined || point === undefined) return this._wander(now);
+
+        this.setGoal(point.x, point.y, point.layer, 1);
+        const step = this.step(now);
+        if (step.unreachable) {
+            this._forget(place, now, 60);
+            this._place = undefined;
+            this._looking = false;
+        } else if (step.arrived) {
+            if (this._looking) {
+                // Somewhere else in the room
+                this._placePoint = places.pointInside(brain.navigation, place) ?? point;
+            } else if (here !== place) {
+                // The point was not inside after all (an odd footprint): count it as seen
+                this._visited.add(place);
+                this._place = undefined;
+            }
+        }
+        this._move.angle = step.angle;
+        return step;
+    }
+
+    private _pickPlace(now: number): Place | undefined {
+        const places = this.brain.places;
+        const p = this.player;
+        if (this._wantBunker && places.bunker !== undefined) {
+            this._wantBunker = false;
+            if (!this._ignored(places.bunker, now)) return places.bunker;
+        }
+        let first: Place | undefined;
+        let second: Place | undefined;
+        let d1 = Infinity;
+        let d2 = Infinity;
+        for (let round = 0; round < 2 && first === undefined; round++) {
+            for (const place of places.places) {
+                if (place === places.bunker || this._visited.has(place) || this._ignored(place, now)) continue;
+                const c = place.building.position;
+                const d = (c.x - p.position.x) ** 2 + (c.y - p.position.y) ** 2;
+                if (d < d1) {
+                    second = first;
+                    d2 = d1;
+                    first = place;
+                    d1 = d;
+                } else if (d < d2) {
+                    second = place;
+                    d2 = d;
+                }
+            }
+            // Seen them all: start again
+            if (first === undefined) this._visited.clear();
+        }
+        return second !== undefined && Math.random() < 0.35 ? second : first;
+    }
+
+    private _wander(now: number): FollowStep | undefined {
+        const p = this.player;
+        if (this._wanderPoint === undefined) {
+            const q = this.brain.navigation.randomWalkableNear({ x: p.position.x, y: p.position.y, layer: p.layer }, 40);
+            if (q === undefined) return undefined;
+            this._wanderPoint = { x: q.x, y: q.y, layer: q.layer };
+        }
+        const w = this._wanderPoint;
+        this.setGoal(w.x, w.y, w.layer, 1);
+        const step = this.step(now);
+        if (step.arrived || step.unreachable) this._wanderPoint = undefined;
+        this._move.angle = step.angle;
+        return step;
+    }
+
+    // ------------------------------------------------------------------ progress
+
+    /** No progress for `giveUpAfter` seconds while wanting to move: drop what it was going for. */
+    private _watchProgress(now: number): void {
+        const p = this.player;
+        const moved = Math.hypot(p.position.x - this._watchX, p.position.y - this._watchY);
+        const busy = this.task === BotTask.Fight || this.task === BotTask.Heal || (this.task === BotTask.Break && this._move.attack);
+        if (moved > 3 || busy) {
+            this._watchX = p.position.x;
+            this._watchY = p.position.y;
+            this._watchAt = now;
+            return;
+        }
+        if (now - this._watchAt < Tuning.bots.giveUpAfter * 1000) return;
+        this._watchAt = now;
+        if (this._loot !== undefined) { this._forget(this._loot, now, 30); this._loot = undefined; }
+        if (this._container !== undefined) { this._forget(this._container, now, 60); this._container = undefined; }
+        if (this._place !== undefined && this.task === BotTask.Explore) { this._forget(this._place, now, 60); this._place = undefined; this._looking = false; }
+        this._zonePoint = undefined;
+        this._wanderPoint = undefined;
+        this.clearGoal();
     }
 }
