@@ -140,7 +140,7 @@ async function startServer(name: string, port: number, env: Record<string, strin
     };
 }
 
-function matchLogLines(base: string): Array<Record<string, unknown>> {
+function matchLogLines(base: string): Record<string, unknown>[] {
     const folder = dirname(base);
     const prefix = `${basename(base, ".jsonl")}-`;
     if (!existsSync(folder)) return [];
@@ -379,7 +379,10 @@ async function main(): Promise<void> {
 
     try {
         console.log("\nRegion lists");
-        type Info = { region: string, regions: Array<{ id: string, name: string, apiUrl: string, flag?: string }> };
+        interface Info {
+            region: string
+            regions: Array<{ id: string, name: string, apiUrl: string, flag?: string }>
+        }
         const euInfo = await (await fetch(`${eu.apiUrl}/api/serverInfo`, { headers: { origin: euPage } })).json() as Info;
         const usInfo = await (await fetch(`${us.apiUrl}/api/serverInfo`, { headers: { origin: usPage } })).json() as Info;
         check("eu lists itself first, then us (trailing slash removed, flags kept)",
@@ -430,7 +433,10 @@ async function main(): Promise<void> {
             lone.output().split("\n").filter(line => line.includes("lonely")).join(" | "));
         lonely.socket.close();
 
-        type Health = { identity?: string, region?: string };
+        interface Health {
+            identity?: string
+            region?: string
+        }
         const health = async(server: TestServer): Promise<Health> => await (await fetch(`${server.apiUrl}/api/health`)).json() as Health;
         const [euHealth, usHealth, loneHealth] = [await health(eu), await health(us), await health(lone)];
         check("/api/health shows the same 8-digit fingerprint on eu and us, another on the lone server",
@@ -560,7 +566,7 @@ async function main(): Promise<void> {
     }
 
     console.log("\nInvalid region settings");
-    const invalid: Array<[string, string]> = [
+    const invalid: [string, string][] = [
         ["not JSON", "[{id:eu}]"],
         ["not an array", JSON.stringify({ id: "eu", name: "Europe", apiUrl: "https://eu.example.com" })],
         ["13 entries", JSON.stringify(Array.from({ length: 13 }, (_, i) => ({ id: `r${i}`, name: `R${i}`, apiUrl: `https://r${i}.example.com` })))],
