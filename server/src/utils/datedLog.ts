@@ -13,10 +13,12 @@
  * Files of the same name older than the retention period are deleted when a log
  * is created and then once a day. The retention comes from `LOG_RETENTION_DAYS`
  * (whole days, default 90): a log keeps today's file and the files of the
- * previous `days - 1` days.
+ * previous `days - 1` days. The undated file at the base path itself, written
+ * before logs were dated, is deleted once it was last written to longer ago
+ * than the retention period.
  */
 
-import { appendFileSync, mkdirSync, readdirSync, unlinkSync } from "node:fs";
+import { appendFileSync, mkdirSync, readdirSync, statSync, unlinkSync } from "node:fs";
 import { basename, dirname, extname, join } from "node:path";
 import { serverWarn } from "./serverHelpers";
 
@@ -51,6 +53,8 @@ export class DatedLog {
     readonly name: string;
     /** File extension including the dot */
     readonly extension: string;
+    /** The undated file name, as logs were written before they were dated */
+    readonly undatedName: string;
     readonly retentionDays: number;
 
     private readonly _pattern: RegExp;
@@ -66,6 +70,7 @@ export class DatedLog {
         const ext = extname(basePath);
         this.extension = ext === "" ? ".jsonl" : ext;
         this.name = basename(basePath, ext);
+        this.undatedName = basename(basePath);
         this.retentionDays = Math.max(1, Math.floor(retentionDays));
         this._pattern = new RegExp(`^${escapeRegExp(this.name)}-(\\d{4}-\\d{2}-\\d{2})${escapeRegExp(this.extension)}$`);
 
@@ -101,8 +106,9 @@ export class DatedLog {
     }
 
     /**
-     * Deletes this log's dated files older than the retention period and returns
-     * their names. Files of other names are never touched. Never throws.
+     * Deletes this log's dated files older than the retention period, and the
+     * undated file once it was last written to before the retention period, and
+     * returns their names. Files of other names are never touched. Never throws.
      */
     prune(now = Date.now()): string[] {
         const deleted: string[] = [];
@@ -115,9 +121,20 @@ export class DatedLog {
 
         const oldestKept = utcDate(now - (this.retentionDays - 1) * dayMs);
         for (const entry of entries) {
-            const date = this._pattern.exec(entry)?.[1];
-            // ISO dates compare correctly as strings
-            if (date === undefined || date >= oldestKept) continue;
+            if (entry === this.undatedName) {
+                // Its lines may be up to as old as its last write
+                let modified: number;
+                try {
+                    modified = statSync(join(this.directory, entry)).mtimeMs;
+                } catch {
+                    continue;
+                }
+                if (now - modified <= this.retentionDays * dayMs) continue;
+            } else {
+                const date = this._pattern.exec(entry)?.[1];
+                // ISO dates compare correctly as strings
+                if (date === undefined || date >= oldestKept) continue;
+            }
             try {
                 unlinkSync(join(this.directory, entry));
                 deleted.push(entry);
