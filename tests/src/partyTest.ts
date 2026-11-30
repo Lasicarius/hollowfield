@@ -1328,6 +1328,10 @@ async function partyKeys(): Promise<void> {
             && new Set([keyOf(leader), keyOf(member), keyOf(extra)]).size === 3);
         const g = await getGame(server, code);
         const address = g.address ?? "";
+        // Before the members have joined, places are free: a stranger with the code alone takes none
+        const early = await joinedMode(address, "stranger", code);
+        check("a stranger with the party's code but no key is refused while the party's places are still free",
+            early.player.joined === undefined, JSON.stringify(early.player.joined));
         const a = await joinedMode(address, "boss", code, keyOf(leader));
         const b = await joinedMode(address, "pal", code, keyOf(member));
 
@@ -1360,7 +1364,7 @@ async function partyKeys(): Promise<void> {
         await sleep(500);
         check("a member who joins after the start is sent no key to the running match", newcomer.count(CustomTeamMessages.Started) === 0);
 
-        for (const p of [a, rejoined, stale, removed]) p.player.leave();
+        for (const p of [early, a, rejoined, stale, removed]) p.player.leave();
         for (const c of [leader, again, newcomer]) c.socket.close();
     } finally {
         await server.stop();
