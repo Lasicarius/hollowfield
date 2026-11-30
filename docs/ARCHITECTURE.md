@@ -37,7 +37,7 @@ Workspaces are `@suroi/client`, `@suroi/common`, `@suroi/server`, `@suroi/tests`
 
 Commands (root `package.json`): `bun dev` (client on :3000 and server on :8000 with hot reload), `bun build:client` (to `client/dist`), `bun start` (server), `bun validateDefinitions`, `bun validateSvgs`, `bun lint:check`, `bun assetMap` (regenerates `docs/ASSET_MAP.csv`). CI (`.github/workflows/ci.yml`) runs install, client build, `tsc --noEmit` for server and tests, both validators and the linter.
 
-Tests added by this fork, run from `tests/`: `bun src/networkTest.ts` (starts its own servers and checks the handshake, reason codes, origin allow-list, identity, match log and input parity), `bun src/stressTest.ts` (load test, configured by environment variables listed at the top of the file), `bun src/protocolExamples.ts` (prints the byte dumps used in `docs/PROTOCOL.md`).
+Tests added by this fork, run from `tests/`: `bun src/networkTest.ts` (starts its own servers and checks the handshake, reason codes, origin allow-list, identity, match log and input parity), `bun src/stressTest.ts` (load test, configured by environment variables listed at the top of the file), `bun src/protocolExamples.ts` (prints the byte dumps used in `docs/PROTOCOL.md`), `bun src/deployCheck.ts <url>` (checks a running deployment from the outside; see `docs/DEPLOY.md`).
 
 ## Processes and ports
 

@@ -1,0 +1,318 @@
+/*
+    Checks a running deployment from the outside, the way a player's client
+    reaches it: the static files and their cache headers, the API, the origin
+    allow-list, the version handshake and one real join over a game socket.
+
+    Run it from a checkout of the commit that is deployed, because it compares
+    the server's protocol version with this checkout's:
+
+        cd tests && bun src/deployCheck.ts https://staging.example.com
+
+    Exits non-zero if any check fails. It changes nothing on the server apart
+    from joining one game for a moment and requesting one player token.
+*/
+
+import { WebSocket } from "ws";
+import { Brand } from "../../common/src/brand";
+import { GameConstants } from "../../common/src/constants";
+import { Skins } from "../../common/src/definitions/items/skins";
+import { DisconnectCode, Platform, platformTag } from "../../common/src/handshake";
+import { JoinPacket } from "../../common/src/packets/joinPacket";
+import { PacketType, type PacketDataIn, type PacketDataOut } from "../../common/src/packets/packet";
+import { PacketStream } from "../../common/src/packets/packetStream";
+
+const base = (process.argv[2] ?? process.env.API_URL ?? "").trim().replace(/\/+$/, "");
+if (!/^https?:\/\//.test(base)) {
+    console.error("Usage: bun src/deployCheck.ts https://staging.example.com");
+    process.exit(2);
+}
+const secure = base.startsWith("https://");
+const foreignOrigin = "https://not-this-game.example";
+
+// ---------------------------------------------------------------- reporting
+
+let passed = 0;
+let failed = 0;
+
+function check(name: string, ok: boolean, detail = ""): void {
+    if (ok) {
+        passed++;
+        console.log(`  ok    ${name}`);
+    } else {
+        failed++;
+        console.log(`  FAIL  ${name}${detail ? `\n        ${detail}` : ""}`);
+    }
+}
+
+const sleep = (ms: number): Promise<void> => new Promise(resolve => setTimeout(resolve, ms));
+
+// --------------------------------------------------------------------- http
+
+interface Reply {
+    readonly status: number
+    readonly headers: Headers
+    readonly text: string
+    json<T>(): T | undefined
+}
+
+async function get(path: string, init: RequestInit = {}): Promise<Reply> {
+    const url = /^https?:\/\//.test(path) ? path : `${base}${path}`;
+    const response = await fetch(url, { redirect: "manual", ...init });
+    const text = await response.text();
+    return {
+        status: response.status,
+        headers: response.headers,
+        text,
+        json<T>() {
+            try {
+                return JSON.parse(text) as T;
+            } catch {
+                return undefined;
+            }
+        }
+    };
+}
+
+const cacheControl = (reply: Reply): string => reply.headers.get("cache-control") ?? "(none)";
+
+// ------------------------------------------------------------------ sockets
+
+const skin = Skins.fromString(GameConstants.player.defaultSkin);
+
+function joinBytes(buildId: string, platform = Platform.WebDesktop): ArrayBuffer {
+    const stream = new PacketStream(new ArrayBuffer(512));
+    stream.serialize(JoinPacket.create({
+        platform,
+        buildId,
+        isMobile: platform !== Platform.WebDesktop,
+        name: "deploy check",
+        skin,
+        emotes: [undefined, undefined, undefined, undefined, undefined, undefined, undefined, undefined]
+    }) as PacketDataIn);
+    return stream.getBuffer();
+}
+
+interface SocketResult {
+    /** Whether the WebSocket upgrade succeeded */
+    opened: boolean
+    /** HTTP status of a refused upgrade, when the server answered with one */
+    refusedWith?: number
+    received: PacketType[]
+    closeCode?: number
+    closeReason?: string
+}
+
+/**
+ * Opens a socket, optionally sends one message, and collects what comes back
+ * until the socket closes or `until` says enough has arrived (or time runs out).
+ */
+async function openSocket(
+    url: string,
+    options: { firstMessage?: ArrayBuffer, headers?: Record<string, string>, until?: (result: SocketResult) => boolean, timeout?: number } = {}
+): Promise<SocketResult> {
+    const result: SocketResult = { opened: false, received: [] };
+    const socket = new WebSocket(url, { headers: options.headers });
+    socket.binaryType = "arraybuffer";
+
+    let finish: () => void = () => { /* set just below */ };
+    const finished = new Promise<void>(resolve => {
+        finish = () => {
+            clearTimeout(timer);
+            resolve();
+        };
+    });
+    const timer = setTimeout(() => {
+        try {
+            socket.close();
+        } catch { /* already closed */ }
+        finish();
+    }, options.timeout ?? 8000);
+
+    socket.on("open", () => {
+        result.opened = true;
+        if (options.firstMessage) socket.send(options.firstMessage);
+    });
+    socket.on("unexpected-response", (_request, response: { statusCode?: number }) => {
+        result.refusedWith = response.statusCode;
+        finish();
+    });
+    socket.on("error", (error: Error) => {
+        // A refused upgrade arrives here in runtimes without "unexpected-response"
+        const status = /\b([45]\d\d)\b/.exec(error.message)?.[1];
+        if (status && result.refusedWith === undefined) result.refusedWith = Number(status);
+        if (!result.opened) finish();
+    });
+    socket.on("close", (code: number, reason: Buffer) => {
+        result.closeCode = code;
+        result.closeReason = reason.toString();
+        finish();
+    });
+    socket.on("message", (data: ArrayBuffer) => {
+        const stream = new PacketStream(data);
+        while (true) {
+            let packet: PacketDataOut | undefined;
+            try {
+                packet = stream.deserialize();
+            } catch {
+                break;
+            }
+            if (packet === undefined) break;
+            result.received.push(packet.type);
+        }
+        if (options.until?.(result)) {
+            socket.close();
+            finish();
+        }
+    });
+    await finished;
+
+    return result;
+}
+
+// ------------------------------------------------------------------- checks
+
+interface ServerInfo {
+    protocolVersion?: number
+    clientBuildId?: string
+    enforceClientBuild?: boolean
+    region?: string
+    playerCount?: number
+    mode?: string
+    teamMode?: number
+}
+
+interface GetGame {
+    success?: boolean
+    reason?: string
+    mismatch?: string
+    address?: string
+    gameID?: number
+    mode?: string
+}
+
+async function main(): Promise<void> {
+    console.log(`Checking ${base}\n`);
+
+    // --- Transport ---------------------------------------------------------
+    console.log("Transport");
+    check("the address is https", secure, "iOS and Telegram refuse plain http and ws");
+    if (secure) {
+        const plain = await get(`${base.replace(/^https:/, "http:")}/`).catch(() => undefined);
+        const location = plain?.headers.get("location") ?? "";
+        check(
+            "plain http is redirected to https",
+            plain !== undefined && plain.status >= 301 && plain.status <= 308 && location.startsWith("https://"),
+            plain ? `status ${plain.status}, location "${location}"` : "no answer on port 80"
+        );
+    }
+
+    // --- Static client -----------------------------------------------------
+    console.log("\nStatic client");
+    const page = await get("/");
+    check("the page loads", page.status === 200 && (page.headers.get("content-type") ?? "").includes("text/html"), `status ${page.status}`);
+    check("the page is revalidated on every load", cacheControl(page).includes("no-cache"), `Cache-Control: ${cacheControl(page)}`);
+    check("the page carries the game's name", page.text.includes(`<title>${Brand.name}`), "the <title> does not start with the name in common/src/brand.ts");
+    check("the page loads the runtime configuration", /<script[^>]+src="\.?\/?config\.js"/.test(page.text));
+
+    const configJs = await get("/config.js");
+    check("config.js is served and never cached", configJs.status === 200 && cacheControl(configJs).includes("no-store"), `status ${configJs.status}, Cache-Control: ${cacheControl(configJs)}`);
+    check("config.js points the client at this address", configJs.text.includes(`apiUrl: "${base}"`), configJs.text.trim().slice(0, 200));
+
+    const buildJson = await get("/build.json");
+    const build = buildJson.json<{ buildId?: string }>()?.buildId ?? "";
+    check("build.json is served and never cached", buildJson.status === 200 && build !== "" && cacheControl(buildJson).includes("no-store"), `status ${buildJson.status}, Cache-Control: ${cacheControl(buildJson)}`);
+
+    const hashed = /(?:src|href)="\.?\/?((?:scripts|styles)\/[^"]+)"/.exec(page.text)?.[1];
+    if (hashed) {
+        const asset = await get(`/${hashed}`);
+        check("hashed files are cached for good", asset.status === 200 && cacheControl(asset).includes("immutable"), `${hashed}: status ${asset.status}, Cache-Control: ${cacheControl(asset)}`);
+    } else {
+        check("hashed files are cached for good", false, "found no script or style reference in the page");
+    }
+
+    const license = await get("/LICENSE.txt");
+    check("the licence text is served", license.status === 200 && license.text.includes("GNU GENERAL PUBLIC LICENSE"), `status ${license.status}`);
+
+    const missing = await get("/no-such-file-here.txt");
+    check("a missing file is a 404, not the page", missing.status === 404, `status ${missing.status}`);
+
+    // --- API ---------------------------------------------------------------
+    console.log("\nAPI");
+    const infoReply = await get("/api/serverInfo", { headers: { Origin: base } });
+    const info = infoReply.json<ServerInfo>() ?? {};
+    check("serverInfo answers", infoReply.status === 200 && info.protocolVersion !== undefined, `status ${infoReply.status}: ${infoReply.text.slice(0, 200)}`);
+    check("API answers are never cached", cacheControl(infoReply).includes("no-store"), `Cache-Control: ${cacheControl(infoReply)}`);
+    check("the game's own origin is allowed", infoReply.headers.get("access-control-allow-origin") === base, `Access-Control-Allow-Origin: ${infoReply.headers.get("access-control-allow-origin") ?? "(none)"}`);
+    check(
+        "server and this checkout speak the same protocol",
+        info.protocolVersion === GameConstants.protocolVersion,
+        `server ${info.protocolVersion}, checkout ${GameConstants.protocolVersion}`
+    );
+    check("the server requires the client build that is being served", info.clientBuildId === build && info.enforceClientBuild === true, `server wants "${info.clientBuildId}" (enforced: ${info.enforceClientBuild}), build.json says "${build}"`);
+
+    const foreign = await get("/api/serverInfo", { headers: { Origin: foreignOrigin } });
+    check("another site's origin is refused", foreign.status === 403, `status ${foreign.status}`);
+
+    const query = (protocol: number, buildId: string, platform = Platform.WebDesktop): string =>
+        `/api/getGame?protocol=${protocol}&build=${encodeURIComponent(buildId)}&platform=${platformTag(platform)}`;
+
+    const outdated = (await get(query(GameConstants.protocolVersion, "an-older-build"), { headers: { Origin: base } })).json<GetGame>() ?? {};
+    check("an outdated client build is told to update", outdated.success === false && outdated.reason === "update_required" && outdated.mismatch === "build", JSON.stringify(outdated));
+
+    const wrongProtocol = (await get(query(1, build), { headers: { Origin: base } })).json<GetGame>() ?? {};
+    check("a wrong protocol version is told to update", wrongProtocol.success === false && wrongProtocol.reason === "update_required" && wrongProtocol.mismatch === "protocol", JSON.stringify(wrongProtocol));
+
+    const identity = await get("/api/identity", { method: "POST", headers: { Origin: base } });
+    const token = identity.json<{ success?: boolean, playerToken?: string }>() ?? {};
+    check("an anonymous player token is issued", identity.status === 200 && token.success === true && /^v1\.[\w-]+\.[\w-]+$/.test(token.playerToken ?? ""), `status ${identity.status}: ${identity.text.slice(0, 120)}`);
+
+    const game = (await get(query(GameConstants.protocolVersion, build), { headers: { Origin: base } })).json<GetGame>() ?? {};
+    const address = game.address ?? "";
+    check("matchmaking returns a game", game.success === true && address !== "", JSON.stringify(game));
+    check("the game socket address is wss", !secure || address.startsWith("wss://"), address);
+
+    // --- Game socket -------------------------------------------------------
+    console.log("\nGame socket");
+    if (address === "") {
+        check("joining a game", false, "no address to connect to");
+    } else {
+        const playUrl = `${address}/play`;
+
+        const joined = await openSocket(playUrl, {
+            firstMessage: joinBytes(build),
+            headers: { Origin: base },
+            until: result => result.received.includes(PacketType.Joined) && result.received.includes(PacketType.Update)
+        });
+        check(
+            "a current client joins and receives the map and the first update",
+            joined.opened
+            && joined.received.includes(PacketType.Map)
+            && joined.received.includes(PacketType.Joined)
+            && joined.received.includes(PacketType.Update),
+            `opened: ${joined.opened}, refused with: ${joined.refusedWith ?? "-"}, packets: [${joined.received.map(type => PacketType[type]).join(", ")}], close ${joined.closeCode ?? "-"} ${joined.closeReason ?? ""}`
+        );
+
+        const stranger = await openSocket(playUrl, { firstMessage: joinBytes(build), headers: { Origin: foreignOrigin } });
+        check("a socket from another site's origin is refused", !stranger.opened, `opened: ${stranger.opened}, packets: ${stranger.received.length}`);
+
+        const old = await openSocket(playUrl, { firstMessage: joinBytes("an-older-build"), headers: { Origin: base } });
+        check(
+            "a socket from an outdated build is closed with the update code",
+            old.closeCode === DisconnectCode.ClientOutdated,
+            `close code ${old.closeCode ?? "-"} (expected ${DisconnectCode.ClientOutdated}), reason "${old.closeReason ?? ""}"`
+        );
+
+        // The API's own port must not be reachable through the game route
+        const apiPort = await openSocket(playUrl.replace(/\/game\/\d+\/play$/, "/game/8000/play"), { headers: { Origin: base }, timeout: 5000 });
+        check("the game route does not reach the API's port", !apiPort.opened, `opened: ${apiPort.opened}`);
+    }
+
+    await sleep(200);
+    console.log(`\n${passed} passed, ${failed} failed  (${base}, build ${build || "?"}, protocol ${info.protocolVersion ?? "?"}, region ${info.region ?? "?"})`);
+    process.exit(failed === 0 ? 0 : 1);
+}
+
+main().catch((error: unknown) => {
+    console.error("The check could not run:", error);
+    process.exit(1);
+});

@@ -2,7 +2,7 @@
 
 How to run the game on a server: the API, the game workers, the static client and NGINX in front, with TLS and WebSocket routing.
 
-**Status.** The staging deployment on Railway described below is the only place this setup has run so far. Option B (a server you manage) has not been exercised yet; expect to adjust details the first time.
+**Status.** Option A runs as the staging deployment on Railway described below, and the checks at the end of this page pass there. Option B (a server you manage) has not been exercised yet; expect to adjust details the first time.
 
 ## What runs
 
@@ -50,10 +50,11 @@ Staging runs on Railway as one service built from the `Dockerfile`. Deploys are 
 One-time setup, with the Railway CLI logged in:
 
 ```sh
-railway init --name <project>                 # creates the project
-railway add --service <service>               # an empty service
-railway domain --service <service>            # a public https address on up.railway.app
-railway volume add --mount-path /data         # keeps the identity secret and the match log
+railway init --name <project>                          # creates the project
+railway add --service <service>                        # an empty service
+railway variable set PORT=8080 --service <service>     # the port NGINX listens on
+railway domain --service <service> --port 8080         # a public https address on up.railway.app, routed to that port
+railway volume add --mount-path /data                  # keeps the identity secret and the match log
 ```
 
 Then put the project id and service name in `deploy/railway.local.env` (git-ignored):
@@ -71,7 +72,9 @@ ART_OVERLAY_DIR=/path/to/private/overlay sh deploy/railway-up.sh
 
 The script exports the committed `HEAD` into a clean folder, adds the overlay and a `.build-id` file, and runs `railway up` from there, so nothing untracked is uploaded and the working tree must be clean. Leave `ART_OVERLAY_DIR` unset to deploy with the repository's art only.
 
-Nothing has to be configured by hand on Railway: the container takes its public address from `RAILWAY_PUBLIC_DOMAIN`, which Railway sets, and derives the game socket address and the origin allow-list from it. Set `PUBLIC_URL` yourself only when a custom domain is in front.
+Nothing else has to be configured on Railway: the container takes its public address from `RAILWAY_PUBLIC_DOMAIN`, which Railway sets, and derives the game socket address and the origin allow-list from it. Set `PUBLIC_URL` yourself only when a custom domain is in front.
+
+Railway's edge terminates TLS, redirects plain http to https, carries WebSockets, and overwrites the `X-Real-IP` header with the player's address (a value sent by the client does not survive), which is why `TRUST_PROXY` defaults to `x-real-ip` there. Changing a variable restarts the service with the same image and the same client build, so players are not asked to update; a `railway up` builds a new image and a new client build.
 
 ### Settings
 
@@ -228,26 +231,27 @@ A protocol change (`GameConstants.protocolVersion`) needs both sides: deploy the
 
 ## Checks after a deploy
 
+Run these from a checkout of the commit that was deployed:
+
 ```sh
-# The API answers, over TLS, with the protocol and build it expects
-curl -s https://staging.example.com/api/serverInfo
-
-# The client was built for this server
-curl -s https://staging.example.com/build.json
-curl -s https://staging.example.com/config.js
-
-# A browser on another site is refused (expects 403)
-curl -s -o /dev/null -w '%{http_code}\n' -H 'Origin: https://example.org' https://staging.example.com/api/serverInfo
+# From the outside, the way a client reaches it: https redirect, static files and
+# their cache headers, the API, the origin allow-list, the update answers for an
+# outdated build and a wrong protocol, and one real join over a game socket
+cd tests && bun src/deployCheck.ts https://staging.example.com
 
 # 40 simulated clients for two minutes; read tick times from the server log
 cd tests && API_URL=https://staging.example.com ORIGIN=https://staging.example.com \
   BUILD_ID="$(curl -s https://staging.example.com/build.json | sed -n 's/.*"buildId": *"\([^"]*\)".*/\1/p')" \
-  BOT_COUNT=40 DURATION=120 TOUCH_SHARE=0.5 bun src/stressTest.ts
+  BOT_COUNT=40 DURATION=120 TOUCH_SHARE=0.5 PASSIVE=true bun src/stressTest.ts
 ```
 
-The server logs one line per game every five seconds: `ms/tick: average ± deviation | max | over 25 ms budget: n/200 | Load | players`. The budget is 25 ms at 40 ticks a second. In local tests 40 clients used about 1 ms of it.
+The load test needs the server's per-address limits to admit that many connections from one machine; `deploy/server.config.json` allows 64.
+
+The server logs one line per game every five seconds: `ms/tick: average ± deviation | max | over 25 ms budget: n/200 | Load | players`. The budget is 25 ms at 40 ticks a second.
 
 Then play: open the URL on a desktop browser and on a phone on mobile data, and finish a match against each other.
+
+To check which address the server takes a player to come from (after changing anything about the proxies in front), set `DEBUG_CLIENT_IP=1`, call `/api/serverInfo` once with a forged `X-Real-IP` header, read the `DEBUG_CLIENT_IP` line in the server log, and remove the variable again. The line must show your own public address, not the forged one and not a proxy's.
 
 ## Capacity notes
 

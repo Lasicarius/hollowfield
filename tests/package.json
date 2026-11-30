@@ -8,6 +8,7 @@
     "validateDefinitions": "bun src/validateDefinitions.ts -print-top -print-bottom",
     "validateSvgs": "bun src/validateSvgs.ts",
     "networkTest": "bun src/networkTest.ts",
+    "deployCheck": "bun src/deployCheck.ts",
     "stressTest:start": "bun src/stressTest.ts",
     "protocolExamples": "bun src/protocolExamples.ts",
     "stressTest": "nodemon -r ts-node/register -r tsconfig-paths/register --watch ./src --watch ../common src/stressTest.ts"
