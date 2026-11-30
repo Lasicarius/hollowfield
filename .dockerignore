@@ -8,3 +8,4 @@ server/logs
 .scratch
 *.log
 .DS_Store
+deploy/vm/region.env
