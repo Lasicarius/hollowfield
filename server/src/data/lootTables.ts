@@ -1158,6 +1158,129 @@ export const LootTables: Record<ModeName, Record<string, LootTable>> = {
             { item: "chainsaw", weight: 0.05 },
             { item: "chainsaw_leatherfaced", weight: 0.05 },
             { item: "scythe", weight: 0.1 }
+        ],
+
+        /*
+            Village map. Every container and floor spot in a village building is re-rolled
+            from its building's table when the map is generated (see data/villageMap.ts), so
+            each building has a job: the police station has the best guns, the clinic the
+            healing, and so on. Small containers (bins, sinks, plants) roll `village_scraps`.
+            Guns bring their own ammunition, as everywhere else.
+        */
+        village_police: [
+            { item: "m16a2", weight: 1.2 },
+            { item: "sr25", weight: 1 },
+            { item: "mini14", weight: 1 },
+            { item: "vss", weight: 0.8 },
+            { item: "mg36", weight: 0.8 },
+            { item: "mcx_spear", weight: 0.8 },
+            { item: "vector", weight: 0.8 },
+            { item: "deagle", weight: 0.6 },
+            { item: "mosin_nagant", weight: 0.5 },
+            { item: "stoner_63", weight: 0.4 },
+            { item: "an94", weight: 0.3 },
+            { table: "special_scopes", weight: 0.6 },
+            { table: "throwables", weight: 0.4 },
+            { item: "regular_vest", weight: 0.3 },
+            { item: NullString, weight: 0.8 }
+        ],
+        village_bunker: {
+            min: 1,
+            max: 2,
+            loot: [
+                { table: "airdrop_guns", weight: 1 },
+                { item: "tactical_helmet", weight: 0.2 },
+                { item: "tactical_vest", weight: 0.2 },
+                { item: "regular_pack", weight: 0.25 },
+                { item: "8x_scope", weight: 0.15 },
+                { item: "medikit", weight: 0.3 },
+                { item: "frag_grenade", count: 2, weight: 0.25 },
+                { item: NullString, weight: 0.5 }
+            ]
+        },
+        village_clinic: {
+            min: 2,
+            max: 4,
+            loot: [
+                { item: "gauze", count: 5, weight: 3 },
+                { item: "medikit", weight: 1.5 },
+                { item: "cola", weight: 2 },
+                { item: "tablets", weight: 1.5 }
+            ]
+        },
+        village_garage: [
+            { item: "basic_helmet", weight: 1 },
+            { item: "regular_helmet", weight: 0.7 },
+            { item: "tactical_helmet", weight: 0.12 },
+            { item: "basic_vest", weight: 1 },
+            { item: "regular_vest", weight: 0.7 },
+            { item: "tactical_vest", weight: 0.12 },
+            { table: "ammo", weight: 0.4 },
+            { item: NullString, weight: 0.4 }
+        ],
+        village_store: {
+            min: 3,
+            max: 4,
+            loot: [
+                { table: "ammo", weight: 3 },
+                { item: "basic_pack", weight: 0.6 },
+                { item: "regular_pack", weight: 0.35 },
+                { item: "tactical_pack", weight: 0.05 },
+                { item: "cola", weight: 0.2 }
+            ]
+        },
+        village_farm: [
+            { item: "model_37", weight: 1 },
+            { item: "m3k", weight: 1 },
+            { item: "hp18", weight: 1 },
+            { item: "stevens_555", weight: 0.8 },
+            { item: "badlander", weight: 0.8 },
+            { item: "vepr12", weight: 0.15 },
+            { item: "hatchet", weight: 0.8 },
+            { item: "crowbar", weight: 0.6 },
+            { item: "pipe_wrench", weight: 0.6 },
+            { item: "sickle", weight: 0.8 },
+            { item: "baseball_bat", weight: 0.6 },
+            { item: "scythe", weight: 0.3 },
+            { item: "fire_hatchet", weight: 0.15 },
+            { item: NullString, weight: 1.5 }
+        ],
+        village_school: [
+            { item: "ak47", weight: 0.3 },
+            { item: "mpx", weight: 0.3 },
+            { item: "aug", weight: 0.25 },
+            { item: "sks", weight: 0.25 },
+            { item: "g19", weight: 0.3 },
+            { table: "healing_items", weight: 0.4 },
+            { table: "equipment", weight: 0.5 },
+            { table: "ammo", weight: 0.3 },
+            { table: "scopes", weight: 0.2 },
+            { table: "throwables", weight: 0.3 },
+            { item: NullString, weight: 2.5 }
+        ],
+        village_house: [
+            { item: "g19", weight: 0.4 },
+            { item: "cz75a", weight: 0.35 },
+            { item: "m1895", weight: 0.35 },
+            { item: "mp5k", weight: 0.25 },
+            { item: "saf200", weight: 0.2 },
+            { item: "micro_uzi", weight: 0.2 },
+            { table: "healing_items", weight: 1 },
+            { table: "equipment", weight: 0.5 },
+            { table: "ammo", weight: 1 },
+            { table: "melee", weight: 0.2 },
+            { item: NullString, weight: 1.5 }
+        ],
+        village_church: [
+            { table: "healing_items", weight: 1 },
+            { table: "ammo", weight: 0.6 },
+            { item: NullString, weight: 1 }
+        ],
+        village_scraps: [
+            { table: "ammo", weight: 1 },
+            { item: "gauze", count: 2, weight: 0.6 },
+            { item: "cola", weight: 0.3 },
+            { item: NullString, weight: 2.5 }
         ]
     },
 
