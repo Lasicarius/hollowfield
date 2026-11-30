@@ -3,7 +3,6 @@
 
 #game {
     user-select: none;
-    --webkit-user-select: none;
     position: fixed;
     touch-action: none;
     top: 0;
@@ -1701,7 +1700,7 @@
 
         font-size: 20px;
         font-weight: bold;
-        text-wrap: nowrap;
+        white-space: nowrap;
         @include variables.text-shadow;
 
         @media screen and (max-width: variables.$screen_large) {
