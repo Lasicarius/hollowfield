@@ -4,6 +4,7 @@ import { Tuning } from "../../data/tuning";
 import { type Game } from "../../game";
 import { type Obstacle } from "../../objects/obstacle";
 import { GamePlugin } from "../../pluginManager";
+import { Components } from "./components";
 import { segmentHitsHitbox } from "./geometry";
 import { hasLineOfSight } from "./lineOfSight";
 import { Blocker, Ground, NavGrid, NO_STAIR, obstacleBlocker, type LayerGrid } from "./navGrid";
@@ -70,6 +71,9 @@ export interface NavigationOptions {
 export class Navigation {
     readonly grid: NavGrid;
     readonly search: PathSearch;
+    /** Reachability without breaking anything, and with breaking. */
+    readonly components: Components;
+    readonly componentsBreaking: Components;
 
     /** Milliseconds it took to build the grid. */
     readonly buildTime: number;
@@ -82,6 +86,8 @@ export class Navigation {
         const start = performance.now();
         this.grid = new NavGrid(game);
         this.search = new PathSearch(this.grid);
+        this.components = new Components(this.grid, false);
+        this.componentsBreaking = new Components(this.grid, true);
         this.buildTime = performance.now() - start;
 
         if (options.subscribe ?? true) {
@@ -99,7 +105,7 @@ export class Navigation {
 
     /** Bytes held by the grid and the search's scratch arrays. */
     get memoryBytes(): number {
-        return this.grid.memoryBytes + this.search.memoryBytes;
+        return this.grid.memoryBytes + this.search.memoryBytes + this.components.memoryBytes + this.componentsBreaking.memoryBytes;
     }
 
     /**
@@ -108,12 +114,23 @@ export class Navigation {
      * itself unless the navigation was built with `{ subscribe: false }`.
      */
     obstacleChanged(obstacle: Obstacle): void {
-        this.grid.obstacleChanged(obstacle);
+        const rect = this.grid.obstacleChanged(obstacle);
+        if (rect) this._updateComponents(rect.x0, rect.y0, rect.x1, rect.y1);
         this._unreachable.clear();
 
         // A door with an opening delay moves its hitbox later; redraw again then
         const delay = obstacle.definition.isDoor ? obstacle.definition.interactionDelay : undefined;
-        if (delay) this.game.addTimeout(() => this.grid.obstacleChanged(obstacle), delay + 1);
+        if (delay) {
+            this.game.addTimeout(() => {
+                const later = this.grid.obstacleChanged(obstacle);
+                if (later) this._updateComponents(later.x0, later.y0, later.x1, later.y1);
+            }, delay + 1);
+        }
+    }
+
+    private _updateComponents(x0: number, y0: number, x1: number, y1: number): void {
+        this.components.update(x0, y0, x1, y1);
+        this.componentsBreaking.update(x0, y0, x1, y1);
     }
 
     /** Whether this tick still has room for a path search (`Tuning.ai.pathsPerTick`). */
@@ -164,7 +181,9 @@ export class Navigation {
         }
 
         const searchOptions: SearchOptions = { doors: allowDoors, breaking: allowBreaking };
-        const result = startNode === goalNode
+        const result = !(allowBreaking ? this.componentsBreaking : this.components).connected(startNode, goalNode)
+            ? { found: false as const, exhausted: true, expanded: 0 }
+            : startNode === goalNode
             ? { found: true as const, nodes: [startNode], expanded: 0 }
             : this.search.search(startNode, goalNode, searchOptions);
 

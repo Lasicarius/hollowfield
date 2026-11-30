@@ -112,12 +112,18 @@ export const DefaultTuning = {
          */
         pathClearance: 0,
         /** Grid cells a single path search may expand before it gives up and reports no path. */
-        pathMaxExpansions: 60000,
+        pathMaxExpansions: 25000,
         /**
          * How greedily a search heads for its goal: 1 finds the shortest path, larger
          * values search fewer cells for a slightly longer path (it is smoothed afterwards anyway).
          */
         pathHeuristicWeight: 1.3,
+        /**
+         * The same for goals farther than `pathFarDistance` units: long searches around
+         * rivers and town blocks get much cheaper for a path a few percent longer.
+         */
+        pathHeuristicWeightFar: 2,
+        pathFarDistance: 150,
         /** Seconds a "no path from here to there" answer is remembered, so the same hopeless search is not repeated each decision. */
         unreachableMemory: 2,
         /** A goal inside a wall or a crate is moved to the nearest walkable spot within this many units. */

@@ -73,7 +73,12 @@ export class PathSearch {
         const doors = options.doors ?? true;
         const breaking = options.breaking ?? false;
         const maxExpansions = options.maxExpansions ?? Tuning.ai.pathMaxExpansions;
-        const weight = Tuning.ai.pathHeuristicWeight;
+        const startCell = start % cells;
+        const far = Math.hypot(
+            (startCell % width) - (goal % cells) % width,
+            Math.floor(startCell / width) - Math.floor((goal % cells) / width)
+        ) * cs > Tuning.ai.pathFarDistance;
+        const weight = far ? Tuning.ai.pathHeuristicWeightFar : Tuning.ai.pathHeuristicWeight;
         const waterCost = Tuning.ai.waterCost;
         const doorCost = Tuning.ai.doorCost;
         const breakCost = Tuning.ai.breakableCost;

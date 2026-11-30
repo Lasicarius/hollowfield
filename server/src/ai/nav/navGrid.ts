@@ -104,7 +104,8 @@ export function obstacleBlocker(obstacle: Obstacle): Blocker {
     return Blocker.Hard;
 }
 
-interface CellRect { x0: number, y0: number, x1: number, y1: number }
+/** A rectangle of cells, inclusive. */
+export interface CellRect { readonly x0: number, readonly y0: number, readonly x1: number, readonly y1: number }
 
 export class NavGrid {
     readonly cellSize: number;
@@ -223,8 +224,8 @@ export class NavGrid {
      * damaged (it shrinks), opened or closed, or newly placed. Only the cells under
      * the obstacle's old and new hitboxes are touched.
      */
-    obstacleChanged(obstacle: Obstacle): void {
-        if (obstacle.definition.isStair) return;
+    obstacleChanged(obstacle: Obstacle): CellRect | undefined {
+        if (obstacle.definition.isStair) return undefined;
 
         let rect = this._cellRect(this._boundsOf(obstacle));
         const old = this._drawn.get(obstacle.id);
@@ -235,6 +236,7 @@ export class NavGrid {
             if (obstacle.door.openAltHitbox) rect = union(rect, this._cellRect(obstacle.door.openAltHitbox.toRectangle()));
         }
         this.redrawCells(rect);
+        return rect;
     }
 
     /** Clears the cells in the rectangle and draws every object touching it again. */

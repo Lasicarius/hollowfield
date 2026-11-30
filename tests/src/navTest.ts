@@ -640,6 +640,23 @@ function testPairs(map: string, count: number): boolean {
             const [a, b] = riverPairs[i];
             realLog(`  river ${where(a, 0)} -> ${where(b, 0)}: ${r.ok ? "arrived" : "FAILED"} in ${fmt(r.seconds)} s, ${fmt(r.waterSeconds)} s of it in water (straight line ${waterCellsOnLine(nav, a, b)} water cells)`);
         });
+        // over a bridge: from one end to the other along its long side
+        const bridgePairs: [NavPoint, NavPoint][] = [];
+        for (const b of game.grid.pool.getCategory(ObjectCategory.Building)) {
+            if (bridgePairs.length >= 3 || !b.definition.idString.includes("bridge") || b.layer !== Layer.Ground) continue;
+            const r = b.spawnHitbox.toRectangle();
+            const long = r.max.x - r.min.x > r.max.y - r.min.y;
+            const cx = (r.min.x + r.max.x) / 2;
+            const cy = (r.min.y + r.max.y) / 2;
+            const a = nav.nearestWalkable(long ? { x: r.min.x - 8, y: cy, layer: Layer.Ground } : { x: cx, y: r.min.y - 8, layer: Layer.Ground }, 10);
+            const c = nav.nearestWalkable(long ? { x: r.max.x + 8, y: cy, layer: Layer.Ground } : { x: cx, y: r.max.y + 8, layer: Layer.Ground }, 10);
+            if (a && c) bridgePairs.push([a, c]);
+        }
+        const bridgeResults = runBatch(bridgePairs, "bridge");
+        bridgeResults.forEach((r, i) => {
+            const [a, b] = bridgePairs[i];
+            realLog(`  bridge ${where(a, 0)} -> ${where(b, 0)}: ${r.ok ? "arrived" : "FAILED"} in ${fmt(r.seconds)} s, ${fmt(r.waterSeconds)} s of it in water (straight line ${waterCellsOnLine(nav, a, b)} water cells)`);
+        });
         riverOk = failures.length === before.failures;
         void before.arrived;
     }
@@ -826,7 +843,10 @@ function timings(): boolean {
         const again = new Navigation(game, { subscribe: false });
         const build = performance.now() - t0;
         realLog(`  ${label}: grid build ${fmt(build, 0)} ms (first ${fmt(nav.buildTime, 0)} ms), layers [${nav.grid.layers.map(l => l.layer).join(",")}],`
-            + ` grid ${fmt(nav.grid.memoryBytes / 1048576)} MB + search scratch ${fmt(nav.search.memoryBytes / 1048576)} MB`);
+            + ` grid ${fmt(nav.grid.memoryBytes / 1048576)} MB + search scratch ${fmt(nav.search.memoryBytes / 1048576)} MB`
+            + ` + reachability ${fmt((nav.components.memoryBytes + nav.componentsBreaking.memoryBytes) / 1048576)} MB = ${fmt(nav.memoryBytes / 1048576)} MB`);
+        // warm up the JIT before measuring
+        for (let i = 0; i < 200; i++) nav.findPath(randomFreePoint(nav, Layer.Ground), randomFreePoint(nav, Layer.Ground));
         void again;
 
         const g = nav.grid;
@@ -834,19 +854,26 @@ function timings(): boolean {
         const wide: number[] = [];
         const expandedWide: number[] = [];
         let failedLocal = 0, failedWide = 0;
+        let slowest = 0;
+        let slowLocal = "";
         for (let i = 0; i < 1000; i++) {
             const a = randomFreePoint(nav, Layer.Ground);
             const near = nav.nearestWalkable({ x: a.x + (Math.random() - 0.5) * 160, y: a.y + (Math.random() - 0.5) * 160, layer: Layer.Ground }, 6) ?? randomFreePoint(nav, Layer.Ground);
             let t = performance.now();
-            if (nav.findPath(a, near) === undefined) failedLocal++;
+            const lp = nav.findPath(a, near);
+            if (lp === undefined) failedLocal++;
             local.push(performance.now() - t);
+            if (local[local.length - 1] > slowest) {
+                slowest = local[local.length - 1];
+                slowLocal = `${fmt(slowest, 2)} ms, ${lp ? `found, length ${fmt(lp.length, 0)}` : "no path"}, ${nav.search.lastExpanded} cells expanded`;
+            }
             const b = randomFreePoint(nav, Layer.Ground);
             t = performance.now();
             if (nav.findPath(a, b) === undefined) failedWide++;
             wide.push(performance.now() - t);
             expandedWide.push(nav.search.lastExpanded);
         }
-        realLog(`  ${label}: 1000 paths within 80 units: ${stats(local)} (${failedLocal} without a path)`);
+        realLog(`  ${label}: 1000 paths within 80 units: ${stats(local)} (${failedLocal} without a path; slowest: ${slowLocal})`);
         realLog(`  ${label}: 1000 paths between random points anywhere: ${stats(wide)} (${failedWide} without a path, median ${[...expandedWide].sort((a, b) => a - b)[500]} cells expanded)`);
 
         const los: number[] = [];
