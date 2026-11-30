@@ -999,6 +999,17 @@ export const Game = new (class Game {
     private _pageHidden = document.hidden;
     private _quietUntilFrame = false;
 
+    private _appAway = false;
+    /**
+     * Set by the page's app-shell code while the app is in the background: the match then
+     * behaves as on a hidden page, also where the web view does not report the page hidden.
+     */
+    set appAway(away: boolean) {
+        if (away === this._appAway) return;
+        this._appAway = away;
+        this._onVisibilityChange();
+    }
+
     /**
      * The page was hidden or shown. Updates keep arriving while it is hidden (where the
      * browser lets the connection live) but no frame is drawn, so effects that only a
@@ -1007,7 +1018,7 @@ export const Game = new (class Game {
      * catching up and no burst of late sounds.
      */
     private _onVisibilityChange(): void {
-        const hidden = document.hidden;
+        const hidden = document.hidden || this._appAway;
         if (hidden === this._pageHidden) return;
         this._pageHidden = hidden;
         ParticleManager.paused = hidden;

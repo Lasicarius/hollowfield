@@ -3,12 +3,11 @@ import { isMobile } from "pixi.js";
 import { GameConsole } from "../console/gameConsole";
 import { Game } from "../game";
 import { InputManager } from "../managers/inputManager";
-import { teamSocket } from "../ui";
+import { regionInUse, teamSocket, useInviteRegion } from "../ui";
 import { endOfMatchHaptic, Haptics } from "./haptics";
 import {
     type InviteRequest,
     inShell,
-    inviteAddress,
     leavingLink,
     LowPowerCap,
     MatchStates,
@@ -203,6 +202,9 @@ function setUpPageLife(): void {
     document.addEventListener("visibilitychange", update);
     onLifecycle(state => {
         appBackground = state === "background";
+        // the match treats the app in the background like a hidden page, whether or not
+        // the web view also reports the page as hidden
+        Game.appAway = appBackground;
         update();
     });
 }
@@ -354,42 +356,30 @@ function setUpLowPower(): void {
 
 let pendingQuestion: ((join: boolean) => void) | undefined;
 
-/** Whether `region` is the one the page uses now, as far as the page can tell. */
-function isCurrentRegion(region: string): boolean {
-    const chosen = GameConsole.getBuiltInCVar("cv_region");
-    if (chosen !== "") return chosen === region;
-    // automatic choice: certain only when there is nothing to choose from
-    const listed = Array.from(document.querySelectorAll<HTMLElement>("#server-list .server-list-item[data-region]"), item => item.dataset.region);
-    return listed.length === 1 && listed[0] === region;
-}
-
 /**
  * Opens an invite the app passed in (a link tapped elsewhere while the game runs) as a link
- * in the address would be: the code goes into the address fragment, which joins the lobby;
- * an invite for another region loads its address, which also applies the region. A match
- * or another party is only left once the player agrees.
+ * in the address would be: the code goes into the address fragment, which joins the lobby.
+ * An invite for another region needs no page load: its region holds for this visit, and
+ * joining the party moves the page there (see `useInviteRegion`). A match or another party
+ * is only left once the player agrees.
  */
 async function openInvite(invite: InviteRequest): Promise<void> {
     const lobbyOpen = teamSocket !== undefined || lobbyVisible();
     const plan = planInvite(invite, {
-        sameRegion: invite.region === undefined || isCurrentRegion(invite.region),
+        sameRegion: invite.region === undefined || invite.region === regionInUse(),
         inMatch: Game.gameStarted || Game.connecting,
         lobbyCode: lobbyOpen ? partyCodeFromHash(window.location.hash) ?? "" : undefined
     });
     if (plan.kind === "none") return;
 
-    let then: "address" | "load" = plan.kind === "ask" ? plan.then : plan.kind;
     if (plan.kind === "ask") {
         if (!await askToLeave(plan.leave)) return;
         if (Game.gameStarted || Game.connecting) await Game.endGame();
         await leaveLobby();
-        then = invite.region === undefined || isCurrentRegion(invite.region) ? "address" : "load";
     }
 
-    if (then === "load") {
-        window.location.assign(inviteAddress(window.location.href, invite));
-        return;
-    }
+    // after any leaving, which forgets the region of the party that was left
+    useInviteRegion(invite.region);
     // an invite is not this tab's own lobby: the code must not read as a rejoin
     rememberAddressParty(tabStore(), undefined);
     enterPartyAddress(invite.code);

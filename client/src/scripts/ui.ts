@@ -39,7 +39,6 @@ import { inShell, openOutside, post, shellShareAddress } from "./utils/nativeShe
 import { bindPress, bindTap, dispatchHaptic, startHold, TouchHud } from "./utils/touchHud";
 import { addressParty, addressWithParty, deferred, inviteLink, inviteRegionAtStart, isPartyCode, LobbyAttempts, lobbyRefusal, MATCHMAKING_RETRY_DELAYS, matchmakingRetryDelay, partyCodeFromText, refusalOutcome, rememberAddressParty, rememberInviteRegion, type Deferred, type PartyCodeStore } from "./utils/partyLink";
 import { bootstrapAddresses, chooseAutomatic, cleanRegionList, failoverRegions, isRegionId, measureRegion, readRemembered, rememberedText, resolveRegion, signalLevel, versionUse, type Candidate, type ChoiceSource, type PingResult, type PingTools, type RememberedChoice } from "./utils/regionChoice";
-import { onOpenInvite } from "./utils/nativeShell";
 import { spritesheetLoadPromise, spritesheetsLoaded } from "./utils/pixi";
 import { Boot } from "./utils/boot";
 import { Store, StoreKeys } from "./utils/storage";
@@ -290,6 +289,20 @@ let showSelectedRegion = (): void => { /* replaced in fetchServerData */ };
 function setVisitInviteRegion(region: string | undefined): void {
     visitInviteRegion = region;
     rememberInviteRegion(tabStore(), region);
+}
+
+/** The id of the region in use, once a server has answered. */
+export function regionInUse(): string | undefined {
+    return selectedRegion?.id;
+}
+
+/**
+ * An invite handed to the page while it runs (the app opens invite links this way) names
+ * the region its party lives in. It holds for this visit, like the region of an invite
+ * link the page was opened with; joining the party then moves the page to that region.
+ */
+export function useInviteRegion(region: string | undefined): void {
+    setVisitInviteRegion(region !== undefined && isRegionId(region) ? region : undefined);
 }
 
 /** The regions that answered with our protocol, in the server's order. */
@@ -676,14 +689,6 @@ export async function fetchServerData(): Promise<"ok" | "failed" | "update"> {
     if (listedRegions.length < 2) reportSessionNow();
     setTimeout(() => reportSessionNow(), SESSION_REPORT_DEADLINE);
     void measureRegions();
-
-    // The app opens an invite link by handing it to the page: the same as opening the link
-    onOpenInvite(({ region, code }) => {
-        if (!isPartyCode(code)) return;
-        setVisitInviteRegion(region !== undefined && isRegionId(region) ? region : undefined);
-        if (window.location.hash === `#${code}`) joinPartyFromAddress();
-        else window.location.hash = code;
-    });
 
     // An invite link (`/?region=<id>#<code>`) drops the visitor into that party's lobby.
     // Anything else in the fragment (an anchor, a host app's launch data) is ignored.
