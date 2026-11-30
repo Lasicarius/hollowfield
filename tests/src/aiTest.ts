@@ -1762,6 +1762,33 @@ async function child(): Promise<void> {
                 endGame(game);
             }
 
+            // A bot that dies on its way to a crate leaves it free for the others
+            {
+                const game = newGame(124, "lootTest");
+                quiet(() => game.pluginManager.loadPlugin(AiPlugin));
+                const brain = brainOf(game);
+                const record = listen(game);
+                const C = Vec(150, 180);
+                const crate = game.map.generateObstacle("regular_crate", C, { rotation: 0, layer: Layer.Ground, scale: 1 });
+                if (crate === undefined) throw new Error("could not place the crate");
+                const h = addRealPlayer(game, "Watcher");
+                teleport(h, Vec(150, 230));
+                record.protect.add(h);
+                const b = quiet(() => spawnBot(game, "Claimer", { position: Vec(C.x - 12, C.y), layer: Layer.Ground }));
+                if (b === undefined) throw new Error("could not create the bot");
+                brain.adoptBot(b);
+                let claimed = false;
+                for (let i = 0; i < 20 && !claimed; i++) {
+                    run(0.05);
+                    claimed = brain.claimCount === 1;
+                }
+                quiet(() => b.piercingDamage({ amount: 1000, source: h, weaponUsed: h.inventory.weapons[2] as never }));
+                run(0.1);
+                check("a bot that dies on its way to a crate releases its claim", claimed && b.dead && brain.claimCount === 0,
+                    `claimed ${claimed}, dead ${b.dead}, ${brain.claimCount} claim(s) left`);
+                endGame(game);
+            }
+
             // A bystander right beside the puncher but outside its swing: the work goes on
             {
                 const game = newGame(123, "lootTest");
