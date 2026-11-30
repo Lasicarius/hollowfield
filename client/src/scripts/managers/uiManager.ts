@@ -203,7 +203,6 @@ class UIManagerClass {
     readonly ui = Object.freeze({
         loaderText: $<HTMLDivElement>("#loader-text"),
 
-        serverList: $<HTMLUListElement>("#server-list"),
 
         usernameInput: $<HTMLInputElement>("#username-input"),
 
@@ -323,7 +322,6 @@ class UIManagerClass {
 
         teamOptionBtns: $<HTMLDivElement>("#team-option-btns"),
         playFriendsBtns: $<HTMLButtonElement>("#btn-play-friends, #btn-play-friends-end"),
-        serverSelect: $<HTMLDivElement>("#server-select"),
         gameOverNotice: $<HTMLDivElement>("#game-over-notice"),
 
         switchMessages: $<HTMLDivElement>("#next-switch-messages"),

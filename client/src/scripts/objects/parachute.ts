@@ -59,7 +59,7 @@ export class Parachute extends GameObject.derive(ObjectCategory.Parachute) {
                     x: scale,
                     y: scale
                 },
-                duration: Game.serverDt,
+                duration: Game.drawDt,
                 onComplete: () => {
                     this.scaleAnim = undefined;
                 }

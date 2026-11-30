@@ -189,7 +189,7 @@ export class GasRender {
         let radius: number;
 
         if (GasManager.state === GasState.Advancing) {
-            const interpFactor = Numeric.clamp((Date.now() - GasManager.lastUpdateTime) / Game.serverDt, 0, 1);
+            const interpFactor = Numeric.clamp((Date.now() - GasManager.lastUpdateTime) / Game.drawDt, 0, 1);
             position = Vec.lerp(GasManager.lastPosition, GasManager.position, interpFactor);
             radius = Numeric.lerp(GasManager.lastRadius, GasManager.radius, interpFactor);
         } else {
