@@ -902,6 +902,9 @@ export class Game implements GameData {
             player.disconnect("Game killed", DisconnectCode.GameKilled);
         }
 
+        // A match stopped by the server ends here: plugins get to close their books
+        if (!this.over) this.pluginManager.emit("game_end", this);
+
         this.setGameData({
             allowJoin: false,
             over: true

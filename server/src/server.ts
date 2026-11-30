@@ -80,6 +80,9 @@ function recordEvent(event: AnalyticsEvent, at?: number): void {
     Analytics.record(event, at);
 }
 
+/** Longest the primary waits on shutdown for the games to end their matches, in ms */
+const shutdownGraceMs = 1500;
+
 /** Largest body accepted by `POST /api/session`, in bytes; a real one is under 150 */
 const sessionMaxBody = 1024;
 
@@ -228,21 +231,36 @@ if (Cluster.isPrimary && require.main === module) {
     // Prevents multiple loops from piling up if the process is hot reloaded
     if (!globalThis.initialSetupComplete) {
         let exiting = false;
-        const exit = (): void => {
-            if (exiting) return;
-            exiting = true;
-            serverLog("Shutting down...");
+        /** Stops every worker, writes the events still queued and closes the database */
+        const finish = (): void => {
             for (const game of gameManager.games) {
                 game?.worker.kill();
             }
-            // Writes the events still queued, then closes the database
             Analytics.close();
-            process.exit();
         };
-        process.on("exit", exit);
-        process.on("SIGINT", exit);
-        process.on("SIGTERM", exit);
-        process.on("SIGUSR2", exit);
+        // A signal (a deploy, a restart, Ctrl+C) first lets each game end its
+        // match, so every player in it gets a result, for at most
+        // `shutdownGraceMs`; then the workers are stopped
+        const shutdown = (): void => {
+            if (exiting) return;
+            exiting = true;
+            serverLog("Shutting down...");
+            const games = gameManager.games.filter(game => game !== undefined && !game.dead);
+            Promise.all(games.map(game => game?.stop(shutdownGraceMs)))
+                .catch((e: unknown) => serverError("Ending the matches failed:", e))
+                .finally(() => {
+                    finish();
+                    process.exit();
+                });
+        };
+        process.on("exit", () => {
+            if (exiting) return;
+            exiting = true;
+            finish();
+        });
+        process.on("SIGINT", shutdown);
+        process.on("SIGTERM", shutdown);
+        process.on("SIGUSR2", shutdown);
 
         process.on("uncaughtException", e => {
             serverError("An unhandled error occurred. Details:", e);

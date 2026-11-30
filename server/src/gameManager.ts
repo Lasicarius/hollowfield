@@ -19,7 +19,13 @@ export enum WorkerMessages {
     UpdateMapOptions,
     NewGame,
     /** Lets a party into the worker's current game: how many of its members may join it */
-    PartyPlaces
+    PartyPlaces,
+    /**
+     * The server is shutting down: the worker ends its game the way a map
+     * switch does (every player leaves through the game, so results are
+     * recorded) and answers `{ type: "stopped" }` once that is done.
+     */
+    Shutdown
 }
 
 export type WorkerMessage =
@@ -46,7 +52,17 @@ export type WorkerMessage =
         readonly teamID: string
         /** Members the party had when it was sent to this game */
         readonly places: number
+    }
+    | {
+        readonly type: WorkerMessages.Shutdown
     };
+
+/** A worker's answer to `WorkerMessages.Shutdown`: its game has ended and everything it had to send was sent */
+const stoppedMessage = { type: "stopped" } as const;
+
+function isStoppedMessage(message: unknown): boolean {
+    return typeof message === "object" && message !== null && (message as { type?: unknown }).type === stoppedMessage.type;
+}
 
 export interface GameData {
     /** Participants alive: real players and bots, never zombies */
@@ -186,6 +202,12 @@ export class GameContainer {
             map: gameManager.map.current,
             mapScaleRange: gameManager.mapScaleRange
         }).on("message", (message: unknown): void => {
+            if (isStoppedMessage(message)) {
+                for (const resolve of this._stopWaiters) resolve();
+                this._stopWaiters.length = 0;
+                return;
+            }
+
             // An analytics event is handed to the primary's store, never merged
             // into the game's status
             if (isWorkerEvent(message)) {
@@ -225,6 +247,8 @@ export class GameContainer {
             this.dead = true;
             this.creating = false;
             clearTimeout(this._creationTimer);
+            for (const resolve of this._stopWaiters) resolve();
+            this._stopWaiters.length = 0;
             serverWarn(`Game ${id} worker exited (${signal ?? `code ${code}`})`);
             gameManager.workerExited(this);
             for (const resolve of this.promiseCallbacks) resolve(undefined);
@@ -235,6 +259,25 @@ export class GameContainer {
     }
 
     private _mismatched = false;
+
+    private readonly _stopWaiters: Array<() => void> = [];
+
+    /**
+     * Asks the worker to end its game, so that every player in it leaves through
+     * the game and their results are sent here. Resolves when the worker says it
+     * is done, when it exits, or after `timeoutMs`, whichever comes first.
+     */
+    stop(timeoutMs: number): Promise<void> {
+        if (this.dead) return Promise.resolve();
+        return new Promise<void>(resolve => {
+            const timer = setTimeout(resolve, timeoutMs);
+            this._stopWaiters.push(() => {
+                clearTimeout(timer);
+                resolve();
+            });
+            this.sendMessage({ type: WorkerMessages.Shutdown });
+        });
+    }
 
     /** Stops a worker that takes too long to build its game (its exit then frees the slot). */
     private _watchCreation(): void {
@@ -542,6 +585,15 @@ if (!Cluster.isPrimary) {
                 game = new Game(id, teamMode, map, mapOptions);
                 reportTeamMode(game);
                 game.setGameData({ allowJoin: true });
+                break;
+            }
+            case WorkerMessages.Shutdown: {
+                game.kill();
+                // The channel to the primary is ordered: this arrives after
+                // every result the game just sent
+                try {
+                    process.send?.(stoppedMessage);
+                } catch { /* the primary is gone already */ }
                 break;
             }
             case WorkerMessages.PartyPlaces: {
