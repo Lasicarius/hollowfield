@@ -20,8 +20,16 @@
 # The two required values can also live in deploy/railway.local.env (git-ignored).
 #
 # Every deploy appends one line to deploy/deploys.log (git-ignored; DEPLOY_RECORD
-# names another file): UTC time, commit, build id, service and environment, and
-# how the upload ended. It is the record of which commit each build id came from.
+# names another file): UTC time, commit, build id, service and environment, how
+# the upload ended, and which art overlay rode along ("overlay none" or
+# "overlay <fingerprint of its files>"). It is the record of which commit each
+# build id came from.
+#
+# A reused BUILD_ID must carry the same art as its first upload: the build id is
+# all a client and a server compare, so a region with other art under the same
+# id would never be noticed. When this file records earlier uploads of the id
+# with another overlay (or with one where none is given now), the deploy is
+# refused; ALLOW_OVERLAY_CHANGE=1 deploys anyway.
 set -eu
 
 ROOT=$(git rev-parse --show-toplevel)
@@ -56,6 +64,7 @@ if [ "${ALLOW_UNPUSHED:-0}" != "1" ] && [ -z "$(git -C "$ROOT" branch -r --conta
 fi
 
 SHA=$(git -C "$ROOT" rev-parse --short=8 "$COMMIT")
+REUSED_ID=${BUILD_ID:-}
 if [ -n "${BUILD_ID:-}" ]; then
     # One build id across several services: the same commit, named the same way
     case "$BUILD_ID" in
@@ -71,10 +80,18 @@ fi
 OUT=${DEPLOY_DIR:-"$ROOT/../.deploy-export"}
 RECORD=${DEPLOY_RECORD:-"$ROOT/deploy/deploys.log"}
 
-# One line per deploy: time, commit, build id, target, outcome (tab-separated)
+# One line per deploy: time, commit, build id, target, outcome, overlay (tab-separated)
 record() {
-    printf '%s\t%s\t%s\t%s\t%s\n' "$(date -u +%Y-%m-%dT%H:%M:%SZ)" "$COMMIT" "$BUILD_ID" \
-        "$RAILWAY_SERVICE/$RAILWAY_ENVIRONMENT" "$1" >> "$RECORD"
+    printf '%s\t%s\t%s\t%s\t%s\t%s\n' "$(date -u +%Y-%m-%dT%H:%M:%SZ)" "$COMMIT" "$BUILD_ID" \
+        "$RAILWAY_SERVICE/$RAILWAY_ENVIRONMENT" "$1" "overlay $OVERLAY" >> "$RECORD"
+}
+
+# A fingerprint of the overlay's files (their paths and contents), or "none"
+overlay_fingerprint() {
+    if [ ! -d "$1" ]; then echo none; return; fi
+    (cd "$1" && find . -type f -print | LC_ALL=C sort | while IFS= read -r file; do
+        printf '%s %s\n' "$file" "$(git -C "$ROOT" hash-object "$1/$file")"
+    done) | git -C "$ROOT" hash-object --stdin | cut -c1-12
 }
 
 if [ "${DEPLOY_SKIP_EXPORT:-0}" = "1" ]; then
@@ -82,7 +99,8 @@ if [ "${DEPLOY_SKIP_EXPORT:-0}" = "1" ]; then
         echo "DEPLOY_SKIP_EXPORT=1 but $OUT does not hold build $BUILD_ID" >&2
         exit 1
     fi
-    echo "Reusing the export in $OUT (build $BUILD_ID)"
+    OVERLAY=$(cat "$OUT/.art-overlay" 2>/dev/null || echo none)
+    echo "Reusing the export in $OUT (build $BUILD_ID, overlay $OVERLAY)"
 else
     rm -rf "$OUT"
     mkdir -p "$OUT"
@@ -98,6 +116,19 @@ else
         echo "Art overlay: $(find "$OUT/art-overlay" -name '*.svg' | wc -l | tr -d ' ') sprites"
     else
         echo "Art overlay: none (repository art only)"
+    fi
+    OVERLAY=$(overlay_fingerprint "$OUT/art-overlay")
+    printf '%s\n' "$OVERLAY" > "$OUT/.art-overlay"
+
+    # A reused id must come with the art its earlier uploads had
+    if [ -n "$REUSED_ID" ] && [ "${ALLOW_OVERLAY_CHANGE:-0}" != "1" ] && [ -f "$RECORD" ]; then
+        earlier=$(awk -F '\t' -v id="$BUILD_ID" '$3 == id && $6 ~ /^overlay / { print substr($6, 9) }' "$RECORD" | LC_ALL=C sort -u)
+        if [ -n "$earlier" ] && [ "$earlier" != "$OVERLAY" ]; then
+            echo "Build $BUILD_ID was uploaded before with art overlay $(echo $earlier), and this upload has overlay $OVERLAY." >&2
+            echo "One build id must carry the same art everywhere: give the same ART_OVERLAY_DIR as the first upload" >&2
+            echo "(or set ALLOW_OVERLAY_CHANGE=1 if the change is meant)." >&2
+            exit 1
+        fi
     fi
 fi
 

@@ -53,7 +53,15 @@ for service in $RAILWAY_SERVICES; do
 done
 
 if [ -n "$failed" ]; then
-    echo "Build $BUILD_ID did not reach:$failed. Deploy them again with BUILD_ID=$BUILD_ID RAILWAY_SERVICES=\"...\"" >&2
+    # The whole command, with the same commit and the same art overlay: a retry
+    # that left the overlay out would serve other art under the same build id
+    quote() { printf "'%s'" "$(printf '%s' "$1" | sed "s/'/'\\\\''/g")"; }
+    again="DEPLOY_REF=$COMMIT BUILD_ID=$BUILD_ID"
+    if [ -n "${ART_OVERLAY_DIR:-}" ]; then again="$again ART_OVERLAY_DIR=$(quote "$ART_OVERLAY_DIR")"; fi
+    if [ -n "${RAILWAY_ENVIRONMENT:-}" ]; then again="$again RAILWAY_ENVIRONMENT=$(quote "$RAILWAY_ENVIRONMENT")"; fi
+    again="$again RAILWAY_SERVICES=$(quote "${failed# }") sh deploy/railway-regions.sh"
+    echo "Build $BUILD_ID did not reach:$failed." >&2
+    echo "Deploy them again, from the repository's folder, with: $again" >&2
     exit 1
 fi
 echo "Build $BUILD_ID is on every service: $RAILWAY_SERVICES"
