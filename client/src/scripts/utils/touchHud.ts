@@ -25,10 +25,11 @@ export function dispatchHaptic(kind: HapticKind): void {
  */
 export function bindPress(element: HTMLElement, kind: HapticKind = "tap"): void {
     const release = (): void => element.classList.remove("pressed");
+    // in the capture phase: some slots stop the event's propagation in their own handler
     element.addEventListener("pointerdown", () => {
         element.classList.add("pressed");
         dispatchHaptic(kind);
-    }, { passive: true });
+    }, { passive: true, capture: true });
     element.addEventListener("pointerup", release, { passive: true });
     element.addEventListener("pointercancel", release, { passive: true });
     element.addEventListener("pointerleave", release, { passive: true });

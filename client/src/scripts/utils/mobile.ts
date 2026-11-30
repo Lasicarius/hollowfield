@@ -68,10 +68,13 @@ export function setInPlay(inPlay: boolean): void {
 }
 
 /**
- * Whether the browser hands out motion events without asking: iOS asks for permission
- * through `DeviceMotionEvent.requestPermission`, which needs a prompt the game does not show.
+ * Whether the browser hands out motion events without asking. iOS sends none until the page
+ * calls `DeviceMotionEvent.requestPermission`, which shows a prompt the game does not show.
+ * (Chrome has the same function now but sends the events anyway.)
  */
 export function motionWithoutPermission(): boolean {
     if (typeof DeviceMotionEvent === "undefined") return false;
-    return typeof (DeviceMotionEvent as unknown as { requestPermission?: unknown }).requestPermission !== "function";
+    const asks = typeof (DeviceMotionEvent as unknown as { requestPermission?: unknown }).requestPermission === "function";
+    const iOS = /iPhone|iPad|iPod/.test(navigator.userAgent) || (navigator.platform === "MacIntel" && navigator.maxTouchPoints > 1);
+    return !(asks && iOS);
 }
