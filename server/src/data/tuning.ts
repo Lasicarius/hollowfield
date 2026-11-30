@@ -208,7 +208,14 @@ export const DefaultTuning = {
          * units of open ground around it (no water, walls, roofs or blocking obstacles), tried up to
          * `attempts` times.
          */
-        gasFinal: { clearance: 10, attempts: 200 }
+        gasFinal: { clearance: 10, attempts: 200 },
+        /**
+         * Random filler placed after the buildings, as counts of objects per match. Trees, rocks
+         * and bushes go anywhere inside the tree line; crates, barrels and boxes go in the village core.
+         */
+        filler: { trees: 45, rocks: 30, bushes: 30, crates: 14, barrels: 8, superBarrels: 2, boxes: 8 },
+        /** Game units between neighbouring trees of the tree line around the edge of the land. */
+        treeLineStep: 17
     }
 };
 

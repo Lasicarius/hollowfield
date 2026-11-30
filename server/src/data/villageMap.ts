@@ -308,7 +308,7 @@ function generateVillage(map: GameMap): void {
     const lineInset = landMin + Tuning.village.edgeSpawn.outer + 14;
     const lineLength = SIZE - 2 * lineInset;
     const trees = ["oak_tree", "oak_tree", "pine_tree", "birch_tree"];
-    for (let d = 0; d < lineLength * 4; d += 17) {
+    for (let d = 0; d < lineLength * 4; d += Tuning.village.treeLineStep) {
         const side = Math.floor(d / lineLength);
         const t = d % lineLength;
         const along = lineInset + t;
@@ -324,13 +324,14 @@ function generateVillage(map: GameMap): void {
     // Woods in the corners, trees and rocks across the open land, cover inside the village
     const anywhere = (): Vector => randomVector(lineInset, SIZE - lineInset, lineInset, SIZE - lineInset);
     const inCore = (): Vector => VillageLayout.core.randomPoint();
-    scatter(map, trees, 45, anywhere, 3, 8);
-    scatter(map, ["rock"], 30, anywhere, 3, 4);
-    scatter(map, ["bush"], 30, anywhere, 2, 3);
-    scatter(map, ["regular_crate"], 14, inCore, 3, 3);
-    scatter(map, ["barrel"], 8, inCore, 3, 3);
-    scatter(map, ["super_barrel"], 2, inCore, 3, 3);
-    scatter(map, ["box"], 8, inCore, 2, 3);
+    const { filler } = Tuning.village;
+    scatter(map, trees, filler.trees, anywhere, 3, 8);
+    scatter(map, ["rock"], filler.rocks, anywhere, 3, 4);
+    scatter(map, ["bush"], filler.bushes, anywhere, 2, 3);
+    scatter(map, ["regular_crate"], filler.crates, inCore, 3, 3);
+    scatter(map, ["barrel"], filler.barrels, inCore, 3, 3);
+    scatter(map, ["super_barrel"], filler.superBarrels, inCore, 3, 3);
+    scatter(map, ["box"], filler.boxes, inCore, 2, 3);
 }
 
 /** Positions of the place labels, as fractions of the map size. */
