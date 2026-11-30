@@ -18,6 +18,8 @@ Purchased or private art never enters the public repository. It lives in an over
 - A file with a new name is added to every mode sheet as a new frame. Reference it from a definition or client code by that name.
 - Two overlay files with the same frame name is a build error.
 
+**Brand files.** A top-level `brand/` folder in the overlay holds files the page itself uses, not sprites: the packer skips it (`NON_SPRITE_DIRS` in `art-overlay.ts`). Today that is `brand/studio-mark.svg`, the studio mark on the loading screen: white paths with the ids `ab-a`, `ab-round` and `ab-b` (the two letters and the round between them, animated apart on a first visit). The build inlines it into the built `index.html` only (`client/vite/plugins/boot-html.ts`, see "Start-up" in `docs/ARCHITECTURE.md`); it never becomes a file of the build or of the repository. Without it the loading screen has no mark.
+
 **Size rule.** A replacement must have the same `width` and `height` as the sprite it replaces (the packer sizes frames from them, and hitboxes are drawn to match). A mismatch prints a warning naming both sizes. With `ART_OVERLAY_STRICT=1` it fails the build; use that for release builds.
 
 **Summary line.** Every build prints one line:
