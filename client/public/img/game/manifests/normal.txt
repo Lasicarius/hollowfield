@@ -10,7 +10,8 @@ public/img/game/buildings/construction_site
 public/img/game/buildings/container
 public/img/game/buildings/fulcrum_bunker
 public/img/game/buildings/green_house
-public/img/game/buildings/hay_shed/hay_shed_ceiling_2.svg
+public/img/game/buildings/hay_shed
+public/img/game/buildings/hay_shed_fall
 public/img/game/buildings/headquarters
 public/img/game/buildings/large_bridge
 public/img/game/buildings/large_truck
@@ -32,7 +33,15 @@ public/img/game/buildings/tugboat_red
 public/img/game/buildings/tugboat_white
 public/img/game/buildings/warehouse
 
+# The village map's buildings: barn, garage, clinic and the church
+public/img/game/buildings/barn
+public/img/game/buildings/carport
+public/img/game/buildings/medical_camp/medical_camp_office_floor.svg
+public/img/game/buildings/medical_camp/medical_camp_office_ceiling.svg
+public/img/game/buildings/village_church
+
 public/img/game/decals/floor_oil
+public/img/game/decals/vaccine_syringe_residue.svg
 
 public/img/game/obstacles/aegis_crate
 public/img/game/obstacles/aegis_golden_case
@@ -176,5 +185,19 @@ public/img/game/obstacles/washing_machine
 public/img/game/obstacles/water_cooler
 public/img/game/obstacles/window
 public/img/game/obstacles/window2
+
+# The village map's props and wrecks
+public/img/game/obstacles/barn_door
+public/img/game/obstacles/gun_mount_dual_rsh12
+public/img/game/obstacles/hay_bale
+public/img/game/obstacles/large_medical_bed
+public/img/game/obstacles/pickup_truck
+public/img/game/obstacles/small_medical_bed
+public/img/game/obstacles/toolbox
+public/img/game/obstacles/wreck_car_1
+public/img/game/obstacles/wreck_car_2
+public/img/game/obstacles/wreck_car_burnt
+public/img/game/obstacles/wreck_helicopter
+public/img/game/obstacles/wreck_van
 
 public/img/game/player/shield.svg
