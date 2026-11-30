@@ -18,7 +18,7 @@ import { pickRandomInArray } from "@common/utils/random";
 import { sound } from "@pixi/sound";
 import $ from "jquery";
 import { Color, ColorMatrixFilter, isWebGLSupported, isWebGPUSupported } from "pixi.js";
-import { platformTag } from "@common/handshake";
+import { checkVersion, platformTag } from "@common/handshake";
 import { ClientConfig, type GetGameResponse, type Region, type ServerInfo } from "./config";
 import { GameConsole } from "./console/gameConsole";
 import { defaultClientCVars, type CVarTypeMapping } from "./console/variables";
@@ -36,8 +36,8 @@ import { Identity } from "./utils/identity";
 import { canRequestFullscreen, html, requestFullscreen } from "./utils/misc";
 import { motionWithoutPermission, setUpMobile } from "./utils/mobile";
 import { bindPress, bindTap, dispatchHaptic, startHold, TouchHud } from "./utils/touchHud";
-import { addressParty, addressWithParty, deferred, inviteLink, inviteRegion, isPartyCode, LobbyAttempts, lobbyRefusal, MATCHMAKING_RETRY_DELAYS, matchmakingRetryDelay, partyCodeFromText, regionFromSearch, refusalOutcome, rememberAddressParty, rememberInviteRegion, type Deferred, type PartyCodeStore } from "./utils/partyLink";
-import { bootstrapAddresses, chooseAutomatic, failoverRegions, isRegionId, measureRegion, readRemembered, rememberedText, resolveRegion, signalLevel, type Candidate, type ChoiceSource, type PingResult, type PingTools, type RememberedChoice } from "./utils/regionChoice";
+import { addressParty, addressWithParty, deferred, inviteLink, inviteRegionAtStart, isPartyCode, LobbyAttempts, lobbyRefusal, MATCHMAKING_RETRY_DELAYS, matchmakingRetryDelay, partyCodeFromText, refusalOutcome, rememberAddressParty, rememberInviteRegion, type Deferred, type PartyCodeStore } from "./utils/partyLink";
+import { bootstrapAddresses, chooseAutomatic, cleanRegionList, failoverRegions, isRegionId, measureRegion, readRemembered, rememberedText, resolveRegion, signalLevel, versionUse, type Candidate, type ChoiceSource, type PingResult, type PingTools, type RememberedChoice } from "./utils/regionChoice";
 import { onOpenInvite } from "./utils/nativeShell";
 import { spritesheetLoadPromise, spritesheetsLoaded } from "./utils/pixi";
 import { Boot } from "./utils/boot";
@@ -207,8 +207,9 @@ let sessionInvited = false;
  * Tells the server a page load happened (anonymous: the player token, the platform,
  * the build and whether the page came from an invite link). Once per page load, in
  * the background, after waiting briefly for the token; a failure is ignored. It goes
- * to the region the player ends up on, so each region's statistics hold its own
- * sessions (see `reportSessionNow`).
+ * to the region of the player's first match or lobby, so each region's statistics hold
+ * its own sessions; a player who has had neither after a while is reported to the
+ * region in use then (see `fetchServerData`).
  */
 async function reportSession(invited: boolean, apiUrl: string): Promise<void> {
     if (sessionReported || !apiUrl) return;
@@ -245,14 +246,28 @@ async function reportSession(invited: boolean, apiUrl: string): Promise<void> {
 /** Where the automatic choice and its time are kept between visits. */
 const REGION_MEMORY_KEY = "region-choice";
 
-/** How long the menu waits for the details of the region it would start in, in ms. */
-const REGION_DETAILS_WAIT = 1500;
+/**
+ * How long the menu waits for the details of the region it would start in, in ms: long
+ * enough for a region that answers at all, short enough that one that does not costs
+ * little. The menu then starts on a region that has answered and moves to the chosen
+ * one as soon as it does.
+ */
+const REGION_DETAILS_WAIT = 300;
+
+/**
+ * Longest wait for a region's answer to "give me a game", in ms. A new game is built in
+ * well under a second; a region that holds the request longer is treated as not
+ * answering, so the player is moved on instead of waiting for good.
+ */
+const GAME_REQUEST_TIMEOUT_MS = 10_000;
 
 /** The session is reported to the region in use at the latest this long after the list arrived, in ms. */
 const SESSION_REPORT_DEADLINE = 10_000;
 
 /** Every region the server listed, answered or not, in its order. */
 let listedRegions: readonly Region[] = [];
+/** The configured API address: the only server whose word sends this page to the update screen. */
+let configuredApiUrl = "";
 /** Settles with true once a listed region has answered with our protocol, with false when it did not. */
 const regionAnswered: Record<string, Promise<boolean>> = {};
 /** This visit's measurement of each region; undefined when nothing came back. */
@@ -319,44 +334,83 @@ function applyRegionChoice(force = false): void {
     renderRegionLine();
 }
 
-/** Reports the session to the region in use, once (see `reportSession`). */
-function reportSessionNow(): void {
+/**
+ * Reports the session once (see `reportSession`): to `region` when the player has just
+ * got a match or a lobby there, else to the region in use.
+ */
+function reportSessionNow(region: Region | undefined = selectedRegion ?? regionInfo[defaultRegionID]): void {
     if (sessionReported) return;
-    const region = selectedRegion ?? regionInfo[defaultRegionID];
     void reportSession(sessionInvited, region?.apiUrl ?? ClientConfig.apiUrl);
 }
 
-/** The network part of a finished request's time, from Resource Timing, when the browser has it. */
-function networkTime(url: string): number | undefined {
+/** How long to wait for the browser to record a finished ping's timing, in ms. */
+const PING_ENTRY_WAIT = 100;
+
+/**
+ * Reads the network part of each ping's time from Resource Timing, which leaves out the
+ * moments the page was too busy to notice the answer. The browser records a request a
+ * moment after it has finished, and a page that has loaded many files may have stopped
+ * keeping them in its list, so the entries are watched for rather than looked up.
+ * Without `Timing-Allow-Origin` from the region the times are zero and nothing is used.
+ * `stop` ends the watch.
+ */
+function watchPingTimes(): { readonly networkTime: (url: string) => Promise<number | undefined>, readonly stop: () => void } {
+    const seen = new Map<string, PerformanceResourceTiming>();
+    const waiting = new Map<string, () => void>();
+    let observer: PerformanceObserver | undefined;
     try {
-        const entries = performance.getEntriesByName(url, "resource") as PerformanceResourceTiming[];
-        const entry = entries[entries.length - 1];
-        if (entry === undefined || entry.requestStart <= 0 || entry.responseStart <= 0) return undefined;
-        return entry.responseStart - entry.requestStart;
+        observer = new PerformanceObserver(list => {
+            for (const entry of list.getEntries() as PerformanceResourceTiming[]) {
+                if (!entry.name.includes("/api/ping")) continue;
+                seen.set(entry.name, entry);
+                waiting.get(entry.name)?.();
+            }
+        });
+        observer.observe({ type: "resource" });
     } catch {
-        return undefined;
+        observer = undefined; // no Resource Timing here: the wall time is used
     }
+    const timeOf = (entry: PerformanceResourceTiming | undefined): number | undefined =>
+        entry === undefined || entry.requestStart <= 0 || entry.responseStart <= 0 ? undefined : entry.responseStart - entry.requestStart;
+    return {
+        networkTime: url => {
+            const known = new URL(url, window.location.href).href;
+            if (observer === undefined || seen.has(known)) return Promise.resolve(timeOf(seen.get(known)));
+            return new Promise(resolve => {
+                const done = (): void => {
+                    clearTimeout(timer);
+                    waiting.delete(known);
+                    resolve(timeOf(seen.get(known)));
+                };
+                const timer = setTimeout(done, PING_ENTRY_WAIT);
+                waiting.set(known, done);
+            });
+        },
+        stop: () => observer?.disconnect()
+    };
 }
 
 let measuring = false;
 
 /**
  * Measures every listed region at the same time, in the background, then makes the
- * automatic choice, remembers it for 24 hours and reports the session.
+ * automatic choice and remembers it for 24 hours.
  */
 async function measureRegions(): Promise<void> {
     if (measuring || listedRegions.length < 2) return;
     measuring = true;
     const started = performance.now();
+    const pingTimes = watchPingTimes();
     const tools: PingTools = {
         fetch: (url, init) => fetch(url, init),
         now: () => performance.now(),
-        networkTime
+        networkTime: pingTimes.networkTime
     };
     await Promise.all(listedRegions.map(async region => {
         regionPings[region.id] = await measureRegion(region.apiUrl, tools);
         renderRegionLine();
     }));
+    pingTimes.stop();
     measuring = false;
     console.log(
         `Regions measured in ${Math.round(performance.now() - started)} ms:`,
@@ -370,7 +424,6 @@ async function measureRegions(): Promise<void> {
         Store.set(REGION_MEMORY_KEY, rememberedText(rememberedRegion));
     }
     applyRegionChoice();
-    reportSessionNow();
 }
 
 /**
@@ -430,7 +483,7 @@ export async function fetchServerData(): Promise<"ok" | "failed" | "update"> {
         ui.loaderText.text(translate("loading_fetching_data_failed"));
         return "failed";
     }
-    const own = addresses[0];
+    const own = configuredApiUrl = addresses[0];
     const manualRegion = GameConsole.getBuiltInCVar("cv_region");
 
     // A first answer usually comes well within a second: a short first wait, longer ones after
@@ -447,15 +500,23 @@ export async function fetchServerData(): Promise<"ok" | "failed" | "update"> {
         bootstrap = await new Promise(resolve => {
             const settle = (value: { readonly apiUrl: string, readonly info: ServerInfoResponse } | undefined): void => resolve(value);
             let left = answers.size;
+            let ownAnswered = false;
+            let refusal: { readonly apiUrl: string, readonly info: ServerInfoResponse } | undefined;
             for (const [apiUrl, answer] of answers) {
                 void answer.then(info => {
                     left--;
-                    // The configured server may say "update"; another region counts only with our protocol
-                    if (info !== undefined && (apiUrl === own || info.protocolVersion === GameConstants.protocolVersion)) {
+                    if (info !== undefined && apiUrl === own) ownAnswered = true;
+                    // The configured server may say "update"; another region counts only
+                    // when it accepts this client as it is
+                    const use = info === undefined ? "skip" : versionUse(apiUrl === own, checkVersion(ownVersion, info));
+                    if (info !== undefined && use !== "skip") {
                         settle({ apiUrl, info });
-                    } else if (left === 0) {
-                        settle(undefined);
+                        return;
                     }
+                    if (info !== undefined) refusal ??= { apiUrl, info };
+                    // Nothing usable: when the configured server is silent and every other
+                    // answer refuses this client, they agree it is out of date
+                    if (left === 0) settle(ownAnswered ? undefined : refusal);
                 });
             }
         });
@@ -466,6 +527,7 @@ export async function fetchServerData(): Promise<"ok" | "failed" | "update"> {
         return "failed";
     }
     if (bootstrap.apiUrl !== own) console.warn(`The configured API did not answer first; the region list came from ${bootstrap.apiUrl}`);
+    const listAnswer = bootstrap.info;
 
     // First version check: a stale cached client finds out here, before it can try to join
     if (mustUpdate(bootstrap.info)) return "update";
@@ -478,17 +540,19 @@ export async function fetchServerData(): Promise<"ok" | "failed" | "update"> {
     sessionInvited = party !== undefined && !party.rejoin;
 
     defaultRegionID = bootstrap.info.region;
-    const listed = (bootstrap.info.regions ?? []).filter(region => isRegionId(region?.id) && typeof region.apiUrl === "string");
-    // A server that does not list itself still counts as one region
-    if (!listed.some(region => region.id === defaultRegionID)) {
-        listed.unshift({ id: defaultRegionID, name: defaultRegionID, apiUrl: bootstrap.apiUrl });
-    }
+    // Only plain addresses, each region once and a bounded number of them; a server that
+    // does not list itself still counts as one region
+    const { regions: listed, dropped } = cleanRegionList(bootstrap.info.regions, { id: defaultRegionID, apiUrl: bootstrap.apiUrl });
+    if (dropped > 0) console.warn(`${dropped} entries of the region list were ignored (invalid, repeated or past the limit)`);
     listedRegions = listed;
     rememberedRegion = readRemembered(Store.get(REGION_MEMORY_KEY), Date.now());
-    visitInviteRegion ??= inviteRegion(tabStore());
 
-    // Punishment notices as before: from the configured server, and from the region the player picked
+    // Punishment notices as before: from the configured server unless the player picked a
+    // region, and from the region the player picked
+    let punishmentShown = false;
     const showPunishment = (punishment: PunishmentMessage): void => {
+        if (punishmentShown) return;
+        punishmentShown = true;
         const reportID = punishment.reportID ?? "No report ID provided.";
         if (punishment.message === "noname") {
             ui.usernameInput.prop("disabled", true);
@@ -504,21 +568,32 @@ export async function fetchServerData(): Promise<"ok" | "failed" | "update"> {
         }
     };
 
-    // A region that does not answer, or speaks another protocol, is not offered
+    if (!manualRegion) {
+        void answers.get(own)?.then(info => {
+            if (info?.punishment) showPunishment(info.punishment);
+        });
+    }
+
+    // A region that does not answer, or does not accept this client (another protocol, or
+    // a newer build it insists on), is not offered
     const acceptRegion = (region: Region, info: ServerInfoResponse | undefined): boolean => {
         if (info === undefined) {
             console.warn(`Region ${region.id} did not answer; it is not offered`);
             return false;
         }
-        if (info.protocolVersion !== GameConstants.protocolVersion) {
-            console.error(`Protocol version mismatch for region ${region.id}. Expected ${GameConstants.protocolVersion} (ours), got ${info.protocolVersion} (theirs)`);
+        const verdict = checkVersion(ownVersion, info);
+        const use = versionUse(region.apiUrl === own, verdict);
+        if (use !== "offer") {
+            console.warn(`Region ${region.id} does not accept this client (${verdict}: protocol ${info.protocolVersion}, build ${info.clientBuildId ?? "any"}); it is not offered`);
+            // This page's own server: the page itself is out of date and a reload fixes it
+            if (use === "update" && !regionLocked()) mustUpdate(info);
             return false;
         }
-        const isBootstrap = region.id === defaultRegionID;
-        if (info.punishment && (region.id === manualRegion || (isBootstrap && !manualRegion))) showPunishment(info.punishment);
+        if (info.punishment && region.id === manualRegion) showPunishment(info.punishment);
 
+        // The list says who the region is and where; its own answer adds the details
         const { regions: _regions, region: _region, punishment: _punishment, ...details } = info;
-        regionInfo[region.id] = { ...region, ...details, retrievedTime: Date.now() };
+        regionInfo[region.id] = { ...details, id: region.id, name: region.name, flag: region.flag, apiUrl: region.apiUrl, retrievedTime: Date.now() };
         console.log(`Loaded server info for region ${region.id}`);
         applyRegionChoice();
         return true;
@@ -529,7 +604,7 @@ export async function fetchServerData(): Promise<"ok" | "failed" | "update"> {
         const checkPunishments = region.id === manualRegion;
         // The region whose server gave the list is in at once: the menu can show it
         if (region.id === defaultRegionID) {
-            regionAnswered[region.id] = Promise.resolve(acceptRegion(region, bootstrap.info));
+            regionAnswered[region.id] = Promise.resolve(acceptRegion(region, listAnswer));
             continue;
         }
         // Asked already as a fallback address: that answer is used, and a failed one is asked once more
@@ -595,9 +670,10 @@ export async function fetchServerData(): Promise<"ok" | "failed" | "update"> {
     applyRegionChoice(true);
     if (!selectedRegion) return "failed"; // cannot happen: the answering server is a region
 
-    // With one region, or a region fixed by hand or by an invite, there is nothing to wait for
-    if (listedRegions.length < 2 || regionSource !== "auto") reportSessionNow();
-    setTimeout(reportSessionNow, SESSION_REPORT_DEADLINE);
+    // With one region there is nothing to wait for; otherwise the first match or lobby
+    // reports the session, or this deadline does
+    if (listedRegions.length < 2) reportSessionNow();
+    setTimeout(() => reportSessionNow(), SESSION_REPORT_DEADLINE);
     void measureRegions();
 
     // The app opens an invite link by handing it to the page: the same as opening the link
@@ -907,10 +983,10 @@ export async function setUpUI(): Promise<void> {
     const params = new URLSearchParams(window.location.search);
 
     // An invite link's ?region= holds for this visit only: the player's own choice
-    // (cv_region) is not touched. The region list arrives later from the API; an id it
-    // does not list is ignored there.
-    const addressRegion = regionFromSearch(window.location.search);
-    if (addressRegion !== undefined) setVisitInviteRegion(addressRegion);
+    // (cv_region) is not touched. A reload in the party's lobby keeps it; any other
+    // address starts a visit on the player's own choice. The region list arrives later
+    // from the API; an id it does not list is ignored there.
+    visitInviteRegion = inviteRegionAtStart(window.location.search, window.location.hash, tabStore());
 
     // Switch languages with the ?language="name" Search Parameter
     if (params.has("language")) {
@@ -1161,7 +1237,6 @@ export async function setUpUI(): Promise<void> {
         if (partyCode === undefined) applyRegionChoice();
         if (selectedRegion === undefined) return; // shouldn't happen
         let region = selectedRegion;
-        reportSessionNow();
 
         Game.connecting = true;
 
@@ -1205,7 +1280,8 @@ export async function setUpUI(): Promise<void> {
                 answer = undefined;
                 try {
                     const [res] = await Promise.all([
-                        fetch(`${target.apiUrl}/api/getGame?${query.toString()}`, { credentials: "omit", cache: "no-store" }),
+                        // A region that takes the request and never answers counts as not answering
+                        fetch(`${target.apiUrl}/api/getGame?${query.toString()}`, { credentials: "omit", cache: "no-store", signal: AbortSignal.timeout(GAME_REQUEST_TIMEOUT_MS) }),
                         spritesheetLoadPromise(),
                         // The join packet carries the anonymous token: give a first visit's request a moment
                         Identity.ready(1500)
@@ -1230,7 +1306,10 @@ export async function setUpUI(): Promise<void> {
 
         let response = await askForGame(region);
 
-        if (mustUpdate(response)) {
+        // Only this page's own server, or a party's region (a party cannot move), sends the
+        // player to the update screen. Another region that refuses this build is passed
+        // over below like one that does not answer.
+        if ((partyCode !== undefined || region.apiUrl === configuredApiUrl) && mustUpdate(response)) {
             Game.connecting = false;
             return;
         }
@@ -1290,6 +1369,9 @@ export async function setUpUI(): Promise<void> {
             backToMenu(response?.success === false && response.reason === "no_game_available" ? "servers_busy" : "msg_err_finding");
             return;
         }
+
+        // The region is final now: the session is counted where the player plays
+        reportSessionNow(region);
 
         if (response.mode !== Game.modeName) {
             alert(`Mode mismatch: expected ${Game.modeName}, but server is on ${response.mode}`);
@@ -1612,6 +1694,8 @@ export async function setUpUI(): Promise<void> {
                     inviteUrl = inviteLink(ClientConfig.webUrl || window.location.origin, region.id, data.teamID);
                     ui.createTeamUrl.val(inviteUrl);
                     setAddressParty(data.teamID);
+                    // The lobby's region is where this player plays: the session is counted there
+                    reportSessionNow(region);
                     setLobbyStatus(undefined);
                     updateLobbyControls();
                     link?.resolve(inviteUrl);

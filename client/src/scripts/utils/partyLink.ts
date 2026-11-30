@@ -150,6 +150,25 @@ export function inviteRegion(store: PartyCodeStore | undefined): string | undefi
 }
 
 /**
+ * The invite region that holds for the visit a page load starts, and the tab's note of
+ * it brought up to date. The address's own `?region=` comes first. Without one, the
+ * region kept by this tab counts only when the address still names the party the tab
+ * itself joined (a reload in the lobby, see {@link addressParty}); any other address
+ * (the game's plain address, a link without a code, another party's code) starts a
+ * visit of the player's own, and the note is forgotten.
+ */
+export function inviteRegionAtStart(search: string | null | undefined, hash: string | null | undefined, store: PartyCodeStore | undefined): string | undefined {
+    const fromAddress = regionFromSearch(search);
+    if (fromAddress !== undefined) {
+        rememberInviteRegion(store, fromAddress);
+        return fromAddress;
+    }
+    if (addressParty(hash, store)?.rejoin) return inviteRegion(store);
+    rememberInviteRegion(store, undefined);
+    return undefined;
+}
+
+/**
  * Pauses before each new attempt when matchmaking has no game to give (every match
  * is full or every game slot is busy), in milliseconds. After the last one the
  * player is told to try again later.

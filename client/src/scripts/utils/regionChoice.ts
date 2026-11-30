@@ -58,6 +58,13 @@ export const FAILOVER_LIMIT_MS = 100;
 /** How long an automatic choice and its time are remembered (ms): 24 hours. */
 export const CHOICE_MEMORY_MS = 24 * 60 * 60 * 1000;
 
+/**
+ * Most regions the client asks and measures. A server lists at most twelve other
+ * regions besides its own; anything past this is ignored, so a broken list cannot make
+ * every visitor send thousands of requests.
+ */
+export const MAX_REGIONS = 13;
+
 /** The signal shown beside a time: good under this many ms... */
 export const SIGNAL_GOOD_MS = 60;
 /** ...fair under this many, poor above. */
@@ -248,29 +255,111 @@ export function bootstrapAddresses(apiUrl: string, fallbacks: ReadonlyArray<{ re
     return out;
 }
 
+/**
+ * An address a browser may be sent to for a region: `http` or `https`, a host name and
+ * an optional port, nothing else (no path, query, fragment or user). The same rule as
+ * the server's. A trailing slash is removed first. Undefined when it is not one.
+ */
+export function plainOrigin(value: unknown): string | undefined {
+    if (typeof value !== "string") return undefined;
+    const trimmed = value.trim().replace(/\/$/, "");
+    return /^https?:\/\/[A-Za-z0-9][A-Za-z0-9.-]{0,252}(:[0-9]{1,5})?$/.test(trimmed) ? trimmed : undefined;
+}
+
+/** A region as the client keeps it from a server's list. */
+export interface ListedRegion {
+    readonly id: string
+    readonly name: string
+    readonly flag?: string
+    readonly apiUrl: string
+}
+
+/**
+ * The regions of a server's list that the client will ask and offer: a valid id and a
+ * plain origin, each id and each address once (the first wins), at most
+ * {@link MAX_REGIONS}. A name that is not a short string is replaced by the id; a flag
+ * that is not one is left out. `own` (the region of the server that gave the list)
+ * comes first, as the list names it or else with the address it answered on.
+ */
+export function cleanRegionList(list: unknown, own: { readonly id: string, readonly apiUrl: string }): { readonly regions: ListedRegion[], readonly dropped: number } {
+    const entries: unknown[] = Array.isArray(list) ? list : [];
+    const regions: ListedRegion[] = [];
+    const ids = new Set<string>();
+    const addresses = new Set<string>();
+    let dropped = 0;
+    const add = (entry: unknown, trusted = false): void => {
+        if (typeof entry !== "object" || entry === null) {
+            dropped++;
+            return;
+        }
+        const { id, name, flag, apiUrl: rawUrl } = entry as Record<string, unknown>;
+        // The address the list came from has answered already, whatever its form
+        const apiUrl = trusted && typeof rawUrl === "string" ? stripSlash(rawUrl) : plainOrigin(rawUrl);
+        if (!isRegionId(id) || apiUrl === undefined || ids.has(id) || addresses.has(apiUrl) || regions.length >= MAX_REGIONS) {
+            dropped++;
+            return;
+        }
+        ids.add(id);
+        addresses.add(apiUrl);
+        const shownName = typeof name === "string" && name.trim() !== "" && name.length <= 32 ? name : id;
+        regions.push(typeof flag === "string" && flag !== "" && flag.length <= 16
+            ? { id, name: shownName, flag, apiUrl }
+            : { id, name: shownName, apiUrl });
+    };
+    // The answering server's own region goes first, as listed or else as it answered
+    const isOwn = (entry: unknown): boolean => typeof entry === "object" && entry !== null && (entry as { id?: unknown }).id === own.id;
+    for (const entry of entries.filter(isOwn)) add(entry);
+    if (regions.length === 0) add({ id: own.id, name: own.id, apiUrl: own.apiUrl }, true);
+    for (const entry of entries) {
+        if (!isOwn(entry)) add(entry);
+    }
+    return { regions, dropped };
+}
+
+/**
+ * What the client does with a server's answer about the versions it accepts.
+ * `"offer"`: the region can be used. `"update"`: this client is out of date and must
+ * reload; only the configured server (the one that serves this page's build) may say
+ * so. `"skip"`: another region that does not accept this client is simply not offered:
+ * a region updated before or after the others is never a reason to leave this one.
+ */
+export function versionUse(configured: boolean, verdict: "ok" | "protocol" | "build"): "offer" | "update" | "skip" {
+    if (verdict === "ok") return "offer";
+    return configured ? "update" : "skip";
+}
+
 /** What {@link measureRegion} needs from the page; tests pass stand-ins. */
 export interface PingTools {
     /** `fetch`, or a stand-in: it must reject on a failed request. */
-    readonly fetch: (url: string, init: RequestInit) => Promise<unknown>
+    readonly fetch: (url: string, init: RequestInit) => Promise<{ readonly status: number }>
     /** A clock in ms (`performance.now`). */
     readonly now: () => number
     /**
      * The network time of a finished request (ms), when the browser can tell it apart
-     * from time the page spent busy (Resource Timing); undefined otherwise.
+     * from time the page spent busy (Resource Timing); undefined otherwise. The browser
+     * records it a moment after the request has finished, so this may wait for it.
      */
-    readonly networkTime?: (url: string) => number | undefined
+    readonly networkTime?: (url: string) => Promise<number | undefined> | number | undefined
     readonly samples?: number
     readonly timeoutMs?: number
     readonly warmupTimeoutMs?: number
 }
 
-/** Resolves with the request's outcome, or with false once `ms` have passed. */
-function withTimeout(request: Promise<unknown>, ms: number): Promise<boolean> {
+/**
+ * Whether an answer to the ping counts: the route answers 204 with no body. An error
+ * page, a redirect or anything else from a broken deployment or a proxy is no answer.
+ */
+export function isPingAnswer(response: { readonly status: number } | undefined): boolean {
+    return response?.status === 204;
+}
+
+/** Resolves with whether the request got a ping answer, or with false once `ms` have passed. */
+function withTimeout(request: Promise<{ readonly status: number }>, ms: number): Promise<boolean> {
     return new Promise<boolean>(resolve => {
         const finish = (ok: boolean): void => resolve(ok);
         const timer = setTimeout(finish, ms, false);
         request.then(
-            () => { clearTimeout(timer); finish(true); },
+            response => { clearTimeout(timer); finish(isPingAnswer(response)); },
             () => { clearTimeout(timer); finish(false); }
         );
     });
@@ -292,7 +381,8 @@ export async function measureRegion(apiUrl: string, tools: PingTools): Promise<P
         } catch {
             // an older browser without AbortSignal.timeout: the race below still ends the wait
         }
-        return withTimeout(tools.fetch(url, { cache: "no-store", credentials: "omit", signal }), ms);
+        // A redirect is refused rather than followed: it would be timed as two round trips
+        return withTimeout(tools.fetch(url, { cache: "no-store", credentials: "omit", redirect: "error", signal }), ms);
     };
 
     if (!await request(`${base}?w=1`, tools.warmupTimeoutMs ?? PING_WARMUP_TIMEOUT_MS)) return undefined;
@@ -309,8 +399,12 @@ export async function measureRegion(apiUrl: string, tools: PingTools): Promise<P
             times.push(undefined);
             continue;
         }
-        const network = tools.networkTime?.(url);
-        times.push(network !== undefined && network > 0 && network <= elapsed ? network : elapsed);
+        const network = await tools.networkTime?.(url);
+        // The network time leaves out moments when the page was too busy to notice the
+        // answer; without it, the wall time is all there is
+        const time = network !== undefined && network > 0 && network <= elapsed ? network : elapsed;
+        // Longer than the limit is too slow to count, however it came about
+        times.push(time > timeoutMs ? undefined : time);
     }
     return summarizePings(times);
 }
