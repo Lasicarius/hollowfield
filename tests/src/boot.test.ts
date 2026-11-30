@@ -12,7 +12,7 @@ import {
     sheetFiles,
     totals
 } from "../../client/src/scripts/utils/boot";
-import { deferStylesheets, fillLoader, prepareMark, readTips } from "../../client/vite/plugins/boot-plugin";
+import { deferStylesheets, fillLoader, prepareMark, readTips } from "../../client/vite/plugins/boot-html";
 import { installShellApi, onLifecycle, onOpenInvite, onPower, post, throttle } from "../../client/src/scripts/utils/nativeShell";
 
 const manifest: BootManifest = {
