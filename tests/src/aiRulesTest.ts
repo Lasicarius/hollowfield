@@ -821,6 +821,21 @@ async function main(): Promise<void> {
                 endGame(game);
             }
 
+            // The healthiest one survives the hit anyway: the gas spares nobody, so it takes its hit
+            {
+                const { game, human, bot, wins } = twoParticipants(seed++, false);
+                human.health = 9;
+                bot.health = 50;
+                armGas(game, 10);
+                ticks(2);
+                check(
+                    "11o only the other one would die to the hit: the gas spares nobody, the survivor takes its hit and wins",
+                    game.over && wins.length === 1 && wins[0] === bot && human.dead && bot.health === 40,
+                    `over ${game.over}, winners ${wins.map(w => w.name).join(",") || "none"}, human dead ${human.dead}, bot health 50 -> ${bot.health}`
+                );
+                endGame(game);
+            }
+
             // The other participant falls to a zombie, then the gas would kill the last one
             {
                 const { game, human, bot, wins } = twoParticipants(seed++, false);
