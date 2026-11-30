@@ -26,6 +26,7 @@ import { Vec, type Vector } from "@common/utils/vector";
 
 import { DecalDefinition } from "@common/definitions/decals";
 import { GAME_SPAWN_WINDOW } from "./data/gasStages";
+import { Tuning } from "./data/tuning";
 import { MapName, Maps } from "./data/maps";
 import { type GameData } from "./gameManager";
 import { Gas } from "./gas";
@@ -216,6 +217,8 @@ export class Game implements GameData {
 
     private _started = false;
     private _stopped = false;
+    /** When the started match last had no real player connected; undefined while it has one. */
+    private _emptySince?: number;
 
     startedTime = Number.MAX_VALUE; // Default of Number.MAX_VALUE makes it so games that haven't started yet are joined first
     allowJoin = false;
@@ -564,6 +567,24 @@ export class Game implements GameData {
         this.gas.dirty = false;
         this.gas.completionRatioDirty = false;
         this.updateObjects = false;
+
+        // A started match with only bots and zombies left would otherwise run until
+        // the bots finish each other off: close it once no real player has been
+        // connected (playing or watching) for a while
+        if (this._started && !this.over) {
+            if (this._realPlayerCount > 0) {
+                this._emptySince = undefined;
+            } else if (this._emptySince === undefined) {
+                this._emptySince = this.now;
+            } else if (this.now - this._emptySince >= Tuning.match.closeWhenEmptyAfter * 1000) {
+                this.log("No real player left: closing the match");
+                this.pluginManager.emit("game_end", this);
+                this.setGameData({ allowJoin: false, over: true });
+                // Nobody is left to tell; bots and zombies stop with the game
+                this._stopped = true;
+                this.log("Ended");
+            }
+        }
 
         // Winning logic
         if (
