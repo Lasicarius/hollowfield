@@ -256,7 +256,7 @@ cd tests && API_URL=https://staging.example.com ORIGIN=https://staging.example.c
   BOT_COUNT=40 DURATION=120 TOUCH_SHARE=0.5 PASSIVE=true bun src/stressTest.ts
 ```
 
-When the image's participant cap (`maxPlayersPerGame`) is below 40, the clients fill more than one game, and each game logs its own tick line. The load test needs the server's per-address limits to admit that many connections from one machine; `deploy/server.config.json` allows 64.
+When the image's participant cap (`maxPlayersPerGame`) is below 40, the clients fill more than one game, and each game logs its own tick line. On the `village` map each game also adds bots until real players plus bots reach `match.targetParticipants`, and bots count toward the cap, so a game can take fewer simulated clients than the cap. The load test needs the server's per-address limits to admit that many connections from one machine; `deploy/server.config.json` allows 64.
 
 The server logs one line per game every five seconds:
 
@@ -264,9 +264,9 @@ The server logs one line per game every five seconds:
 ms/tick: <average> ± <deviation> | max <worst> | ai <average> max <worst> | over 25 ms budget: <n>/200 | Load: <percent>% | players: <n>
 ```
 
-The first figures are the tick itself (average, deviation, worst). `ai` is the average and worst time spent after it in `game_tick` plugin handlers, which is where server-controlled players are driven. It is near 0 while nothing drives them. The budget is 25 ms at 40 ticks a second, and both `over ... budget` and `Load` count the tick and the `ai` time together. `players` counts connections, bots and zombies included (`Game.connectedPlayers`).
+The first figures are the tick itself (average, deviation, worst). `ai` is the average and worst time spent after it in `game_tick` plugin handlers, which is where the controller for zombies and bots (`AiPlugin` in `server/src/ai/brain.ts`) does all of its work. In a game no real player has joined yet, and in a lobby it has emptied, the controller holds nothing and `ai` stays close to 0. With a match running it is the real cost of the zombies' and bots' decisions, and it grows with their number. The `cost` check of `tests/src/aiTest.ts` measures tick plus `ai` with 30 participants and 40 zombies on the machine it runs on. No figures have been measured on the staging host yet. The budget is 25 ms at 40 ticks a second, and both `over ... budget` and `Load` count the tick and the `ai` time together. `players` counts connections, bots and zombies included (`Game.connectedPlayers`).
 
-Then play: open the URL on a desktop browser and on a phone on mobile data, and finish a match against each other.
+Then play: open the URL on a desktop browser and on a phone on mobile data, and finish a match against each other. A single visitor needs nobody else: on the `village` map the first real player's join makes the server place zombies and fill the match with bots up to `match.targetParticipants` (20 by default, real players included), and the match starts within seconds.
 
 To check which address the server takes a player to come from (after changing anything about the proxies in front), set `DEBUG_CLIENT_IP=1`, call `/api/serverInfo` once with a forged `X-Real-IP` header, read the `DEBUG_CLIENT_IP` line in the server log, and remove the variable again. The line must show your own public address, not the forged one and not a proxy's.
 
