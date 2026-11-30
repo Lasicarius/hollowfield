@@ -166,6 +166,16 @@ export class GameMap {
             if (mapDef.rivers) rivers.push(...this._generateRivers(mapDef.rivers, seededRandom));
         }
 
+        if (mapDef.fixedRivers) {
+            const mapBounds = new RectangleHitbox(
+                Vec(this.oceanSize, this.oceanSize),
+                Vec(this.width - this.oceanSize, this.height - this.oceanSize)
+            );
+            for (const { width, points, isTrail = false } of mapDef.fixedRivers) {
+                rivers.push(new River(width, points.map(point => Vec.clone(point)), rivers, mapBounds, isTrail));
+            }
+        }
+
         packet.rivers = rivers;
 
         const baseMode = Modes[this.game.mode.similarTo ?? this.game.modeName];

@@ -62,6 +62,16 @@ export interface MapDefinition {
     readonly beachSize: number
     readonly rivers?: RiverDefinition
     readonly trails?: RiverDefinition
+    /**
+     * Rivers (or trails) with exact points, added after any random ones. `width` is half the
+     * water's width, in game units, as for random rivers; it widens toward the map's edge.
+     * They reach the client through the map packet like random rivers.
+     */
+    readonly fixedRivers?: ReadonlyArray<{
+        readonly width: number
+        readonly points: readonly Vector[]
+        readonly isTrail?: boolean
+    }>
     readonly clearings?: {
         readonly minWidth: number
         readonly minHeight: number
