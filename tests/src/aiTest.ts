@@ -57,6 +57,30 @@ const CHECKS: readonly CheckSpec[] = [
     { name: "gunless", what: "a bot without a gun ignores a far armed enemy and loots and heals; it backs off a near one and answers a hit" },
     { name: "brawl", what: "unarmed bots start fist fights only when they are brawlers" },
     {
+        name: "shadow",
+        what: "a bot without a gun is not blinded by someone it leaves alone standing nearer; a hit is answered from beyond its sight range, and while still being shot it keeps backing away",
+        tuning: { match: { targetParticipants: 1 }, zombies: { initialCount: 0 } }
+    },
+    {
+        name: "answer",
+        what: "a punch from a bot that was hitting something else is not answered; one from a real player, or from a bot fighting this one, is",
+        tuning: { match: { targetParticipants: 1 }, zombies: { initialCount: 0 } }
+    },
+    {
+        name: "botsight",
+        what: "a bot notices another bot only at close range unless hit by it, and a real player at its full sight range",
+        tuning: { match: { targetParticipants: 1 }, zombies: { initialCount: 0 } }
+    },
+    {
+        name: "endgame",
+        what: "in the last circle the bots spread over what is left of it instead of gathering on one point",
+        tuning: {
+            match: { targetParticipants: 8 },
+            zombies: { initialCount: 0, trickle: { startAfter: 1000 } },
+            village: { gas: [{ wait: 5, shrink: 10, radius: 0.12, dps: 0 }, { wait: 3, shrink: 40, radius: 0, dps: 0 }] }
+        }
+    },
+    {
         name: "crowd",
         what: "bots do not crowd one crate, and never swing their fists while someone else is in reach of them",
         tuning: { bots: { brawlChance: 0 } }
@@ -73,7 +97,7 @@ const CHECKS: readonly CheckSpec[] = [
         tuning: { match: { targetParticipants: 1 }, zombies: { initialCount: 0 } }
     },
     { name: "errors", what: "an exception in one agent's decision or in the controller's own work does not stop the match" },
-    { name: "limits", what: "sight checks per look are capped, a refused bot is not counted, sight and walk checks reuse their points" },
+    { name: "limits", what: "sight checks per look are capped and far bots do not use them up, a refused or failing bot join is handled, sight and walk checks reuse their points" },
     { name: "duels", what: "an average human beats a bot clearly more often than not, and the bot wins some" },
     { name: "closing", what: "an empty started match ends; an empty lobby is cleared and refills" },
     {
@@ -1201,6 +1225,8 @@ async function child(): Promise<void> {
                 arm(b, 1, "m16a2", false, 0);
                 b.inventory.setActiveWeaponIndex(2);
                 game.addLoot(Loots.fromString("acr"), Vec(157, 170), Layer.Ground, { pushVel: 0, jitterSpawn: false });
+                // Ammunition for neither of its guns lying beside it, as loot often does
+                game.addLoot(Loots.fromString("9mm"), Vec(157.5, 171), Layer.Ground, { pushVel: 0, jitterSpawn: false, count: 30 });
                 brain.adoptBot(b);
                 let tookAt: number | undefined;
                 const t0 = game.now;
@@ -1209,7 +1235,7 @@ async function child(): Promise<void> {
                     if (guns(b).includes("acr")) tookAt = (game.now - t0) / 1000;
                 }
                 run(6);
-                check("two guns without ammunition: it picks up another gun, and does not swap it back", tookAt !== undefined && guns(b).includes("acr"),
+                check("two guns without ammunition, a gun with other ammunition beside it: it picks up the gun, and does not swap it back", tookAt !== undefined && guns(b).includes("acr"),
                     `took it after ${fmt(tookAt ?? NaN)} s; guns 6 s later ${guns(b)}`);
                 endGame(game);
             }
@@ -1272,8 +1298,10 @@ async function child(): Promise<void> {
                 `${fmt(tickRate)} ticks a second over ${fmt(elapsed, 0)} s, ${decidedBy.size} of ${agents.length - 1} others decided`);
             check("the failing agent was given a neutral input (no walking, no attack)", victimSamples > 0 && victimActive === 0,
                 `${victimActive} of ${victimSamples} samples walking or attacking`);
-            check("and the match still ended with a winner", game.over && record.winner !== undefined,
-                `winner ${record.winner?.name ?? "none"} after ${fmt(elapsed, 0)} s; the human ${human.dead ? "died" : "survived"}`);
+            // The last two can die in the same tick (to the gas, say): a match with no survivor
+            // has still ended by the rules
+            check("and the match still ended by the rules", game.over && (record.winner !== undefined || game.aliveCount === 0),
+                `${record.winner === undefined ? `no winner, ${game.aliveCount} alive` : `winner ${record.winner.name}`} after ${fmt(elapsed, 0)} s; the human ${human.dead ? "died" : "survived"}`);
             endGame(game);
             break;
         }
@@ -1358,6 +1386,81 @@ async function child(): Promise<void> {
                     refused === 3 && fullAt !== undefined && fullAt <= 15, `full after ${fmt(fullAt ?? NaN)} s, ${participants(game)} participants`);
                 endGame(game);
             }
+            {
+                // Ten bots between botSightRange and a real player in plain sight: they are not
+                // candidates at all, so they do not use up the look before the player is reached
+                const game = newGame(118, "lootTest");
+                quiet(() => game.pluginManager.loadPlugin(AiPlugin));
+                const brain = brainOf(game);
+                const O = Vec(90, 170);
+                const human = addRealPlayer(game, "far human");
+                teleport(human, Vec(O.x + 40, O.y));
+                const b = quiet(() => spawnBot(game, "Viewer", { position: O, layer: Layer.Ground }));
+                if (b === undefined) throw new Error("could not create the bot");
+                b.inventory.addOrReplaceWeapon(0, "ak47");
+                const gun = b.inventory.getWeapon(0) as unknown as { ammo: number, definition: { capacity: number, ammoType: string } };
+                gun.ammo = gun.definition.capacity;
+                b.inventory.items.setItem(gun.definition.ammoType, 90);
+                b.inventory.setActiveWeaponIndex(0);
+                const crowd: PlayerT[] = [];
+                for (let i = 0; i < 10; i++) {
+                    const a = Math.PI * (0.6 + 0.08 * i);
+                    const r = Tuning.bots.botSightRange + 2 + i;
+                    const p = quiet(() => spawnBot(game, `Far ${i}`, { position: Vec(O.x + Math.cos(a) * r, O.y + Math.sin(a) * r), layer: Layer.Ground }));
+                    if (p !== undefined) crowd.push(p);
+                }
+                const bot = brain.adoptBot(b);
+                for (const [i, p] of crowd.entries()) {
+                    const a = Math.PI * (0.6 + 0.08 * i);
+                    const r = Tuning.bots.botSightRange + 2 + i;
+                    teleport(p, Vec(O.x + Math.cos(a) * r, O.y + Math.sin(a) * r));
+                }
+                bot.decide(game.now);
+                check(`${crowd.length} bots between ${Tuning.bots.botSightRange} and ${Tuning.bots.botSightRange + 12} units, a real player 40 units away in sight: the player is noticed`,
+                    crowd.length === 10 && bot.enemy === human, `noticed ${bot.enemy?.name ?? "nobody"}`);
+                endGame(game);
+            }
+            {
+                // Bot joins that throw: retried once per fill interval, and the zombies keep coming
+                Tuning.match.targetParticipants = 60;
+                Tuning.zombies.initialCount = 3;
+                const trickle = Tuning.zombies.trickle as { startAfter: number, interval: number, perWave: number };
+                const saved = { ...trickle };
+                trickle.startAfter = 5;
+                trickle.interval = 2;
+                trickle.perWave = 1;
+                const game = newGame(119);
+                const brain = brainOf(game);
+                const t0 = game.now;
+                const activate = game.activatePlayer.bind(game);
+                (game as unknown as { activatePlayer: typeof activate }).activatePlayer = (p, packet) => {
+                    if (p.socket === undefined && !p.isZombie && game.now - t0 > 4000) throw new Error("test: a bot join that fails");
+                    return activate(p, packet);
+                };
+                (game as unknown as { error: () => void }).error = () => { /* the failures are expected */ };
+                addRealPlayer(game, "alone");
+                const log = console.log;
+                console.log = () => { /* one line per hundred failures */ };
+                try {
+                    advance(10000);
+                    const errors0 = brain.stats.errors;
+                    const zombies0 = game.livingZombies.size;
+                    advance(10000);
+                    const errors = brain.stats.errors - errors0;
+                    const zombies = game.livingZombies.size - zombies0;
+                    console.log = log;
+                    const most = Math.ceil(10 / Tuning.match.botFillInterval) + 1;
+                    check(`bot joins that throw: at most one try per ${Tuning.match.botFillInterval} s, and zombies still trickle in`,
+                        game.allowJoin && errors > 0 && errors <= most && zombies > 0,
+                        `${errors} failures in 10 s (at most ${most}), ${zombies} zombies more, joins open ${game.allowJoin}`);
+                } finally {
+                    console.log = log;
+                }
+                Object.assign(trickle, saved);
+                Tuning.match.targetParticipants = 20;
+                Tuning.zombies.initialCount = 35;
+                endGame(game);
+            }
             break;
         }
 
@@ -1397,8 +1500,9 @@ async function child(): Promise<void> {
                     if (brokenAt === undefined && crate.dead) brokenAt = (game.now - t0) / 1000;
                 }
                 const hurt = fistDamage(record, bots);
-                check(`brawlChance ${Tuning.bots.brawlChance}: four unarmed bots at one crate hurt nobody with their fists in 30 s, and the crate is broken`,
-                    hurt === 0 && brokenAt !== undefined,
+                // This shows the claims at work (one bot at the crate at a time), not the swing rule
+                check(`brawlChance ${Tuning.bots.brawlChance}: four unarmed bots at one crate take turns (one claim at a time), hurt nobody with their fists in 30 s, and the crate is broken`,
+                    hurt === 0 && brokenAt !== undefined && claimsMax === 1,
                     `${fmt(hurt, 0)} fist damage between them, crate broken after ${fmt(brokenAt ?? NaN)} s, at most ${claimsMax} claim(s) at once, ${agents.reduce((n, a) => n + a.swingsHeld, 0)} swings held back`);
                 endGame(game);
             }
@@ -1438,6 +1542,387 @@ async function child(): Promise<void> {
                 check("once the bystander is gone, the crate is broken", crate.dead || crate.health < healthBefore, `crate health ${crate.dead ? "0 (broken)" : fmt(crate.health, 0)}`);
                 endGame(game);
             }
+
+            // A bystander right beside the puncher but outside its swing: the work goes on
+            {
+                const game = newGame(123, "lootTest");
+                quiet(() => game.pluginManager.loadPlugin(AiPlugin));
+                const brain = brainOf(game);
+                const record = listen(game);
+                const C = Vec(150, 180);
+                const crate = game.map.generateObstacle("regular_crate", C, { rotation: 0, layer: Layer.Ground, scale: 1 });
+                if (crate === undefined) throw new Error("could not place the crate");
+                const h = addRealPlayer(game, "Watcher");
+                teleport(h, Vec(150, 230));
+                record.protect.add(h);
+                const b = quiet(() => spawnBot(game, "Puncher", { position: Vec(C.x - 9, C.y), layer: Layer.Ground }));
+                const by = quiet(() => spawnBot(game, "Bystander", { position: Vec(C.x - 9, C.y - 12), layer: Layer.Ground }));
+                if (b === undefined || by === undefined) throw new Error("could not create the bots");
+                const bot = brain.adoptBot(b);
+                // Kept at the puncher's side, turned away from the crate: as close as a crowd stands
+                const place = (): void => {
+                    const a = Math.atan2(C.y - b.position.y, C.x - b.position.x) - Math.PI * 0.75;
+                    teleport(by, Vec(b.position.x + Math.cos(a) * 4.6, b.position.y + Math.sin(a) * 4.6));
+                };
+                const t0 = game.now;
+                let brokenAt: number | undefined;
+                for (let i = 0; i < 160 && brokenAt === undefined; i++) {
+                    place();
+                    run(0.025);
+                    if (crate.dead) brokenAt = (game.now - t0) / 1000;
+                }
+                const onBystander = record.damage.filter(d => d.player === by && d.source === b).length;
+                check("a bystander at the puncher's side, outside its swing: not hit, and the crate is broken within 4 s",
+                    onBystander === 0 && brokenAt !== undefined,
+                    `${onBystander} hits on the bystander, crate broken after ${fmt(brokenAt ?? NaN)} s, ${bot.swingsHeld} swings held back`);
+                endGame(game);
+            }
+            break;
+        }
+
+        // ============================================================== someone it leaves alone standing nearer
+        case "shadow": {
+            const { spawnBot, spawnZombie } = await import("../../server/src/ai/participants");
+            const armedHuman = (game: GameT, record: ReturnType<typeof listen>, at: Vector): PlayerT => {
+                const h = addRealPlayer(game, "Armed");
+                teleport(h, at);
+                record.protect.add(h);
+                h.inventory.addOrReplaceWeapon(0, "ak47");
+                h.inventory.setActiveWeaponIndex(0);
+                return h;
+            };
+
+            // 1. A zombie clawing it, with an unarmed bot standing nearer behind it
+            {
+                const game = newGame(141, "lootTest");
+                quiet(() => game.pluginManager.loadPlugin(AiPlugin));
+                const brain = brainOf(game);
+                const record = listen(game);
+                const h = addRealPlayer(game, "Watcher");
+                teleport(h, Vec(200, 60));
+                record.protect.add(h);
+                const a = quiet(() => spawnBot(game, "Puncher", { position: Vec(140, 196), layer: Layer.Ground }));
+                const by = quiet(() => spawnBot(game, "Bystander", { position: Vec(136.5, 196), layer: Layer.Ground }));
+                const z = quiet(() => spawnZombie(game, { position: Vec(145, 196), layer: Layer.Ground }));
+                if (a === undefined || by === undefined || z === undefined) throw new Error("could not create the bots and the zombie");
+                record.protect.add(by);
+                (brain.adoptBot(a) as unknown as { brawler: boolean }).brawler = false;
+                brain.adoptZombie(z);
+                for (let i = 0; i < 400 && !z.dead && !a.dead; i++) {
+                    // Kept right behind the bot, away from the zombie: nearer to it than the zombie
+                    const t = Math.atan2(z.position.y - a.position.y, z.position.x - a.position.x);
+                    teleport(by, Vec(a.position.x - Math.cos(t) * 3.5, a.position.y - Math.sin(t) * 3.5));
+                    run(0.025);
+                }
+                const dealt = record.damage.filter(d => d.player === z && d.source === a).reduce((n, d) => n + d.amount, 0);
+                check("without a gun, an unarmed bot standing nearer than a zombie clawing it: it still fights the zombie", dealt > 0,
+                    `${fmt(dealt, 0)} damage to the zombie (dead ${z.dead}), bot health ${a.dead ? "dead" : fmt(a.health, 0)}`);
+                endGame(game);
+            }
+
+            // 2. An armed player 18 units away, an unarmed bot 3 units away
+            {
+                const game = newGame(142, "lootTest");
+                quiet(() => game.pluginManager.loadPlugin(AiPlugin));
+                const brain = brainOf(game);
+                const record = listen(game);
+                const a = quiet(() => spawnBot(game, "Bot", { position: Vec(120, 150), layer: Layer.Ground }));
+                const by = quiet(() => spawnBot(game, "Neighbour", { position: Vec(123, 150), layer: Layer.Ground }));
+                if (a === undefined || by === undefined) throw new Error("could not create the bots");
+                record.protect.add(by);
+                const h = armedHuman(game, record, Vec(120, 168));
+                const bot = brain.adoptBot(a);
+                (bot as unknown as { brawler: boolean }).brawler = false;
+                const d0 = dist(a.position, h.position);
+                let backing = 0;
+                for (let i = 0; i < 80; i++) {
+                    teleport(by, Vec(a.position.x + 3, a.position.y));
+                    run(0.025);
+                    if (bot.task === 2 && bot.enemy === h) backing++;
+                }
+                const d1 = dist(a.position, h.position);
+                check("without a gun, an armed player 18 units away and an unarmed bot 3 units away: it backs away from the player",
+                    backing > 0 && d1 > d0 + 3, `${backing} samples backing away from them, ${fmt(d0)} -> ${fmt(d1)} units`);
+                endGame(game);
+            }
+
+            // 3. Shot again and again: it keeps backing away, past its sight range
+            {
+                const game = newGame(143, "lootTest");
+                quiet(() => game.pluginManager.loadPlugin(AiPlugin));
+                const brain = brainOf(game);
+                const record = listen(game);
+                const a = quiet(() => spawnBot(game, "Target", { position: Vec(172, 172), layer: Layer.Ground }));
+                if (a === undefined) throw new Error("could not create the bot");
+                const h = armedHuman(game, record, Vec(190, 190));
+                const bot = brain.adoptBot(a);
+                let away = 0;
+                let samples = 0;
+                let nearest = Infinity;
+                let farthest = 0;
+                for (let i = 0; i < 100; i++) {
+                    if (i % 12 === 0) bot.hitBy(h, game.now);
+                    run(0.1);
+                    samples++;
+                    if (bot.task === 2 && bot.enemy === h) away++;
+                    const d = dist(a.position, h.position);
+                    if (i >= 50) nearest = Math.min(nearest, d);
+                    farthest = Math.max(farthest, d);
+                }
+                check(`without a gun, hit every 1.2 s from 25 units: it keeps backing away past ${Tuning.bots.sightRange} units and does not come back`,
+                    away > samples / 2 && nearest > Tuning.bots.sightRange,
+                    `${away} of ${samples} samples backing away; farthest ${fmt(farthest)}, nearest in the last 5 s ${fmt(nearest)} units`);
+                endGame(game);
+            }
+
+            // 4. Hit from 70 units, beyond its sight range
+            {
+                const game = newGame(144, "lootTest");
+                quiet(() => game.pluginManager.loadPlugin(AiPlugin));
+                const brain = brainOf(game);
+                const record = listen(game);
+                const a = quiet(() => spawnBot(game, "Gunless", { position: Vec(60, 60), layer: Layer.Ground }));
+                const g = quiet(() => spawnBot(game, "Gunner", { position: Vec(60, 200), layer: Layer.Ground }));
+                if (a === undefined || g === undefined) throw new Error("could not create the bots");
+                g.inventory.addOrReplaceWeapon(0, "ak47");
+                const gun = g.inventory.getWeapon(0) as unknown as { ammo: number, definition: { capacity: number, ammoType: string } };
+                gun.ammo = gun.definition.capacity;
+                g.inventory.items.setItem(gun.definition.ammoType, 90);
+                g.inventory.setActiveWeaponIndex(0);
+                const h = armedHuman(game, record, Vec(200, 60));
+                record.protect.add(g);
+                const result: string[] = [];
+                let ok = true;
+                for (const [p, armed] of [[a, false], [g, true]] as const) {
+                    const bot = brain.adoptBot(p);
+                    teleport(h, Vec(p.position.x + 50, p.position.y + (armed ? -50 : 50)));
+                    run(0.5);
+                    const before = bot.enemy === h;
+                    bot.hitBy(h, game.now);
+                    let answered = 0;
+                    for (let j = 0; j < 10; j++) {
+                        run(0.1);
+                        if (bot.enemy === h && (armed || bot.task === 2)) answered++;
+                    }
+                    ok &&= !before && answered > 0;
+                    result.push(`${armed ? "with a gun" : "without a gun"}: ${before ? "already noticed" : "not noticed"} before the hit, ${answered} samples answering after it, ${fmt(dist(p.position, h.position))} units apart`);
+                }
+                check("hit by a real player 70 units away, in line of sight: it takes notice, with a gun or without", ok, result.join("; "));
+                endGame(game);
+            }
+            break;
+        }
+
+        // ============================================================== punches between bots
+        case "answer": {
+            const { spawnBot } = await import("../../server/src/ai/participants");
+            interface Agent { task: number, enemy?: PlayerT, brawler: boolean }
+            const punch = (victim: PlayerT, by: PlayerT): void => {
+                quiet(() => victim.piercingDamage({ amount: 5, source: by, weaponUsed: by.inventory.weapons[2] as never }));
+            };
+            const between = (record: ReturnType<typeof listen>, from: PlayerT, to: PlayerT): number =>
+                record.damage.filter(d => d.player === to && d.source === from).reduce((n, d) => n + d.amount, 0);
+
+            // 1. A punch from a bot breaking a crate: not answered
+            {
+                const game = newGame(151, "lootTest");
+                quiet(() => game.pluginManager.loadPlugin(AiPlugin));
+                const brain = brainOf(game);
+                const record = listen(game);
+                const C = Vec(150, 180);
+                const crate = game.map.generateObstacle("regular_crate", C, { rotation: 0, layer: Layer.Ground, scale: 1 });
+                if (crate === undefined) throw new Error("could not place the crate");
+                const h = addRealPlayer(game, "Watcher");
+                teleport(h, Vec(150, 230));
+                record.protect.add(h);
+                const one = quiet(() => spawnBot(game, "One", { position: Vec(C.x - 6, C.y), layer: Layer.Ground }));
+                const two = quiet(() => spawnBot(game, "Two", { position: Vec(C.x - 6, C.y + 5), layer: Layer.Ground }));
+                if (one === undefined || two === undefined) throw new Error("could not create the bots");
+                const agents = [brain.adoptBot(one), brain.adoptBot(two)] as unknown as Agent[];
+                for (const agent of agents) agent.brawler = false;
+                // Whichever of them takes the crate is the one that punches
+                let k = -1;
+                for (let i = 0; i < 40 && k === -1; i++) {
+                    run(0.05);
+                    k = agents.findIndex(agent => agent.task === 5);
+                }
+                const breaking = k !== -1 && !crate.dead;
+                const [b, v] = k === 1 ? [two, one] : [one, two];
+                const victim = agents[k === 1 ? 0 : 1];
+                if (breaking) {
+                    teleport(v, Vec(b.position.x, b.position.y + 3));
+                    punch(v, b);
+                }
+                let answered = 0;
+                for (let i = 0; i < 50; i++) {
+                    run(0.1);
+                    if (victim.task === 2 && victim.enemy === b) answered++;
+                }
+                const dealt = between(record, v, b);
+                check("a bot punched by a bot that is breaking a crate does not fight back, and nobody dies",
+                    breaking && answered === 0 && dealt === 0 && !b.dead && !v.dead,
+                    `the other was breaking the crate ${breaking}; ${answered} samples fighting it, ${fmt(dealt, 0)} damage back, dead: ${b.dead || v.dead}`);
+                endGame(game);
+            }
+
+            // 2. The same punch from a real player: answered
+            {
+                const game = newGame(152, "lootTest");
+                quiet(() => game.pluginManager.loadPlugin(AiPlugin));
+                const brain = brainOf(game);
+                const record = listen(game);
+                const v = quiet(() => spawnBot(game, "Victim", { position: Vec(150, 180), layer: Layer.Ground }));
+                if (v === undefined) throw new Error("could not create the bot");
+                const h = addRealPlayer(game, "Puncher");
+                teleport(h, Vec(154, 180));
+                record.protect.add(h);
+                const victim = brain.adoptBot(v) as unknown as Agent;
+                victim.brawler = false;
+                run(0.5);
+                const before = victim.task === 2;
+                punch(v, h);
+                let answered = 0;
+                let swings = 0;
+                for (let i = 0; i < 20; i++) {
+                    teleport(h, Vec(v.position.x + 4, v.position.y));
+                    run(0.1);
+                    if (victim.task === 2 && victim.enemy === h) answered++;
+                    if (victim.enemy === h && v.attacking) swings++;
+                }
+                check("the same punch from a real player is answered", !before && answered > 0 && swings > 0,
+                    `${answered} samples fighting them, ${swings} samples swinging at them`);
+                endGame(game);
+            }
+
+            // 3. A punch from a bot that is fighting it: answered
+            {
+                const game = newGame(153, "lootTest");
+                quiet(() => game.pluginManager.loadPlugin(AiPlugin));
+                const brain = brainOf(game);
+                const record = listen(game);
+                const h = addRealPlayer(game, "Watcher");
+                teleport(h, Vec(200, 60));
+                record.protect.add(h);
+                const b = quiet(() => spawnBot(game, "Brawler", { position: Vec(146, 180), layer: Layer.Ground }));
+                const v = quiet(() => spawnBot(game, "Victim", { position: Vec(150, 180), layer: Layer.Ground }));
+                if (b === undefined || v === undefined) throw new Error("could not create the bots");
+                const brawler = brain.adoptBot(b) as unknown as Agent;
+                const victim = brain.adoptBot(v) as unknown as Agent;
+                brawler.brawler = true;
+                victim.brawler = false;
+                // Both held in place, a step apart
+                const hold = (): void => {
+                    teleport(b, Vec(145, 180));
+                    teleport(v, Vec(150, 180));
+                };
+                let fighting = false;
+                for (let i = 0; i < 80 && !fighting; i++) {
+                    hold();
+                    run(0.025);
+                    fighting = brawler.task === 2 && brawler.enemy === v;
+                }
+                const quietBefore = between(record, v, b);
+                if (fighting) punch(v, b);
+                let answered = 0;
+                for (let i = 0; i < 80; i++) {
+                    hold();
+                    run(0.025);
+                    if (victim.task === 2 && victim.enemy === b) answered++;
+                }
+                check("a punch from a bot that is fighting it is answered", fighting && quietBefore === 0 && answered > 0,
+                    `the other was fighting it ${fighting}; ${answered} samples fighting back, ${fmt(between(record, v, b), 0)} damage back`);
+                endGame(game);
+            }
+            break;
+        }
+
+        // ============================================================== how far bots notice each other
+        case "botsight": {
+            const { spawnBot } = await import("../../server/src/ai/participants");
+            const game = newGame(161, "lootTest");
+            quiet(() => game.pluginManager.loadPlugin(AiPlugin));
+            const brain = brainOf(game);
+            const record = listen(game);
+            const O = Vec(80, 180);
+            const b = quiet(() => spawnBot(game, "Looker", { position: O, layer: Layer.Ground }));
+            // Not controlled: it stands where it is put
+            const other = quiet(() => spawnBot(game, "Other", { position: Vec(200, 60), layer: Layer.Ground }));
+            if (b === undefined || other === undefined) throw new Error("could not create the bots");
+            other.inventory.addOrReplaceWeapon(0, "ak47");
+            b.inventory.addOrReplaceWeapon(0, "ak47");
+            const gun = b.inventory.getWeapon(0) as unknown as { ammo: number, definition: { capacity: number, ammoType: string } };
+            gun.ammo = gun.definition.capacity;
+            b.inventory.items.setItem(gun.definition.ammoType, 90);
+            b.inventory.setActiveWeaponIndex(0);
+            const h = addRealPlayer(game, "Human");
+            teleport(h, Vec(210, 50));
+            record.protect.add(h);
+            record.protect.add(other);
+            const bot = brain.adoptBot(b);
+            const far = Vec(O.x + 35, O.y);
+            const away = Vec(210, 50);
+            /** Samples in one second, the looker held in place, in which it fights `target`. */
+            const watch = (target: PlayerT, at: Vector): number => {
+                teleport(target, at);
+                let n = 0;
+                for (let i = 0; i < 40; i++) {
+                    teleport(b, O);
+                    run(0.025);
+                    if (bot.task === 2 && bot.enemy === target) n++;
+                }
+                return n;
+            };
+            teleport(h, away);
+            run(0.5);
+            const farBot = watch(other, far);
+            const seen = brain.canSee(b, other);
+            teleport(other, Vec(200, 60));
+            const farHuman = watch(h, far);
+            teleport(h, away);
+            run(0.5);
+            teleport(other, far);
+            run(0.1);
+            quiet(() => b.piercingDamage({ amount: 5, source: other, weaponUsed: other.inventory.weapons[0] as never }));
+            const afterHit = watch(other, far);
+            run(Tuning.bots.hitMemory + 0.5);
+            const near = watch(other, Vec(O.x + 15, O.y));
+            check(`in the open with a loaded gun: a bot 35 units away in plain sight is left alone, a real player there is fought`,
+                seen && farBot === 0 && farHuman > 0, `samples fighting: the bot ${farBot}, the real player ${farHuman} (line of sight ${seen})`);
+            check("the far bot is fought once it has hit the looker", afterHit > 0, `${afterHit} samples fighting it`);
+            check("a bot 15 units away is fought", near > 0, `${near} samples fighting it`);
+            endGame(game);
+            break;
+        }
+
+        // ============================================================== the last circle
+        case "endgame": {
+            const game = newGame(171);
+            const brain = brainOf(game);
+            const record = listen(game);
+            const human = addRealPlayer(game, "idle human");
+            record.protect.add(human);
+            const points = new Set<string>();
+            const bots = new Set<unknown>();
+            let lastStage = false;
+            for (let i = 0; i < 2000 && !game.over; i++) {
+                run(0.1);
+                for (const p of game.livingPlayers) if (!p.isZombie) record.protect.add(p);
+                const gas = game.gas;
+                if (gas.newRadius !== 0 || gas.state === 0) continue;
+                lastStage = true;
+                for (const bot of brain.bots.values()) {
+                    if (bot.player.dead || bot.task !== 1) continue;
+                    const z = (bot as unknown as { _zonePoint?: { x: number, y: number } })._zonePoint;
+                    if (z === undefined) continue;
+                    points.add(`${Math.round(z.x)},${Math.round(z.y)}`);
+                    bots.add(bot);
+                }
+                if (gas.currentRadius < 1) break;
+            }
+            check("while the last circle closes to nothing, bots heading into it aim for points of their own, not one shared point",
+                lastStage && bots.size >= 3 && points.size >= bots.size,
+                `${bots.size} bots heading in, ${points.size} different points`);
+            endGame(game);
             break;
         }
 
