@@ -703,7 +703,13 @@ export const Game = new (class Game {
                 autoDensity: true,
                 preferWebGLVersion: renderMode === "webgl1" ? 1 : 2,
                 preference: renderMode === "webgpu" ? "webgpu" : "webgl",
-                resolution: renderRes === "auto" ? (window.devicePixelRatio || 1) : parseFloat(renderRes),
+                // Phones report a pixel ratio of up to 3 (nine times the pixels of 1); above 2 costs
+                // fill rate for no visible gain with the low-resolution sprite sheets
+                resolution: renderRes === "auto"
+                    ? InputManager.isMobile
+                        ? Math.min(window.devicePixelRatio || 1, 2)
+                        : (window.devicePixelRatio || 1)
+                    : parseFloat(renderRes),
                 hello: true,
                 autoStart: false,
                 canvas: document.getElementById("game-canvas") as HTMLCanvasElement,
@@ -748,6 +754,16 @@ export const Game = new (class Game {
             });
 
             pixi.ticker.add(this.render.bind(this));
+
+            // Frame-rate cap with touch controls: 90 and 120 Hz phones otherwise render every
+            // refresh, which costs battery and heat for little gain
+            if (InputManager.isMobile) {
+                const applyMaxFps = (fps: number): void => {
+                    pixi.ticker.maxFPS = Number.isFinite(fps) && fps > 0 ? Math.max(fps, 15) : 0;
+                };
+                applyMaxFps(GameConsole.getBuiltInCVar("mb_max_fps"));
+                GameConsole.variables.addChangeListener("mb_max_fps", applyMaxFps);
+            }
 
             const gameContainer = new Container({ isRenderGroup: true });
             gameContainer.addChild(CameraManager.container);

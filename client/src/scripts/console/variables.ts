@@ -230,6 +230,8 @@ export const CVarCasters = Object.freeze({
     mb_shake_delay: Casters.toNumber,
     mb_high_res_textures: Casters.toBoolean,
     mb_antialias: Casters.toBoolean,
+    // frame-rate cap with touch controls, in frames per second; 0 = uncapped
+    mb_max_fps: Casters.toNumber,
 
     dv_password: Casters.toString,
     dv_role: Casters.toString,
@@ -416,6 +418,7 @@ export const defaultClientCVars: SimpleCVarMapping = Object.freeze({
     mb_shake_delay: 100,
     mb_high_res_textures: false,
     mb_antialias: false,
+    mb_max_fps: 60,
 
     dv_password: "",
     dv_role: "",
