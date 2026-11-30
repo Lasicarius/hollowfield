@@ -32,8 +32,9 @@ console.log("start");
 
     A client that matchmaking cannot place (no game available, or the request
     fails) is counted as refused and the run goes on; so is one whose game
-    socket is refused (for example HTTP 429 from the per-address limits) or
-    closed by the server before it got into the match. A client counts as
+    socket is refused or closed by the server before it got into the match
+    (for example with 4005 from the per-address limits, or 4006 when the match
+    is full). A client counts as
     placed in a game once its socket has opened. The report says how many
     clients each game got, how many are connected now, and how many were
     refused, by reason.
@@ -137,7 +138,7 @@ class Bot {
         this._ws = new WebSocket(`${address}/play`, config.origin ? { origin: config.origin } : undefined);
         this._ws.addEventListener("error", event => {
             console.error(event);
-            // A refused upgrade (for example 429 from the per-address limits) arrives as an error
+            // A refused upgrade (for example a game that no longer takes joins) arrives as an error
             if (!this._opened && !this._refused) {
                 this._refused = true;
                 countRefusal(`game socket refused (${event.message})`);

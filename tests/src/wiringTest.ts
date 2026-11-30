@@ -256,9 +256,15 @@ interface GameClient {
     leave(): Promise<void>
 }
 
-/** Opens /play from a client address, sending a join packet when `join` is given. */
-function play(gameAddress: string, client: Client, join?: Parameters<typeof joinBytes>[0], teamID?: string): GameClient {
-    const query = teamID === undefined ? "" : `?teamID=${encodeURIComponent(teamID)}`;
+/**
+ * Opens /play from a client address, sending a join packet when `join` is given.
+ * A party member sends the party's code and the key its lobby gave it.
+ */
+function play(gameAddress: string, client: Client, join?: Parameters<typeof joinBytes>[0], teamID?: string, key?: string): GameClient {
+    const params = new URLSearchParams();
+    if (teamID !== undefined) params.set("teamID", teamID);
+    if (key !== undefined) params.set("key", key);
+    const query = params.size === 0 ? "" : `?${params.toString()}`;
     const socket = new WebSocket(`${gameAddress}/play${query}`, { headers: from(client) });
     socket.binaryType = "arraybuffer";
 
@@ -362,8 +368,8 @@ function upgradeStatus(gameAddress: string, client: Client): Promise<number> {
     return status;
 }
 
-async function joinedPlayer(gameAddress: string, client: number, join: Parameters<typeof joinBytes>[0], teamID?: string): Promise<GameClient> {
-    const player = play(gameAddress, client, join, teamID);
+async function joinedPlayer(gameAddress: string, client: number, join: Parameters<typeof joinBytes>[0], teamID?: string, key?: string): Promise<GameClient> {
+    const player = play(gameAddress, client, join, teamID, key);
     await until(() => player.updates > 0 || player.isClosed, 8000);
     return player;
 }
@@ -582,8 +588,12 @@ async function analyticsOn(): Promise<void> {
         leader.send({ type: CustomTeamMessages.Start });
         const started = await until(() => leader.count(CustomTeamMessages.Started) > 0 && member.count(CustomTeamMessages.Started) > 0, 20000);
         const partyGame = await getGame(server, 7, partyCode);
-        const leaderPlays = await joinedPlayer(partyGame.address ?? "", 7, { name: "leader", playerToken: leaderToken }, partyCode);
-        const memberPlays = await joinedPlayer(partyGame.address ?? "", 8, { name: "member", playerToken: memberToken }, partyCode);
+        const keyOf = (lobby: typeof leader): string | undefined => {
+            const key = lobby.last(CustomTeamMessages.Started)?.key;
+            return typeof key === "string" ? key : undefined;
+        };
+        const leaderPlays = await joinedPlayer(partyGame.address ?? "", 7, { name: "leader", playerToken: leaderToken }, partyCode, keyOf(leader));
+        const memberPlays = await joinedPlayer(partyGame.address ?? "", 8, { name: "member", playerToken: memberToken }, partyCode, keyOf(member));
         check("the party starts and both members join its game", started && leaderPlays.joined && memberPlays.joined,
             `started ${started}, ${JSON.stringify(partyGame)}, joined ${leaderPlays.joined}/${memberPlays.joined}`);
         await Promise.all([leaderPlays.leave(), memberPlays.leave()]);
