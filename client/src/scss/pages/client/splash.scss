@@ -969,11 +969,30 @@
         color: white;
     }
 
+    // Narrow or short screens: no room for two corner boxes (they covered each other and
+    // the menu), so both follow the menu in the page's flow, centred, wrapping as needed,
+    // and each link is a full tap target with the separators between them
     @media screen and (max-width: 500px), (max-height: 500px) {
+        position: static;
+        display: flex;
+        flex-wrap: wrap;
+        justify-content: center;
+        align-items: center;
+        gap: 0 2px;
+        width: fit-content;
+        max-width: calc(100% - 16px);
+        margin: 0 auto 8px;
         background-color: palette.$bg;
         @include variables.drop-shadow;
         padding: 4px 8px;
         border-radius: 8px;
+
+        a {
+            display: inline-flex;
+            align-items: center;
+            min-height: 44px;
+            padding: 0 8px;
+        }
     }
 }
 
