@@ -440,7 +440,19 @@ export class Game implements GameData {
      * Places promised to party members who have not connected yet (party keys the
      * lobby issued and nobody has used), set by the game process.
      */
-    reservedPlaces = 0;
+    get reservedPlaces(): number { return this._reservedPlaces; }
+    set reservedPlaces(places: number) {
+        if (places === this._reservedPlaces) return;
+        this._reservedPlaces = places;
+        this._reportReserved();
+    }
+
+    private _reservedPlaces = 0;
+
+    /** Tells the main server how many places are held besides the participants alive */
+    private _reportReserved(): void {
+        this.updateGameData({ reserved: this.joinsInFlight + this._reservedPlaces });
+    }
 
     /** Participants alive, joins in flight and promised places: what counts against `maxPlayersPerGame`. */
     get placesTaken(): number {
@@ -458,6 +470,7 @@ export class Game implements GameData {
         if (data.inFlightIn !== undefined) return;
         data.inFlightIn = this;
         this.joinsInFlight++;
+        this._reportReserved();
     }
 
     /** Ends what `holdJoin` started: the join was handled, or the socket closed first. */
@@ -465,6 +478,7 @@ export class Game implements GameData {
         if (data.inFlightIn !== this) return;
         data.inFlightIn = undefined;
         this.joinsInFlight = Math.max(0, this.joinsInFlight - 1);
+        this._reportReserved();
     }
 
     /**
@@ -974,7 +988,7 @@ export class Game implements GameData {
         }
     }
 
-    setGameData(data: Partial<Omit<GameData, "aliveCount" | "realPlayerCount">>): void {
+    setGameData(data: Partial<Omit<GameData, "aliveCount" | "realPlayerCount" | "reserved">>): void {
         for (const [key, value] of Object.entries(data)) {
             // HACK this is kinda really fkin dumb, i dunno why this isn't working
             this[key as keyof typeof data] = value as never;

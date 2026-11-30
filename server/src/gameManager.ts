@@ -88,6 +88,12 @@ export interface GameData {
     allowJoin: boolean
     over: boolean
     startedTime: number
+    /**
+     * Places taken besides the participants alive: joins in flight and places
+     * promised to party members who have not connected yet (`Game.joinsInFlight`,
+     * `Game.reservedPlaces`)
+     */
+    reserved?: number
 }
 
 /** What a worker reports to the primary: its game's data, and the team mode of each game it builds. */
@@ -96,7 +102,7 @@ export interface WorkerReport extends GameData {
 }
 
 /** The keys of a worker's status report; anything else in a message is never merged into a game's status */
-const reportKeys = ["aliveCount", "realPlayerCount", "allowJoin", "over", "startedTime", "teamMode"] as const;
+const reportKeys = ["aliveCount", "realPlayerCount", "allowJoin", "over", "startedTime", "teamMode", "reserved"] as const;
 
 /** The status-report part of a message from a worker, without any other key */
 function statusReport(message: unknown): Partial<WorkerReport> {
@@ -263,6 +269,8 @@ export class GameContainer {
     private _creationTimer?: ReturnType<typeof setTimeout>;
 
     get aliveCount(): number { return this._data.aliveCount; }
+    /** Places the game holds for joins in flight and promised party places, as it last reported */
+    get reserved(): number { return this._data.reserved ?? 0; }
     get realPlayerCount(): number { return this._data.realPlayerCount; }
     get allowJoin(): boolean { return this._data.allowJoin; }
     get over(): boolean { return this._data.over; }
@@ -440,6 +448,7 @@ export class GameContainer {
         this.generation++;
         this.partyHandOutAt = undefined;
         this._handOuts.length = 0;
+        this._data = { ...this._data, reserved: 0 };
         this._mismatched = false;
         this.lastBusy = Date.now();
         this._watchCreation();
@@ -599,7 +608,7 @@ export class GameManager {
             if (!game.over) running++;
             if (game.killed || silent) continue;
             if (game.over || game.idle) freeSlot = true;
-            else if (game.teamMode === mode && game.allowJoin && game.aliveCount + game.heldPlaces + 1 <= maxPlayers) joinable++;
+            else if (game.teamMode === mode && game.allowJoin && game.aliveCount + game.reserved + game.heldPlaces + 1 <= maxPlayers) joinable++;
         }
 
         const canHandOut = joinable > 0 || freeSlot;
@@ -674,7 +683,7 @@ export class GameManager {
             && !g.creating
             && g.teamMode === teamMode
             && g.allowJoin
-            && g.aliveCount + g.heldPlaces + room <= maxPlayers
+            && g.aliveCount + g.reserved + g.heldPlaces + room <= maxPlayers
             && !(options.unstarted && g.started)
         );
 
