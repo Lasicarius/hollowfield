@@ -29,7 +29,6 @@
 import { Database } from "bun:sqlite";
 import { execFileSync } from "node:child_process";
 import { existsSync, mkdtempSync, readdirSync, readFileSync, writeFileSync } from "node:fs";
-import { connect as connectTcp } from "node:net";
 import { tmpdir } from "node:os";
 import { basename, dirname, join, resolve as resolvePath } from "node:path";
 import { WebSocket } from "ws";
@@ -327,45 +326,16 @@ function play(gameAddress: string, client: Client, join?: Parameters<typeof join
  * returns the HTTP status of the answer (101 when accepted), read from the raw
  * response; an accepted socket is dropped at once.
  */
-function upgradeStatus(gameAddress: string, client: Client): Promise<number> {
-    const { hostname, port } = new URL(gameAddress.replace(/^ws/, "http"));
-    let done: (status: number) => void = () => { /* replaced below */ };
-    const status = new Promise<number>(resolve => { done = resolve; });
-    {
-        let answered = false;
-        const answer = (code: number): void => {
-            if (answered) return;
-            answered = true;
-            done(code);
-        };
-        const socket = connectTcp(Number(port), hostname, () => {
-            const lines = [
-                "GET /play HTTP/1.1",
-                `Host: ${hostname}:${port}`,
-                "Upgrade: websocket",
-                "Connection: Upgrade",
-                "Sec-WebSocket-Key: dGhlIHNhbXBsZSBub25jZQ==",
-                "Sec-WebSocket-Version: 13",
-                ...client === null ? [] : [`X-Real-IP: ${address(client)}`]
-            ];
-            socket.write(`${lines.join("\r\n")}\r\n\r\n`);
-        });
-        let text = "";
-        socket.on("data", chunk => {
-            text += chunk.toString();
-            const match = /^HTTP\/1\.1 (\d{3})/.exec(text);
-            if (match) {
-                socket.destroy();
-                answer(Number(match[1]));
-            }
-        });
-        socket.on("error", () => answer(-1));
-        setTimeout(() => {
-            socket.destroy();
-            answer(-1);
-        }, 3000);
-    }
-    return status;
+/**
+ * Opens /play from a client address and resolves with the close code when the
+ * game accepts the socket only to close it at once (a per-address limit), or
+ * with -1 when it stays open for a second.
+ */
+async function refusedWith(gameAddress: string, client: Client): Promise<number> {
+    const probe = play(gameAddress, client);
+    const closed = await Promise.race([probe.closed, sleep(1000).then(() => undefined)]);
+    if (closed === undefined) await probe.leave();
+    return closed?.code ?? -1;
 }
 
 async function joinedPlayer(gameAddress: string, client: number, join: Parameters<typeof joinBytes>[0], teamID?: string, key?: string): Promise<GameClient> {
@@ -1007,8 +977,8 @@ async function limits(): Promise<void> {
         for (let i = 0; i < sockets; i++) many.push(play(gameAddress, 60, { name: `seat${i + 1}` }));
         const openedAll = await Promise.all(many.map(client => client.opened.then(() => true, () => false)));
         check(`the ${sockets}th socket from one address is accepted`, openedAll.every(Boolean), openedAll.join(","));
-        const ninth = await upgradeStatus(gameAddress, 60);
-        check(`the ${sockets + 1}th socket from one address is refused (HTTP 429)`, ninth === 429, `status ${ninth}`);
+        const ninth = await refusedWith(gameAddress, 60);
+        check(`the ${sockets + 1}th socket from one address is accepted and closed at once with 4005`, ninth === DisconnectCode.TooManyFromAddress, `status ${ninth}`);
         const other = play(gameAddress, 61, { name: "neighbour" });
         check("another address is not affected", await other.opened.then(() => true, () => false));
         await Promise.all([...many.map(client => client.leave()), other.leave()]);
@@ -1022,28 +992,28 @@ async function limits(): Promise<void> {
             await client.leave();
         }
         check(`the ${joins}th join from one address within the window is accepted`, joinsAccepted === joins, `${joinsAccepted} accepted`);
-        const thirtyFirstJoin = await upgradeStatus(gameAddress, 60);
-        check(`the ${joins + 1}st join is refused (HTTP 429)`, thirtyFirstJoin === 429, `status ${thirtyFirstJoin}`);
+        const thirtyFirstJoin = await refusedWith(gameAddress, 60);
+        check(`the ${joins + 1}st join is closed at once with 4005`, thirtyFirstJoin === DisconnectCode.TooManyFromAddress, `status ${thirtyFirstJoin}`);
 
         // A request that lacks the configured address header is not let past the
         // limits: such requests share one count
         const unnamed: GameClient[] = [];
         for (let i = 0; i < sockets; i++) unnamed.push(play(gameAddress, null, { name: `unnamed${i + 1}` }));
         const unnamedOpened = await Promise.all(unnamed.map(client => client.opened.then(() => true, () => false)));
-        const unnamedNinth = await upgradeStatus(gameAddress, null);
+        const unnamedNinth = await refusedWith(gameAddress, null);
         check(`without the address header, ${sockets} sockets are accepted and the ${sockets + 1}th is refused`,
-            unnamedOpened.every(Boolean) && unnamedNinth === 429, `${unnamedOpened.join(",")}, then ${unnamedNinth}`);
+            unnamedOpened.every(Boolean) && unnamedNinth === DisconnectCode.TooManyFromAddress, `${unnamedOpened.join(",")}, then ${unnamedNinth}`);
         await Promise.all(unnamed.map(client => client.leave()));
 
         // IPv6 addresses count by their /64: one client holds a whole /64
         const sameNet: GameClient[] = [];
         for (let i = 0; i < sockets; i++) sameNet.push(play(gameAddress, `2001:db8:1:2::${i + 1}`, { name: `v6 ${i + 1}` }));
         const sameNetOpened = await Promise.all(sameNet.map(client => client.opened.then(() => true, () => false)));
-        const sameNetNinth = await upgradeStatus(gameAddress, "2001:db8:1:2:ffff:1:2:3");
+        const sameNetNinth = await refusedWith(gameAddress, "2001:db8:1:2:ffff:1:2:3");
         const otherNet = play(gameAddress, "2001:db8:1:3::1", { name: "next net" });
         const otherNetOpened = await otherNet.opened.then(() => true, () => false);
         check(`IPv6 addresses count per /64: the ${sockets + 1}th socket from one /64 is refused, another /64 is not`,
-            sameNetOpened.every(Boolean) && sameNetNinth === 429 && otherNetOpened,
+            sameNetOpened.every(Boolean) && sameNetNinth === DisconnectCode.TooManyFromAddress && otherNetOpened,
             `${sameNetOpened.join(",")}, then ${sameNetNinth}, other /64 ${otherNetOpened}`);
         await Promise.all([...sameNet.map(client => client.leave()), otherNet.leave()]);
 

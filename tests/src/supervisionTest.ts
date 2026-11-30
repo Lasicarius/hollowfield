@@ -23,12 +23,11 @@
 import { execFileSync } from "node:child_process";
 import { mkdtempSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
-import { connect as connectTcp } from "node:net";
 import { join, resolve as resolvePath } from "node:path";
 import { WebSocket } from "ws";
 import { GameConstants } from "../../common/src/constants";
 import { Skins } from "../../common/src/definitions/items/skins";
-import { Platform } from "../../common/src/handshake";
+import { DisconnectCode, Platform } from "../../common/src/handshake";
 import { JoinPacket } from "../../common/src/packets/joinPacket";
 import { PacketType, type PacketDataIn, type PacketDataOut } from "../../common/src/packets/packet";
 import { PacketStream } from "../../common/src/packets/packetStream";
@@ -267,44 +266,22 @@ function play(address: string, name: string): Player {
 }
 
 /**
- * Sends a real WebSocket upgrade request for a game's /play and returns the
- * HTTP status of the answer (101 when accepted, -1 when there was none). The
- * socket is closed again at once. Read from the raw response, because the
- * WebSocket client does not report the status of a refusal.
+ * Opens a game's /play and tells how it went: 101 when the socket stays open
+ * for a second (it is then closed again), the close code when the game accepts
+ * it only to close it at once (4005 for a per-address limit), -1 when it never
+ * opened.
  */
-function upgradeStatus(address: string): Promise<number> {
-    const url = new URL(address.replace(/^ws/, "http"));
-    let done: (status: number) => void = () => { /* replaced below */ };
-    const status = new Promise<number>(resolve => { done = resolve; });
-    {
-        let answered = false;
-        const answer = (code: number): void => {
-            if (answered) return;
-            answered = true;
-            socket.destroy();
-            done(code);
-        };
-        const socket = connectTcp(Number(url.port), url.hostname, () => {
-            socket.write([
-                `GET ${url.pathname.replace(/\/$/, "")}/play HTTP/1.1`,
-                `Host: ${url.host}`,
-                "Upgrade: websocket",
-                "Connection: Upgrade",
-                "Sec-WebSocket-Key: dGhlIHNhbXBsZSBub25jZQ==",
-                "Sec-WebSocket-Version: 13",
-                "", ""
-            ].join("\r\n"));
-        });
-        let text = "";
-        socket.on("data", chunk => {
-            text += chunk.toString();
-            const match = /^HTTP\/1\.1 (\d{3})/.exec(text);
-            if (match) answer(Number(match[1]));
-        });
-        socket.on("error", () => answer(-1));
-        setTimeout(() => answer(-1), 3000);
-    }
-    return status;
+async function upgradeStatus(address: string): Promise<number> {
+    const socket = new WebSocket(`${address.replace(/\/$/, "")}/play`);
+    socket.on("error", () => { /* reported below */ });
+    const outcome = await new Promise<number>(resolve => {
+        let opened = false;
+        socket.once("open", () => { opened = true; });
+        socket.once("close", code => resolve(opened ? code : -1));
+        setTimeout(() => resolve(opened ? 101 : -1), 1000);
+    });
+    socket.close();
+    return outcome;
 }
 
 /** Asks matchmaking for a game and joins it; resolves with the player once it is in, or undefined */
@@ -438,18 +415,17 @@ async function limits(): Promise<void> {
         if (first.player) players.push(first.player);
         check("a first player joins", first.player !== undefined, JSON.stringify(first.game));
         const address = first.game.address ?? "";
-        // The upgrade is answered before it opens; the per-address counts are
-        // per game process: the open player holds one socket and one join
-        check("MAX_SOCKETS_PER_ADDRESS=1: a second socket from the same address is refused (429)",
-            await upgradeStatus(address) === 429);
+        // The per-address counts are per game process: the open player holds one socket and one join
+        check("MAX_SOCKETS_PER_ADDRESS=1: a second socket from the same address is closed at once with 4005",
+            await upgradeStatus(address) === DisconnectCode.TooManyFromAddress);
         first.player?.leave();
         await sleep(500);
         // The socket limit is free again; this is the second join of the window
         const second = await upgradeStatus(address);
         await sleep(500);
         const third = await upgradeStatus(address);
-        check("MAX_JOINS_PER_ADDRESS=2 in JOIN_WINDOW_MS: the join after two is refused (429)",
-            second === 101 && third === 429, `second ${second}, third ${third}`);
+        check("MAX_JOINS_PER_ADDRESS=2 in JOIN_WINDOW_MS: the join after two is closed at once with 4005",
+            second === 101 && third === DisconnectCode.TooManyFromAddress, `second ${second}, third ${third}`);
         check("the main server is still running", await primaryAlive(server));
     } finally {
         for (const p of players) p.leave();
