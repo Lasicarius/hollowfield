@@ -24,14 +24,24 @@ export interface PunishmentMessage {
     readonly reportID?: string
 }
 
+/**
+ * Message types of the party lobby socket (`/team`, JSON text frames). The
+ * numbers travel in the JSON, so a new type is appended at the end with the next
+ * number; never insert, reorder or reuse one, or lobbies break between builds.
+ */
 export const enum CustomTeamMessages {
-    Join,
-    Update,
-    Settings,
-    KickPlayer,
-    Start,
-    Started,
-    KeepAlive
+    Join = 0,
+    Update = 1,
+    Settings = 2,
+    KickPlayer = 3,
+    Start = 4,
+    Started = 5,
+    KeepAlive = 6,
+    /**
+     * Server to client: the leader started but no game could be had (every game
+     * slot is busy). The lobby stays open and the leader may start again.
+     */
+    NoGame = 7
 }
 
 export interface CustomTeamPlayerInfo {
@@ -72,4 +82,9 @@ export type CustomTeamMessage =
     }
     | {
         type: CustomTeamMessages.Start | CustomTeamMessages.Started | CustomTeamMessages.KeepAlive
+    }
+    | {
+        type: CustomTeamMessages.NoGame
+        /** Why, for logs and future clients; currently always "no_game_available" */
+        reason: string
     };
