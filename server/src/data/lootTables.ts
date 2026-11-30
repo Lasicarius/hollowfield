@@ -2499,5 +2499,6 @@ export const LootTables: Record<ModeName, Record<string, LootTable>> = {
             ]
         ],
     },
-    // birthday: {}
+    // no tables of its own: every lookup falls back to the normal mode's
+    birthday: {}
 };
