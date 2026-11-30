@@ -197,11 +197,11 @@ export const DefaultTuning = {
          * per second to anyone outside. The whole table is about five minutes.
          */
         gas: [
-            { wait: 60, shrink: 40, radius: 0.5, dps: 1 },
+            { wait: 70, shrink: 40, radius: 0.5, dps: 1 },
             { wait: 30, shrink: 30, radius: 0.32, dps: 2 },
             { wait: 22, shrink: 24, radius: 0.2, dps: 4 },
             { wait: 16, shrink: 20, radius: 0.1, dps: 7 },
-            { wait: 12, shrink: 20, radius: 0, dps: 12 }
+            { wait: 12, shrink: 30, radius: 0, dps: 12 }
         ]
     }
 };
