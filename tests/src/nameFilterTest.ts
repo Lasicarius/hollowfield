@@ -1,0 +1,191 @@
+/*
+    Checks the player name filter (server/src/utils/nameFilter.ts): slurs are
+    caught through the usual dodges, ordinary names that contain the same runs of
+    letters pass unchanged, markup and invisible characters are removed, and the
+    result never exceeds the game's name length.
+
+    Run with: cd tests && bun src/nameFilterTest.ts
+    Prints one line per check and exits non-zero if any check fails.
+*/
+
+import { GameConstants } from "../../common/src/constants";
+import { cleanName, containsSlur } from "../../server/src/utils/nameFilter";
+
+let passed = 0;
+let failed = 0;
+
+function check(name: string, ok: boolean, detail = ""): void {
+    if (ok) {
+        passed++;
+        console.log(`  ok    ${name}${detail ? `  (${detail})` : ""}`);
+    } else {
+        failed++;
+        console.log(`  FAIL  ${name}${detail ? `\n        ${detail}` : ""}`);
+    }
+}
+
+const defaultName = GameConstants.player.defaultName;
+const maxLength = GameConstants.player.nameMaxLength;
+
+console.log("\nDodges are caught");
+const dodges = [
+    "nigger",
+    "NIGGER",
+    "Nigga",
+    "n1gg3r",
+    "N!GGA",
+    "n|gg@",
+    "N166A",
+    "níggér",
+    "ñïğğå",
+    "ｎｉｇｇｅｒ",
+    "nіggеr", // Cyrillic letters that look Latin
+    "n.i.g.g.e.r",
+    "n_i_g_g_a",
+    "n-i-g-g-a-s",
+    "n i g g e r",
+    "n igger",
+    "niiiiggggaaa",
+    "xXniggaXx",
+    "Big nigga 99",
+    "faggot",
+    "FAGGOTS",
+    "f4gg0t",
+    "fag",
+    "Fags",
+    "F.A.G",
+    "f a g",
+    "BigFag",
+    "Fag_Hunter",
+    "k1ke",
+    "kikes",
+    "sp1c",
+    "spics",
+    "chinks",
+    "c00n",
+    "g00k",
+    "Paki",
+    "w3tb4ck",
+    "r@ghead",
+    "towel_head",
+    "porch-monkey",
+    "tr4nny",
+    "ret4rd",
+    "beaners",
+    "Japs",
+    "w0p"
+];
+const missed = dodges.filter(name => cleanName(name) !== defaultName);
+check(`${dodges.length} dodged spellings become "${defaultName}"`, missed.length === 0, `missed: ${JSON.stringify(missed)}`);
+check("containsSlur agrees on every dodge", dodges.every(containsSlur));
+
+console.log("\nOrdinary names pass unchanged");
+const ordinary = [
+    "Scunthorpe",
+    "Niger",
+    "Nigeria",
+    "Nigel",
+    "Snigger",
+    "sniggering",
+    "niggle",
+    "niggling",
+    "niggardly",
+    "Tigger",
+    "trigger_happy",
+    "Bigger Boom",
+    "Digger",
+    "jigger",
+    "Ben Iggy",
+    "Spicy",
+    "Spices",
+    "Spicer",
+    "conspicuous",
+    "auspicious",
+    "Raccoon",
+    "cocoon",
+    "Tycoon",
+    "Coonhound",
+    "Pakistan",
+    "Japan",
+    "Japanese",
+    "Fagin",
+    "Fagus",
+    "Kikeriki",
+    "chinking",
+    "Beanery",
+    "Tyranny",
+    "transit",
+    "Retardant",
+    "Hancock",
+    "Cockpit",
+    "Shiitake",
+    "Essex",
+    "Sussex",
+    "Assassin",
+    "Classic",
+    "therapist",
+    "Spock",
+    "Nightingale",
+    "Knight",
+    "Ninja_Gaiden",
+    "Snigdha",
+    "Negroni",
+    "Montenegro",
+    "xXSniperXx",
+    "NightHawk",
+    "Agent47",
+    "Wopsy Daisy",
+    "Gookie Monster"
+];
+const changed = ordinary.filter(name => cleanName(name) !== name);
+check(`${ordinary.length} ordinary names and words pass unchanged`, ordinary.length >= 40 && changed.length === 0,
+    `changed: ${JSON.stringify(changed.map(name => [name, cleanName(name)]))}`);
+
+console.log("\nMarkup and invisible characters");
+const markup: [string, string][] = [
+    ["<b>Bob</b>", "bBob/b"],
+    ["<img src=x>", "img src=x"],
+    ["Tom & \"Jerry\"", "Tom Jerry"],
+    ["O'Neil", "ONeil"],
+    ["\u0000Bob\u200B\u202E", "Bob"],
+    ["\tAnn\n", "Ann"],
+    ["  spaced   out  ", "spaced out"],
+    ["<<<>>>", defaultName],
+    ["", defaultName],
+    ["   ", defaultName]
+];
+for (const [input, expected] of markup) {
+    const got = cleanName(input);
+    check(`${JSON.stringify(input)} becomes ${JSON.stringify(expected)}`, got === expected, `got ${JSON.stringify(got)}`);
+}
+const noMarkup = ["<", ">", "&", "\"", "'"].every(char => !cleanName(`a${char}b${char}c`).includes(char));
+check("no markup character survives", noMarkup);
+
+console.log("\nLength");
+check("a long name is cut to the name length", cleanName("abcdefghijklmnopqrstuvwxyz") === "abcdefghijklmnop");
+check("a cut never splits a character of two code units", cleanName(`${"a".repeat(15)}😀`) === "a".repeat(15));
+
+// Random strings over a mix of scripts, symbols and control characters
+let seed = 12345;
+const random = (): number => {
+    seed = (seed * 1_103_515_245 + 12_345) % 2_147_483_648;
+    return seed / 2_147_483_648;
+};
+const alphabet = [..."abcXYZ019 <>&\"'_.-@$!|\u0000\u0007\u200B\u202Eéñ漢字😀ｎіο\t\n"];
+let longest = 0;
+let bad = "";
+for (let i = 0; i < 20_000; i++) {
+    let name = "";
+    const length = Math.floor(random() * 64);
+    for (let j = 0; j < length; j++) name += alphabet[Math.floor(random() * alphabet.length)];
+    const cleaned = cleanName(name);
+    longest = Math.max(longest, cleaned.length);
+    if (cleaned.length > maxLength || cleaned !== cleaned.trim() || /[<>&"'\p{Cc}\p{Cf}]/u.test(cleaned)) {
+        bad = JSON.stringify([name, cleaned]);
+        break;
+    }
+}
+check(`20,000 random names: at most ${maxLength} code units, trimmed, nothing to strip`, bad === "", bad || `longest ${longest}`);
+
+console.log(`\n${passed} passed, ${failed} failed`);
+process.exit(failed === 0 ? 0 : 1);
