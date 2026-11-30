@@ -237,6 +237,11 @@ export class Game implements GameData {
      */
     get canStart(): boolean {
         if ((this.isTeamMode ? this.teams.size : this.aliveCount) < (Config.minTeamsToStart ?? 2)) return false;
+        return this.hasLivingRealPlayer;
+    }
+
+    /** Whether at least one real player (joined with a socket) is alive. */
+    get hasLivingRealPlayer(): boolean {
         for (const player of this.livingPlayers) {
             if (player.socket !== undefined) return true;
         }
@@ -936,6 +941,13 @@ export class Game implements GameData {
             && this.startTimeout === undefined
         ) {
             this.startTimeout = this.addTimeout(() => {
+                this.startTimeout = undefined;
+                // Checked again: the only real player may have died during the
+                // countdown, and bots alone never start a match. The next player
+                // to join starts a new countdown. (Participants dying during the
+                // countdown does not stop it, as before: a lone survivor wins.)
+                if (!this.hasLivingRealPlayer) return;
+
                 this._started = true;
                 this.setGameData({ startedTime: this.now });
                 this.gas.advanceGasStage();
