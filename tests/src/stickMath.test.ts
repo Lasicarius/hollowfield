@@ -5,11 +5,14 @@ import {
     AimFire,
     aimStickOutput,
     clampFireDistance,
+    emptyReading,
     FacingHold,
     lockedStartAllowed,
     moveStickOutput,
     pastDeadZone,
     readStick,
+    readStickInto,
+    restingRingDiameter,
     roleOfSide,
     sideOfTouch,
     STICK_LIMITS,
@@ -209,5 +212,39 @@ describe("zones", () => {
         expect(lockedStartAllowed({ x: 100, y: 300 }, rest, 120)).toBe(true);
         expect(lockedStartAllowed({ x: 220, y: 300 }, rest, 120)).toBe(true);
         expect(lockedStartAllowed({ x: 221, y: 300 }, rest, 120)).toBe(false);
+    });
+});
+
+describe("a touch move allocates nothing", () => {
+    const travel = 50;
+
+    test("a reading written over in place equals a new one, every time", () => {
+        const out = emptyReading();
+        for (const point of [at(30, -40), at(0, 0), at(-200, 5), at(1, 1)]) {
+            expect(readStickInto(out, centre, point, travel)).toBe(out);
+            expect(out).toEqual(readStick(centre, point, travel));
+        }
+    });
+
+    test("outputs and the fire step are written over when an object is passed", () => {
+        const move = { moving: false, angle: 0, magnitude: 0 };
+        const aim = { turning: false, angle: 0, pastRing: false, strength: 0 };
+        const reading = readStick(centre, at(40, 0), travel);
+        expect(moveStickOutput(reading, undefined, move)).toBe(move);
+        expect(move).toEqual(moveStickOutput(reading));
+        expect(aimStickOutput(reading, 0.5, undefined, aim)).toBe(aim);
+        expect(aim).toEqual(aimStickOutput(reading, 0.5));
+        const fire = new AimFire();
+        const first = fire.update(aim, reading.fraction, "ring");
+        expect(fire.update(aim, reading.fraction, "ring")).toBe(first);
+    });
+});
+
+describe("the resting ring", () => {
+    test("is the base, but never wider than the circle the HUD keeps free", () => {
+        expect(restingRingDiameter(120, 70)).toBe(120);
+        expect(restingRingDiameter(120, 70 * 0.756)).toBeCloseTo(105.84);
+        expect(restingRingDiameter(90, 30)).toBe(60);
+        expect(restingRingDiameter(120, Number.POSITIVE_INFINITY)).toBe(120);
     });
 });

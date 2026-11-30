@@ -1,9 +1,12 @@
 import {
+    emptyReading,
     lockedStartAllowed,
-    readStick,
+    readStickInto,
+    restingRingDiameter,
     roleOfSide,
     sideOfTouch,
     stickGeometry,
+    type MutableStickReading,
     type StickGeometry,
     type StickPoint,
     type StickReading,
@@ -52,9 +55,14 @@ export interface StickSettings {
 }
 
 interface ActiveStick {
-    readonly id: number
-    readonly start: StickPoint
-    current: StickPoint
+    id: number
+    readonly start: { x: number, y: number }
+    /** Written over on every move */
+    readonly current: { x: number, y: number }
+    /** The reading of `start` and `current`, written over on every move */
+    readonly reading: MutableStickReading
+    /** Handed to `onStick`, written over for every event */
+    readonly event: { role: StickRole, side: StickSide, phase: StickPhase, reading: StickReading, geometry: StickGeometry }
 }
 
 interface StickView {
@@ -77,6 +85,22 @@ function makeDiv(className: string, parent: HTMLElement): HTMLDivElement {
 class TouchSticksClass {
     private readonly _views = new Map<StickSide, StickView>();
     private readonly _active = new Map<StickSide, ActiveStick>();
+    /** One stick object per side, reused for every touch (nothing allocates while a stick moves) */
+    private readonly _sticks: Record<StickSide, ActiveStick>;
+
+    constructor() {
+        const make = (side: StickSide): ActiveStick => {
+            const reading = emptyReading();
+            return {
+                id: -1,
+                start: { x: 0, y: 0 },
+                current: { x: 0, y: 0 },
+                reading,
+                event: { role: "move", side, phase: "start", reading, geometry: this._geometry }
+            };
+        };
+        this._sticks = { left: make("left"), right: make("right") };
+    }
 
     private _settings: StickSettings = {
         size: 120,
@@ -90,6 +114,8 @@ class TouchSticksClass {
 
     private _geometry: StickGeometry = stickGeometry(120, 390);
     private _rests: Record<StickSide, StickPoint> = { left: { x: 0, y: 0 }, right: { x: 0, y: 0 } };
+    /** Radius around each rest position that the HUD keeps free of controls, in CSS pixels */
+    private _freeRadius = Number.POSITIVE_INFINITY;
     private _firing = false;
 
     /** Called for every stick event */
@@ -108,7 +134,7 @@ class TouchSticksClass {
     /** Whether the stick on a side is held, and from where */
     held(side: StickSide): { start: StickPoint, current: StickPoint } | undefined {
         const stick = this._active.get(side);
-        return stick === undefined ? undefined : { start: stick.start, current: stick.current };
+        return stick === undefined ? undefined : { start: { ...stick.start }, current: { ...stick.current } };
     }
 
     roleOf(side: StickSide): StickRole {
@@ -158,9 +184,13 @@ class TouchSticksClass {
         this._applySettings();
     }
 
-    /** Rest positions in CSS pixels on the screen, by side (from the HUD layout) */
-    setRests(rests: Record<StickSide, StickPoint>): void {
+    /**
+     * Rest positions in CSS pixels on the screen, by side, and the radius around them that
+     * the HUD keeps free of controls (from the HUD layout)
+     */
+    setRests(rests: Record<StickSide, StickPoint>, freeRadius: number = Number.POSITIVE_INFINITY): void {
         this._rests = { left: { ...rests.left }, right: { ...rests.right } };
+        this._freeRadius = freeRadius;
         this._applySettings();
     }
 
@@ -209,16 +239,21 @@ class TouchSticksClass {
             view.knob.style.top = `${(base - knob) / 2}px`;
             view.knob.style.backgroundColor = color;
 
+            // the resting ring stays inside the free circle: a thumb put on it starts the stick
             const rest = this._rests[side];
-            view.ghost.style.width = `${base}px`;
-            view.ghost.style.height = `${base}px`;
+            const ring = restingRingDiameter(base, this._freeRadius);
+            view.ghost.style.width = `${ring}px`;
+            view.ghost.style.height = `${ring}px`;
             view.ghost.style.borderColor = color;
-            view.ghost.style.transform = `translate3d(${rest.x - base / 2}px, ${rest.y - base / 2}px, 0)`;
+            view.ghost.style.transform = `translate3d(${rest.x - ring / 2}px, ${rest.y - ring / 2}px, 0)`;
             view.ghost.classList.toggle("locked", this._settings.locked);
             view.ghost.style.opacity = this._active.has(side) ? "0" : this._ghostOpacity();
 
             const active = this._active.get(side);
-            if (active !== undefined) this._draw(side, active);
+            if (active !== undefined) {
+                readStickInto(active.reading, active.start, active.current, travel);
+                this._draw(side, active);
+            }
         }
     }
 
@@ -228,24 +263,33 @@ class TouchSticksClass {
         return String(opacity * (this._settings.locked ? 0.6 : 0.3));
     }
 
+    /** Reads the stick once, then draws it and reports it */
+    private _update(side: StickSide, phase: StickPhase, stick: ActiveStick): void {
+        readStickInto(stick.reading, stick.start, stick.current, this._geometry.travel);
+        if (phase === "start" || phase === "move") this._draw(side, stick);
+        this._emit(side, phase, stick);
+    }
+
     private _draw(side: StickSide, stick: ActiveStick): void {
         const view = this._views.get(side);
         if (view === undefined) return;
-        const { base, travel } = this._geometry;
-        const reading = readStick(stick.start, stick.current, travel);
+        const { base } = this._geometry;
+        const { knob } = stick.reading;
         view.root.style.transform = `translate3d(${stick.start.x - base / 2}px, ${stick.start.y - base / 2}px, 0)`;
-        view.knob.style.transform = `translate3d(${reading.knob.x}px, ${reading.knob.y}px, 0)`;
+        view.knob.style.transform = `translate3d(${knob.x}px, ${knob.y}px, 0)`;
     }
 
     private _emit(side: StickSide, phase: StickPhase, stick: ActiveStick): void {
-        const reading = readStick(stick.start, stick.current, this._geometry.travel);
-        this.onStick?.({ role: this.roleOf(side), side, phase, reading, geometry: this._geometry });
+        const event = stick.event;
+        event.role = this.roleOf(side);
+        event.phase = phase;
+        event.geometry = this._geometry;
+        this.onStick?.(event);
     }
 
     private _sideOfId(id: number): StickSide | undefined {
-        for (const [side, stick] of this._active) {
-            if (stick.id === id) return side;
-        }
+        if (this._active.get("left")?.id === id) return "left";
+        if (this._active.get("right")?.id === id) return "right";
         return undefined;
     }
 
@@ -253,21 +297,30 @@ class TouchSticksClass {
         // the zone takes every touch it receives: no scrolling, no emulated mouse events
         if (event.cancelable) event.preventDefault();
 
-        for (const touch of Array.from(event.changedTouches)) {
-            const point = { x: touch.clientX, y: touch.clientY };
-            if (this.interceptTouch?.(point.x, point.y) === true) continue;
+        const touches = event.changedTouches;
+        // biome-ignore lint/style/useForOf: an index loop makes no iterator on every touch event
+        for (let i = 0; i < touches.length; i++) {
+            const touch = touches[i];
+            const x = touch.clientX;
+            const y = touch.clientY;
+            if (this.interceptTouch?.(x, y) === true) continue;
 
-            const side = sideOfTouch(point.x, window.innerWidth);
+            const side = sideOfTouch(x, window.innerWidth);
             if (this._active.has(side)) continue; // one finger per stick; others do not disturb it
 
-            let start = point;
+            const stick = this._sticks[side];
+            stick.current.x = x;
+            stick.current.y = y;
             if (this._settings.locked) {
                 const rest = this._rests[side];
-                if (!lockedStartAllowed(point, rest, this._geometry.base)) continue;
-                start = { ...rest };
+                if (!lockedStartAllowed(stick.current, rest, this._geometry.base)) continue;
+                stick.start.x = rest.x;
+                stick.start.y = rest.y;
+            } else {
+                stick.start.x = x;
+                stick.start.y = y;
             }
-
-            const stick: ActiveStick = { id: touch.identifier, start, current: point };
+            stick.id = touch.identifier;
             this._active.set(side, stick);
 
             const view = this._views.get(side);
@@ -275,36 +328,43 @@ class TouchSticksClass {
                 view.root.style.display = "block";
                 view.ghost.style.opacity = "0";
             }
-            this._draw(side, stick);
-            this._emit(side, "start", stick);
+            this._update(side, "start", stick);
         }
     };
 
     private readonly _onTouchMove = (event: TouchEvent): void => {
-        for (const touch of Array.from(event.changedTouches)) {
+        const touches = event.changedTouches;
+        // biome-ignore lint/style/useForOf: an index loop makes no iterator on every touch event
+        for (let i = 0; i < touches.length; i++) {
+            const touch = touches[i];
             const side = this._sideOfId(touch.identifier);
             if (side === undefined) continue;
-            // biome-ignore lint/style/noNonNullAssertion: the side was found in the map just above
-            const stick = this._active.get(side)!;
-            stick.current = { x: touch.clientX, y: touch.clientY };
-            this._draw(side, stick);
-            this._emit(side, "move", stick);
+            const stick = this._sticks[side];
+            stick.current.x = touch.clientX;
+            stick.current.y = touch.clientY;
+            this._update(side, "move", stick);
         }
     };
 
     private readonly _onTouchEnd = (event: TouchEvent): void => {
-        for (const touch of Array.from(event.changedTouches)) {
+        const touches = event.changedTouches;
+        // biome-ignore lint/style/useForOf: an index loop makes no iterator on every touch event
+        for (let i = 0; i < touches.length; i++) {
+            const touch = touches[i];
             const side = this._sideOfId(touch.identifier);
             if (side === undefined) continue;
-            // biome-ignore lint/style/noNonNullAssertion: the side was found in the map just above
-            this._active.get(side)!.current = { x: touch.clientX, y: touch.clientY };
+            const stick = this._sticks[side];
+            stick.current.x = touch.clientX;
+            stick.current.y = touch.clientY;
             this._finish(side, "end");
         }
     };
 
     private readonly _onTouchCancel = (event: TouchEvent): void => {
-        for (const touch of Array.from(event.changedTouches)) {
-            const side = this._sideOfId(touch.identifier);
+        const touches = event.changedTouches;
+        // biome-ignore lint/style/useForOf: an index loop makes no iterator on every touch event
+        for (let i = 0; i < touches.length; i++) {
+            const side = this._sideOfId(touches[i].identifier);
             if (side !== undefined) this._finish(side, "cancel");
         }
     };
@@ -319,7 +379,7 @@ class TouchSticksClass {
             view.ghost.style.opacity = this._ghostOpacity();
         }
         if (this.roleOf(side) === "aim") this.setFiring(false);
-        this._emit(side, phase, stick);
+        this._update(side, phase, stick);
     }
 }
 

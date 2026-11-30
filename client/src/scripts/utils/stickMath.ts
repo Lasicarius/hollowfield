@@ -75,20 +75,41 @@ export interface StickReading {
     readonly angle: number
 }
 
-export function readStick(start: StickPoint, current: StickPoint, travel: number): StickReading {
+/** A reading that `readStickInto` writes over, so a touch move allocates nothing */
+export interface MutableStickReading {
+    knob: { x: number, y: number }
+    distance: number
+    fraction: number
+    angle: number
+}
+
+export function emptyReading(): MutableStickReading {
+    return { knob: { x: 0, y: 0 }, distance: 0, fraction: 0, angle: 0 };
+}
+
+/** `readStick`, written into `out` (returned) */
+export function readStickInto(out: MutableStickReading, start: StickPoint, current: StickPoint, travel: number): MutableStickReading {
     const dx = current.x - start.x;
     const dy = current.y - start.y;
     const distance = Math.hypot(dx, dy);
+    out.distance = distance;
     if (distance === 0 || travel <= 0) {
-        return { knob: { x: 0, y: 0 }, distance, fraction: 0, angle: 0 };
+        out.knob.x = 0;
+        out.knob.y = 0;
+        out.fraction = 0;
+        out.angle = 0;
+        return out;
     }
     const clamped = Math.min(distance, travel);
-    return {
-        knob: { x: dx / distance * clamped, y: dy / distance * clamped },
-        distance,
-        fraction: clamped / travel,
-        angle: Math.atan2(dy, dx)
-    };
+    out.knob.x = dx / distance * clamped;
+    out.knob.y = dy / distance * clamped;
+    out.fraction = clamped / travel;
+    out.angle = Math.atan2(dy, dx);
+    return out;
+}
+
+export function readStick(start: StickPoint, current: StickPoint, travel: number): StickReading {
+    return readStickInto(emptyReading(), start, current, travel);
 }
 
 /**
@@ -107,9 +128,19 @@ export interface MoveOutput {
     readonly magnitude: number
 }
 
-export function moveStickOutput(reading: StickReading, deadZone: number = STICK_LIMITS.moveDeadZone): MoveOutput {
+type Mutable<T> = { -readonly [K in keyof T]: T[K] };
+
+/** The move stick's output; pass `out` to have it written over instead of a new object made */
+export function moveStickOutput(
+    reading: StickReading,
+    deadZone: number = STICK_LIMITS.moveDeadZone,
+    out: Mutable<MoveOutput> = { moving: false, angle: 0, magnitude: 0 }
+): MoveOutput {
     const magnitude = pastDeadZone(reading.fraction, deadZone);
-    return { moving: magnitude > 0, angle: reading.angle, magnitude };
+    out.moving = magnitude > 0;
+    out.angle = reading.angle;
+    out.magnitude = magnitude;
+    return out;
 }
 
 export interface AimOutput {
@@ -122,18 +153,19 @@ export interface AimOutput {
     readonly strength: number
 }
 
+/** The aim stick's output; pass `out` to have it written over instead of a new object made */
 export function aimStickOutput(
     reading: StickReading,
     fireDistance: number,
-    deadZone: number = STICK_LIMITS.aimDeadZone
+    deadZone: number = STICK_LIMITS.aimDeadZone,
+    out: Mutable<AimOutput> = { turning: false, angle: 0, pastRing: false, strength: 0 }
 ): AimOutput {
     const strength = pastDeadZone(reading.fraction, deadZone);
-    return {
-        turning: strength > 0,
-        angle: reading.angle,
-        pastRing: reading.fraction >= fireDistance,
-        strength
-    };
+    out.turning = strength > 0;
+    out.angle = reading.angle;
+    out.pastRing = reading.fraction >= fireDistance;
+    out.strength = strength;
+    return out;
 }
 
 /**
@@ -161,6 +193,8 @@ export interface FireRelease {
  * call `release` when the finger lifts or `cancel` when the system takes the touch away.
  */
 export class AimFire {
+    /** Returned by `update` and written over by the next call (a touch move allocates nothing) */
+    private readonly _step: Mutable<FireStep> = { attacking: false };
     private _cooking = false;
     private _lastAngle = 0;
     private _lastFraction = 0;
@@ -175,18 +209,23 @@ export class AimFire {
             this._turned = true;
         }
 
+        const step = this._step;
         switch (mode) {
             case "ring":
                 this._cooking = false;
-                return { attacking: output.pastRing };
+                step.attacking = output.pastRing;
+                break;
             case "release":
                 this._cooking = false;
-                return { attacking: false };
+                step.attacking = false;
+                break;
             case "throwable":
                 // once the cook has started it cannot be stopped without throwing
                 if (output.pastRing) this._cooking = true;
-                return { attacking: this._cooking };
+                step.attacking = this._cooking;
+                break;
         }
+        return step;
     }
 
     release(mode: FireMode, fireDistance: number): FireRelease {
@@ -263,6 +302,15 @@ export function sideOfTouch(x: number, viewportWidth: number): StickSide {
 /** The left stick moves and the right one aims, unless the sides are swapped. */
 export function roleOfSide(side: StickSide, swap: boolean): StickRole {
     return (side === "left") !== swap ? "move" : "aim";
+}
+
+/**
+ * Diameter of the faint ring drawn at a stick's rest position: the stick's base, but never
+ * wider than the circle around the rest position that the HUD keeps free of controls, so a
+ * thumb put anywhere on the ring starts the stick instead of pressing a control.
+ */
+export function restingRingDiameter(base: number, freeRadius: number): number {
+    return Math.max(0, Math.min(base, 2 * freeRadius));
 }
 
 /** With locked sticks a stick starts only from a touch within one base diameter of its rest position. */

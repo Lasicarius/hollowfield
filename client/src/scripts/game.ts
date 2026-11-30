@@ -572,6 +572,11 @@ function translateOr(key: TranslationKeys, fallback: string): string {
     }
 }
 
+/** The DemoExpert perk's throw range multiplier (a named function: no closure per frame) */
+function demoExpertRange({ rangeMod }: { readonly rangeMod: number }): number {
+    return rangeMod;
+}
+
 export const Game = new (class Game {
     private _socket?: WebSocket;
 
@@ -1355,6 +1360,9 @@ export const Game = new (class Game {
     }
 
     private _throwMarker?: Graphics;
+    /** Built once and written over every frame: drawing the marker allocates nothing */
+    private _throwConstants?: Parameters<typeof throwLandingDistance>[1];
+    private readonly _throwOptions: { rangeMod: number, fuseMs: number | undefined } = { rangeMod: 1, fuseMs: undefined };
 
     /**
      * Touch controls: while the aim stick is held with a throwable, a marker on the ground
@@ -1381,21 +1389,19 @@ export const Game = new (class Game {
         }
 
         const rotation = InputManager.rotation;
-        const distance = throwLandingDistance(
-            def.physics,
-            {
-                ...GameConstants.projectiles,
-                tickMs: 1000 / GameConstants.tps
-            },
-            InputManager.distanceToMouse,
-            {
-                rangeMod: PerkManager.mapOrDefault(PerkIds.DemoExpert, ({ rangeMod }) => rangeMod, 1),
-                fuseMs: def.c4 ? undefined : def.fuseTime
-            }
-        );
-        const start = Vec.add(player.position, Vec.rotate(def.animation.cook.rightFist, rotation));
-        const landing = Vec.add(start, Vec.fromPolar(rotation, distance));
-        marker.position.set(landing.x * PIXI_SCALE, landing.y * PIXI_SCALE);
+        const constants = this._throwConstants ??= { ...GameConstants.projectiles, tickMs: 1000 / GameConstants.tps };
+        const options = this._throwOptions;
+        options.rangeMod = PerkManager.mapOrDefault(PerkIds.DemoExpert, demoExpertRange, 1);
+        options.fuseMs = def.c4 ? undefined : def.fuseTime;
+        const distance = throwLandingDistance(def.physics, constants, InputManager.distanceToMouse, options);
+
+        // the throw starts at the cooking hand, turned with the player (as Vec.rotate)
+        const cos = Math.cos(rotation);
+        const sin = Math.sin(rotation);
+        const hand = def.animation.cook.rightFist;
+        const x = player.position.x + hand.x * cos - hand.y * sin + cos * distance;
+        const y = player.position.y + hand.x * sin + hand.y * cos + sin * distance;
+        marker.position.set(x * PIXI_SCALE, y * PIXI_SCALE);
         marker.visible = true;
     }
 

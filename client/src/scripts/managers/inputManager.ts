@@ -490,6 +490,10 @@ class InputManagerClass {
 
     private _aimTurned = false;
 
+    /** Written over by every stick event (a touch move allocates nothing) */
+    private readonly _moveOutput = { moving: false, angle: 0, magnitude: 0 };
+    private readonly _aimOutput = { turning: false, angle: 0, pastRing: false, strength: 0 };
+
     private _onStick(event: StickEvent): void {
         const now = performance.now();
         const fireDistance = clampFireDistance(GameConsole.getBuiltInCVar("mb_fire_distance"));
@@ -499,7 +503,7 @@ class InputManagerClass {
                 this.movement.moving = false;
                 return;
             }
-            const output = moveStickOutput(event.reading);
+            const output = moveStickOutput(event.reading, undefined, this._moveOutput);
             this.movement.moving = output.moving;
             if (!output.moving) return;
             this.movementAngle = output.angle;
@@ -517,7 +521,7 @@ class InputManagerClass {
                 this._aimFire.reset();
                 return;
             case "move": {
-                const output = aimStickOutput(event.reading, fireDistance);
+                const output = aimStickOutput(event.reading, fireDistance, undefined, this._aimOutput);
                 if (output.turning) {
                     this._aimTurned = true;
                     this._setRotation(output.angle);
@@ -534,7 +538,7 @@ class InputManagerClass {
             case "cancel": {
                 // the lift's own position counts for a release shot
                 if (event.phase === "end") {
-                    const output = aimStickOutput(event.reading, fireDistance);
+                    const output = aimStickOutput(event.reading, fireDistance, undefined, this._aimOutput);
                     if (output.turning) this._setRotation(output.angle);
                     this._aimFire.update(output, event.reading.fraction, mode);
                 }
