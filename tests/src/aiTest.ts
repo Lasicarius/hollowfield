@@ -981,18 +981,29 @@ async function child(): Promise<void> {
             const d1 = dist(b.position, h.position);
             check(`an armed enemy closer than ${Tuning.bots.fleeRange} units: it backs away`, backing > 0 && d1 > d0 + 3, `${fmt(d0)} -> ${fmt(d1)} units`);
 
-            // A hit from a far armed enemy: backs away
-            teleport(h, Vec(b.position.x, b.position.y + 40 > 220 ? b.position.y - 40 : b.position.y + 40));
-            run(0.5);
+            // A hit from a far armed enemy: backs away. The enemy stands 42 units away toward the
+            // middle of the map, so the bot has room to back away from them
+            const toMiddle = Math.atan2(128 - b.position.y, 128 - b.position.x);
+            teleport(h, Vec(b.position.x + Math.cos(toMiddle) * 42, b.position.y + Math.sin(toMiddle) * 42));
+            run(0.3);
             const before = bot.task;
+            const dHit = dist(b.position, h.position);
             bot.hitBy(h, game.now);
+            // Only samples beyond fleeRange count: nearer, the distance alone makes it back away,
+            // hit or not; and the first sample fighting them must come before it gets that near
             let answered = 0;
-            for (let i = 0; i < 10; i++) {
+            let firstAt: number | undefined;
+            for (let i = 0; i < 20; i++) {
                 run(0.1);
-                if (bot.task === 2) answered++;
+                if (bot.task !== 2 || bot.enemy !== h) continue;
+                const d = dist(b.position, h.position);
+                firstAt ??= d;
+                if (d > Tuning.bots.fleeRange) answered++;
             }
-            check("hit by that far enemy: it takes notice (backs away)", before !== 2 && answered > 0,
-                `task ${before} before the hit, ${answered} samples fighting after it, ${fmt(dist(b.position, h.position))} units apart`);
+            const dEnd = dist(b.position, h.position);
+            check("hit by that far enemy: it takes notice (backs away)",
+                before !== 2 && dHit > Tuning.bots.fleeRange && firstAt !== undefined && firstAt > Tuning.bots.fleeRange && answered >= 5 && dEnd > dHit,
+                `task ${before} before the hit, first sample backing away at ${fmt(firstAt ?? NaN)} units, ${answered} samples beyond ${Tuning.bots.fleeRange} units, ${fmt(dHit)} -> ${fmt(dEnd)} units apart`);
             endGame(game);
             break;
         }
