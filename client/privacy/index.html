@@ -40,10 +40,10 @@
             <p>The game keeps two things in your browser's local storage, on your own device:</p>
             <ul>
               <li>your settings, key bindings and nickname;</li>
-              <li>the anonymous player ID. The game's server makes it up at random the first time you open the game and gives it to your browser. It is not linked to an account, an e-mail address or a name.</li>
+              <li>the anonymous player ID. The game's server makes it up at random the first time you open the game and gives it to your browser. It is not linked to an account or an e-mail address, but the match log and the server's messages (below) store it together with the nickname you chose.</li>
             </ul>
             <p>Your browser sends the ID when you open the game, when you join a match and when you open or join a party lobby. It lets the game count how many people play each day, how many come back the next day, how many matches people play per visit and how often invites are used, and it ties your match results together.</p>
-            <p><strong>To reset it</strong>, clear this site's data in your browser's settings. The next time you open the game it gets a new ID, which is not connected to the old one. Records made with the old ID are deleted when they reach 90 days.</p>
+            <p><strong>To reset it</strong>, clear this site's data in your browser's settings. The next time you open the game it gets a new ID, which is not connected to the old one. The game's own records made with the old ID are deleted when they reach 90 days.</p>
 
             <h2>What the server sees while you play</h2>
             <ul>
@@ -70,7 +70,8 @@
             <h2>How long</h2>
             <ul>
               <li>Match log files are deleted when they are 90 days old.</li>
-              <li>Events are deleted after 90 days, and so is everything stored with an anonymous ID. Only daily totals with no ID in them, such as the number of players on a day, are kept longer.</li>
+              <li>Events are deleted after 90 days. In the game's own files, everything stored with an anonymous ID is deleted after 90 days; only daily totals with no ID in them, such as the number of players on a day, are kept longer.</li>
+              <li>The copy of the server's messages in the hosting provider's log, with nicknames and anonymous IDs, is kept for as long as the provider decides.</li>
               <li>What is in your browser stays until you clear it.</li>
             </ul>
 
