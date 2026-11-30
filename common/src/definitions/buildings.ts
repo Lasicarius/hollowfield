@@ -395,16 +395,17 @@ export const ContainerTints = {
 };
 
 /**
- * Tent canvas colours, multiplied over the grey tent pictures. The keys are upstream's names, kept
- * because particle and wall ids are built from them; the colours are from the art palette
- * (docs/ART.md): faded rust, olive canvas, grey-brown, khaki and moss.
+ * Tent canvas colours. The keys are upstream's names, kept because particle and wall ids are built
+ * from them. A tint multiplies the grey tent roof (#817c73), so each value here is chosen to make
+ * the roof come out in a colour of the art palette (docs/ART.md): faded rust (#814b3a), olive
+ * canvas (#6b6a3f), grey-brown (#7d7a70), khaki (#7a7446) and light wood (#816c44).
  */
 export const TentTints = {
-    red: 0x8a4b3a,
-    green: 0x6b6a3f,
-    blue: 0x7d7a70,
-    orange: 0xb9a05c,
-    purple: 0x5f6b3a
+    red: 0xff9a81,
+    green: 0xd4da8c,
+    blue: 0xf8fbf9,
+    orange: 0xf1ee9b,
+    purple: 0xffdf97
 };
 
 const blueHouseVaultLayout = (
