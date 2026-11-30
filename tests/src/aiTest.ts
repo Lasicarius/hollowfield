@@ -2130,11 +2130,21 @@ async function child(): Promise<void> {
             run(0.1);
             quiet(() => b.piercingDamage({ amount: 5, source: other, weaponUsed: other.inventory.weapons[0] as never }));
             const afterHit = watch(other, far);
-            run(Tuning.bots.hitMemory + 0.5);
+            const enemyBefore = bot.enemy === other;
+            // Once the hit is forgotten, the bot it was fighting is dropped again at that distance,
+            // even though it is the current enemy (which the candidate search does not filter)
+            for (let i = 0; i < (Tuning.bots.hitMemory + 0.5) * 40; i++) {
+                teleport(b, O);
+                teleport(other, far);
+                run(0.025);
+            }
+            const forgotten = watch(other, far);
             const near = watch(other, Vec(O.x + 15, O.y));
             check(`in the open with a loaded gun: a bot 35 units away in plain sight is left alone, a real player there is fought`,
                 seen && farBot === 0 && farHuman > 0, `samples fighting: the bot ${farBot}, the real player ${farHuman} (line of sight ${seen})`);
             check("the far bot is fought once it has hit the looker", afterHit > 0, `${afterHit} samples fighting it`);
+            check("once the hit is forgotten, the far bot it was fighting is left alone again",
+                enemyBefore && forgotten === 0, `it was the enemy ${enemyBefore}; ${forgotten} samples still fighting it after the hit memory`);
             check("a bot 15 units away is fought", near > 0, `${near} samples fighting it`);
             endGame(game);
             break;
