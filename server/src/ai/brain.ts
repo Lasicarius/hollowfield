@@ -507,6 +507,8 @@ export class AiPlugin extends GamePlugin {
         // Bots, one at a time, until the match is full or closed to joins (and only while
         // a real player is there to play with them)
         if (this.populate.bots && game.allowJoin && game.realPlayerCount > 0 && now >= this._nextFill && spawns > 0) {
+            // Set first: a spawn that throws is then retried at the next interval, not every tick
+            this._nextFill = now + Tuning.match.botFillInterval * 1000;
             if (game.realPlayerCount + this._botsAdded < Tuning.match.targetParticipants) {
                 const bot = spawnBot(game, this._botName());
                 // A bot the game refused does not count: the next try fills its place
@@ -516,7 +518,6 @@ export class AiPlugin extends GamePlugin {
                 }
                 spawns--;
             }
-            this._nextFill = now + Tuning.match.botFillInterval * 1000;
         }
 
         // Zombies walking in from the edge once the match is under way
