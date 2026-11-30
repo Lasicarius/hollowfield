@@ -1,0 +1,1403 @@
+@use "../../palette.scss";
+
+// The entry screens on phones and tablets: the menu, the party lobby and the end of a match.
+//
+// Designed for a phone held sideways at 844 x 390 and kept whole from 270 px of height (a
+// phone browser with its bars) up to a tablet, and upright from 360 x 640. Everything sits
+// inside the safe area through the `--inset-*` variables of touch.scss.
+//
+// Landscape:  name ............................... news rules settings language about
+//             character                     server message
+//             (tap: loadout)                nickname
+//             [Loadout]                     PLAY
+//                                           Play with friends
+//                                           region line
+//             tip .............................................................. build
+//
+// Every rule for touch devices sits under `(any-pointer: coarse)` and `html.touch-device`, as
+// in touch.scss. The few rules outside it keep the new elements off the desktop menu and
+// make its two repairs (the footer and the line of tips).
+
+$tap: 44px;
+$gap: 8px;
+$bar: 44px;
+$column: 360px;
+$line: 20px; // the bottom line: a tip on the left, the build on the right
+$ink: palette.$dark;
+$light: palette.$light;
+$panel: rgba(28, 26, 23, 0.86);
+$chip: rgba(28, 26, 23, 0.72);
+$edge: rgba(228, 220, 199, 0.2);
+$short: "(orientation: landscape) and (max-height: 340px)";
+$tall: "(orientation: landscape) and (min-height: 380px)";
+
+// ---- Desktop: the new elements stay out of the way; two repairs ----
+
+#menu-backdrop,
+#menu-tip,
+.menu-icon,
+#menu-bar-community {
+    display: none;
+}
+
+// On a desktop only the language selector of the top row shows, placed as before
+#menu-bar {
+    display: contents;
+}
+
+// The build line and the links share the bottom edge; in windows of about 500 to 700 px the
+// two collided. There the build line goes on its own line above the links.
+@media screen and (min-width: 501px) and (max-width: 760px) and (min-height: 501px) {
+    #splash-version {
+        bottom: calc(0.5rem + 26px);
+    }
+}
+
+// The line of tips scrolls along the top edge; where the game's name moves up to the top
+// (narrow or short windows) the two crossed, so the line gives way there
+@media screen and (max-width: 800px), screen and (max-height: 500px) {
+    .marquee-container {
+        display: none;
+    }
+}
+
+// ---- Phones and tablets ----
+
+@keyframes menu-drift {
+    from {
+        transform: translate3d(-2.5%, -2%, 0) scale(1.08);
+    }
+
+    to {
+        transform: translate3d(2.5%, 2%, 0) scale(1.08);
+    }
+}
+
+@keyframes menu-arrive {
+    from {
+        opacity: 0;
+        transform: translate3d(0, 6px, 0);
+    }
+
+    to {
+        opacity: 1;
+        transform: none;
+    }
+}
+
+@mixin chip-button {
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    width: $tap;
+    min-width: $tap;
+    height: $tap;
+    min-height: $tap;
+    margin: 0;
+    padding: 0;
+    border: 2px solid $edge;
+    border-radius: 50%;
+    background: $chip;
+    color: $light;
+    font-size: 18px;
+    line-height: 1;
+    text-shadow: none;
+    filter: none;
+    box-shadow: none;
+    cursor: pointer;
+    -webkit-tap-highlight-color: transparent;
+}
+
+@media (any-pointer: coarse) {
+    // The whole screen is the menu: nothing scrolls, nothing is boxed
+    html.touch-device #splash-ui {
+        position: fixed;
+        inset: 0;
+        width: auto;
+        height: auto;
+        padding: 0;
+        overflow: hidden;
+        // under the picture, and what shows before it arrives: the veil's own colour,
+        // so the loading screen's black never meets the olive of the page
+        background-color: #17150f !important;
+        background-image: none !important;
+        color: $light;
+        -webkit-touch-callout: none;
+        -webkit-user-select: none;
+        user-select: none;
+    }
+
+    // ---- Background: one picture, a dark veil, a very slow drift ----
+
+    html.touch-device #menu-backdrop {
+        display: block;
+        position: absolute;
+        inset: 0;
+        z-index: 0;
+        background-color: #17150f;
+        background-position: center;
+        background-size: cover;
+        background-repeat: no-repeat;
+        opacity: 0;
+        transition: opacity 400ms ease-out;
+        pointer-events: none;
+        will-change: transform;
+        animation: menu-drift 48s ease-in-out infinite alternate;
+
+        &.ready {
+            opacity: 1;
+        }
+
+        // the veil, so that light text reads on any part of the picture
+        &::after {
+            content: "";
+            position: absolute;
+            inset: 0;
+            background: rgba(20, 18, 13, 0.62);
+        }
+    }
+
+    // still while the page is away and for players who ask for less motion
+    html.touch-device.menu-still #menu-backdrop {
+        animation-play-state: paused;
+    }
+
+    @media (prefers-reduced-motion: reduce) {
+        html.touch-device #menu-backdrop {
+            animation: none;
+            transform: scale(1.08);
+        }
+    }
+
+    // Behind the party lobby the menu is dimmed by a layer, not by a filter over the
+    // moving picture
+    html.touch-device #splash-ui.lobby-open {
+        filter: none !important;
+
+        &::after {
+            content: "";
+            position: absolute;
+            inset: 0;
+            z-index: 50;
+            background: rgba(0, 0, 0, 0.45);
+        }
+    }
+
+    // ---- Top row: the name on the left, round buttons on the right ----
+
+    html.touch-device #splash-logo {
+        position: absolute;
+        z-index: 2;
+        top: var(--inset-top);
+        left: var(--inset-left);
+        display: flex;
+        align-items: center;
+        width: auto;
+        min-width: 0;
+        max-width: none;
+        height: $bar;
+        margin: 0;
+
+        .brand-wordmark {
+            font-size: 32px;
+            letter-spacing: 0.05em;
+            text-align: left;
+        }
+    }
+
+    html.touch-device #menu-bar {
+        position: absolute;
+        z-index: 3;
+        top: var(--inset-top);
+        right: var(--inset-right);
+        display: flex;
+        align-items: center;
+        gap: $gap;
+        height: $bar;
+    }
+
+    html.touch-device .menu-icon,
+    html.touch-device #menu-bar-community a {
+        @include chip-button;
+    }
+
+    html.touch-device #menu-bar-community {
+        display: contents;
+    }
+
+    html.touch-device #menu-bar .menu-icon[aria-expanded="true"] {
+        border-color: palette.$orange;
+    }
+
+    // the language selector: the globe alone, as round as its neighbours
+    html.touch-device #language-dropdown {
+        position: relative;
+        top: auto;
+        right: auto !important;
+        transform: none;
+
+        #btn-language {
+            @include chip-button;
+            position: relative;
+
+            txt,
+            .fa-caret-down {
+                display: none;
+            }
+        }
+
+        .dropdown-content {
+            top: calc(100% + 6px);
+            right: 0;
+            left: auto;
+            width: 240px;
+            height: auto;
+            max-height: calc(100vh - var(--inset-top) - var(--inset-bottom) - #{$bar} - 12px);
+            max-height: calc(100dvh - var(--inset-top) - var(--inset-bottom) - #{$bar} - 12px);
+            overflow-y: auto;
+            border-radius: 12px;
+            background: palette.$bg;
+            box-shadow: 0 8px 24px rgba(0, 0, 0, 0.5);
+
+            a {
+                min-height: $tap;
+                align-items: center;
+                justify-content: center;
+            }
+        }
+    }
+
+    // ---- The two halves under the top row ----
+
+    html.touch-device #splash-modals {
+        position: absolute;
+        z-index: 1;
+        top: calc(var(--inset-top) + #{$bar} + #{$gap});
+        bottom: calc(var(--inset-bottom) + #{$line} + 4px);
+        left: var(--inset-left);
+        right: var(--inset-right);
+        display: flex;
+        flex-direction: row;
+        align-items: center;
+        justify-content: space-between;
+        gap: 16px;
+        width: auto;
+        max-height: none;
+        margin: 0;
+        padding: 0;
+        font-size: 16px;
+    }
+
+    html.touch-device #splash-modals > * {
+        margin: 0;
+    }
+
+    // Left half: the character, standing on its shadow, and Loadout under it
+    html.touch-device #splash-modals #splash-customize {
+        order: 0;
+        flex: 1 1 auto;
+        align-self: stretch;
+        display: flex;
+        flex-direction: column;
+        align-items: center;
+        justify-content: center;
+        gap: 10px;
+        width: auto !important;
+        height: auto !important;
+        min-width: 0;
+        max-width: none;
+        margin: 0;
+        padding: 0;
+        border-radius: 0;
+        background: none;
+        text-shadow: none;
+        color: $light;
+
+        // the row of Loadout and Settings: Settings is in the top row
+        > div:last-child {
+            width: auto;
+            flex-direction: row !important;
+            gap: $gap !important;
+        }
+
+        #btn-settings {
+            display: none;
+        }
+    }
+
+    // 153 x 147 at zoom 1: zoom (not a transform) so the box takes the room it is drawn in
+    html.touch-device #splash-modals #skin-container {
+        zoom: 1;
+        transform: none !important;
+        cursor: pointer;
+        -webkit-tap-highlight-color: transparent;
+
+        // a soft shadow under the body
+        &::before {
+            content: "";
+            position: absolute;
+            left: 50%;
+            top: 108px;
+            width: 150px;
+            height: 48px;
+            margin-left: -75px;
+            border-radius: 50%;
+            background: rgba(0, 0, 0, 0.5);
+            box-shadow: 0 0 18px 10px rgba(0, 0, 0, 0.35);
+        }
+
+        > div {
+            z-index: 1;
+        }
+
+        &.pressed {
+            scale: 0.96;
+        }
+    }
+
+    @media #{$tall} {
+        html.touch-device #splash-modals #skin-container {
+            zoom: 1.22; // 180 px
+        }
+    }
+
+    @media #{$short} {
+        html.touch-device #splash-modals #skin-container {
+            zoom: 0.72; // 106 px
+        }
+    }
+
+    html.touch-device #splash-modals #btn-customize {
+        display: flex;
+        align-items: center;
+        justify-content: center;
+        gap: 8px;
+        height: $tap;
+        min-height: $tap;
+        min-width: 150px;
+        padding: 0 18px;
+        border: 2px solid $edge;
+        border-radius: 22px;
+        background: $chip;
+        box-shadow: none;
+        filter: none;
+        font-size: 16px;
+        font-weight: 600;
+    }
+
+    // Right half: one column against the right inset, in the middle of the height
+    html.touch-device #splash-modals #splash-center {
+        order: 1;
+        flex: 0 0 auto;
+        display: flex;
+        flex-direction: column;
+        justify-content: center;
+        gap: $gap;
+        width: min(#{$column}, 50%);
+        max-width: $column;
+        max-height: 100%;
+    }
+
+    // Not on this screen on a phone: the scrolling tips, the rotate box, the social box
+    // (their buttons are in the top row), the rules button (also in the top row)
+    html.touch-device {
+        .marquee-container,
+        #splash-rotate-message,
+        #splash-socials,
+        #splash-options #btn-rules,
+        #splash-options #next-switch-messages {
+            display: none !important;
+        }
+    }
+
+    // a message from the server: one compact note above the name field
+    html.touch-device #splash-modals #splash-server-message {
+        width: auto;
+        max-width: none;
+        margin: 0;
+        padding: 8px 12px;
+        border-left: 3px solid palette.$yellow;
+        border-radius: 10px;
+        background: $panel;
+        font-size: 14px;
+        line-height: 1.3;
+        text-align: left;
+        text-shadow: none;
+
+        span {
+            color: $light;
+        }
+    }
+
+    html.touch-device #splash-modals #splash-options {
+        width: auto;
+        max-width: none;
+        min-height: 0;
+        margin: 0;
+        padding: 0;
+        border-radius: 0;
+        background: none;
+        text-shadow: none;
+        display: block;
+
+        #splash-options-wrapper {
+            display: flex;
+            flex-direction: column;
+            gap: $gap;
+        }
+
+        // the decoy for password managers takes no room
+        input[type="password"] {
+            position: absolute;
+        }
+
+        #username-input {
+            height: $tap;
+            min-height: $tap;
+            margin: 0;
+            border: 2px solid transparent;
+            border-radius: 12px;
+            background: rgba(228, 220, 199, 0.94);
+            color: $ink;
+            filter: none;
+            // 16 px or more: Safari zooms into a smaller field when it gets focus
+            font-size: 16px;
+
+            &::placeholder {
+                font-size: 16px;
+                color: rgba(28, 26, 23, 0.55);
+            }
+
+            &:focus {
+                border-color: palette.$orange;
+                box-shadow: none;
+            }
+        }
+
+        .btn {
+            width: 100%;
+            margin: 0;
+            filter: none;
+
+            span {
+                font-size: inherit;
+            }
+        }
+
+        // the one button in the accent colour
+        #btn-play-solo {
+            height: 64px;
+            min-height: 64px;
+            border-radius: 14px;
+            border-bottom: none;
+            background: palette.$primary;
+            box-shadow: inset 0 -4px palette.$orange_bg, 0 6px 18px rgba(0, 0, 0, 0.35);
+            font-size: 24px;
+            font-weight: 800;
+            letter-spacing: 0.06em;
+            text-transform: uppercase;
+        }
+
+        #btn-play-friends {
+            height: 48px;
+            min-height: 48px;
+            border: 2px solid $edge;
+            border-radius: 14px;
+            background: $chip;
+            box-shadow: none;
+            font-size: 17px;
+            font-weight: 600;
+        }
+
+        #region-line {
+            margin: 0;
+        }
+
+        #region-line-btn {
+            min-height: $tap;
+            border-radius: 12px;
+            border-color: $edge;
+            background: $chip;
+            text-shadow: none;
+        }
+
+        // Finding a match: the column dims under the spinner instead of blurring
+        &.loading #splash-options-wrapper {
+            filter: none;
+            opacity: 0.35;
+        }
+
+        #loader-container {
+            .loader {
+                width: 52px;
+                height: 52px;
+            }
+
+            #loader-text {
+                font-size: 16px;
+            }
+        }
+    }
+
+    @media #{$short} {
+        html.touch-device #splash-modals #splash-options {
+            #splash-options-wrapper {
+                gap: 6px;
+            }
+
+            #btn-play-solo {
+                height: 52px;
+                min-height: 52px;
+                font-size: 22px;
+            }
+
+            #btn-play-friends {
+                height: $tap;
+                min-height: $tap;
+            }
+        }
+
+        html.touch-device #splash-modals #splash-center {
+            gap: 6px;
+        }
+
+        // the message goes into the free middle of the top row
+        html.touch-device #splash-modals #splash-server-message {
+            position: fixed;
+            z-index: 4;
+            top: var(--inset-top);
+            left: 0;
+            right: 0;
+            width: fit-content;
+            max-width: calc(100% - 560px);
+            min-height: $bar;
+            margin: 0 auto;
+            padding: 4px 10px;
+            display: flex;
+            align-items: center;
+            font-size: 13px;
+        }
+
+        html.touch-device #splash-logo .brand-wordmark {
+            font-size: 28px;
+        }
+    }
+
+    // a press shows on every button of these screens
+    html.touch-device #splash-ui,
+    html.touch-device #create-team-menu,
+    html.touch-device #game-over-overlay {
+        .btn,
+        .menu-icon {
+            transition: scale 60ms ease-out, background-color 60ms ease-out;
+        }
+
+        .pressed {
+            scale: 0.95;
+        }
+
+        .btn.pressed,
+        .menu-icon.pressed {
+            background-color: rgba(228, 220, 199, 0.22);
+        }
+
+        #btn-play-solo.pressed,
+        #btn-play-again.pressed,
+        #btn-start-game.pressed {
+            background-color: palette.$orange_bg;
+        }
+    }
+
+    // ---- Bottom line: a tip on the left, the build on the right (browser only) ----
+
+    html.touch-device #menu-tip {
+        display: block;
+        position: absolute;
+        z-index: 1;
+        left: var(--inset-left);
+        bottom: var(--inset-bottom);
+        max-width: calc(100% - var(--inset-left) - var(--inset-right) - 230px);
+        height: $line;
+        margin: 0;
+        overflow: hidden;
+        color: rgba(228, 220, 199, 0.72);
+        font-size: 13px;
+        line-height: $line;
+        white-space: nowrap;
+        text-overflow: ellipsis;
+        transition: opacity 300ms ease;
+
+        &.changing {
+            opacity: 0;
+        }
+    }
+
+    @media #{$short} {
+        html.touch-device #menu-tip {
+            display: none;
+        }
+
+        html.touch-device #splash-modals {
+            top: calc(var(--inset-top) + #{$bar} + 4px);
+            bottom: calc(var(--inset-bottom) + 12px);
+        }
+    }
+
+    // the build line: very small, in the corner
+    html.touch-device #splash-version {
+        position: absolute;
+        z-index: 1;
+        top: auto;
+        left: auto;
+        right: var(--inset-right);
+        bottom: var(--inset-bottom);
+        display: block;
+        width: auto;
+        max-width: 50%;
+        margin: 0;
+        padding: 0;
+        border-radius: 0;
+        background: none;
+        filter: none;
+        box-shadow: none;
+        color: rgba(228, 220, 199, 0.5);
+        font-size: 10px;
+        line-height: 12px;
+        text-shadow: none;
+        white-space: nowrap;
+        overflow: hidden;
+        text-overflow: ellipsis;
+    }
+
+    // The links (credits, privacy, terms, source) open from the About button of the top
+    // row, as a small list under it
+    html.touch-device #splash-partners {
+        display: none;
+    }
+
+    html.touch-device #splash-ui.about-open #splash-partners {
+        position: absolute;
+        z-index: 5;
+        top: calc(var(--inset-top) + #{$bar} + 6px);
+        right: var(--inset-right);
+        bottom: auto;
+        left: auto;
+        display: flex;
+        flex-direction: column;
+        align-items: stretch;
+        gap: 0;
+        width: auto;
+        min-width: 180px;
+        max-width: none;
+        margin: 0;
+        padding: 6px;
+        border-radius: 12px;
+        background: palette.$bg;
+        box-shadow: 0 8px 24px rgba(0, 0, 0, 0.5);
+        filter: none;
+        // the separators between the links are bare text: no size, no room
+        font-size: 0;
+        text-shadow: none;
+
+        a {
+            display: flex;
+            align-items: center;
+            min-height: $tap;
+            padding: 0 14px;
+            border-radius: 8px;
+            color: $light;
+            font-size: 15px;
+            text-decoration: none;
+        }
+    }
+
+    // ---- News: a panel over the menu ----
+
+    // the panel is inside the halves' layer, which then goes above the top row
+    html.touch-device #splash-ui.news-open #splash-modals {
+        z-index: 10;
+    }
+
+    html.touch-device #splash-modals #splash-news {
+        display: none;
+    }
+
+    html.touch-device #splash-ui.news-open #splash-modals #splash-news {
+        position: fixed;
+        z-index: 60;
+        top: var(--inset-top);
+        bottom: var(--inset-bottom);
+        left: 0;
+        right: 0;
+        display: flex;
+        flex-direction: column;
+        width: min(560px, calc(100% - var(--inset-left) - var(--inset-right)));
+        max-width: none;
+        height: auto;
+        margin: 0 auto;
+        padding: 6px 6px 6px 16px;
+        border-radius: 16px;
+        background: palette.$bg;
+        // the rest of the screen dims around the panel
+        box-shadow: 0 0 0 100vmax rgba(0, 0, 0, 0.55);
+        text-shadow: none;
+
+        h2 {
+            display: flex;
+            align-items: center;
+            min-height: $tap;
+            margin: 0 52px 4px 0;
+            font-size: 18px;
+
+            a {
+                display: flex;
+                align-items: center;
+                gap: 8px;
+                min-height: $tap;
+            }
+        }
+
+        > #news-posts {
+            flex: 1 1 auto;
+            height: auto;
+            min-height: 0;
+            padding-right: 10px;
+            overflow-y: auto;
+            overscroll-behavior: contain;
+            -webkit-overflow-scrolling: touch;
+        }
+
+        #btn-news-close {
+            display: flex;
+            position: absolute;
+            top: 6px;
+            right: 6px;
+        }
+    }
+
+    // ---- Upright (in a browser): one column ----
+
+    @media (orientation: portrait) {
+        html.touch-device #splash-logo {
+            top: calc(var(--inset-top) + #{$bar} + 10px);
+            left: 0;
+            right: 0;
+            justify-content: center;
+            height: 36px;
+
+            .brand-wordmark {
+                font-size: 28px;
+                text-align: center;
+            }
+        }
+
+        html.touch-device #splash-modals {
+            top: calc(var(--inset-top) + #{$bar} + 54px);
+            bottom: calc(var(--inset-bottom) + 34px);
+            flex-direction: column;
+            justify-content: center;
+            gap: 14px;
+        }
+
+        html.touch-device #splash-modals #splash-customize {
+            flex: 0 0 auto;
+            align-self: center;
+
+            // a tap on the character opens the loadout
+            > div:last-child {
+                display: none !important;
+            }
+        }
+
+        html.touch-device #splash-modals #skin-container {
+            zoom: 0.82; // 120 px
+        }
+
+        html.touch-device #splash-modals #splash-center {
+            width: 100%;
+            margin: 0 auto;
+        }
+
+        html.touch-device #menu-tip {
+            left: var(--inset-left);
+            right: var(--inset-right);
+            bottom: calc(var(--inset-bottom) + 14px);
+            max-width: none;
+            text-align: center;
+        }
+
+        html.touch-device #splash-version {
+            left: var(--inset-left);
+            right: var(--inset-right);
+            max-width: none;
+            text-align: center;
+        }
+    }
+
+    // ---- Arrival: the parts come in once when the loading screen fades ----
+
+    html.touch-device #splash-ui.menu-arrive {
+        #splash-logo,
+        #menu-bar,
+        #splash-customize,
+        #splash-server-message,
+        #splash-options,
+        #menu-tip,
+        #splash-version {
+            animation: menu-arrive 200ms cubic-bezier(0.2, 0.8, 0.2, 1) both;
+        }
+
+        #menu-bar { animation-delay: 40ms; }
+        #splash-customize { animation-delay: 80ms; }
+        #splash-server-message { animation-delay: 120ms; }
+        #splash-options { animation-delay: 160ms; }
+        #menu-tip { animation-delay: 200ms; }
+        #splash-version { animation-delay: 240ms; }
+    }
+
+    @media (prefers-reduced-motion: reduce) {
+        html.touch-device #splash-ui.menu-arrive * {
+            animation: none !important;
+        }
+    }
+
+    // ---- No blur filters on a phone: they are slow ----
+
+    html.touch-device .blur {
+        #splash-news,
+        #splash-options,
+        #splash-customize,
+        #splash-server-message,
+        #splash-rotate-message,
+        #splash-socials,
+        #splash-hw-acceleration-warning,
+        #splash-backlinks,
+        .featured-container,
+        .create-team-server-list-item {
+            -webkit-backdrop-filter: none;
+            backdrop-filter: none;
+        }
+    }
+
+    html.touch-device #splash-modals #splash-options .locked {
+        filter: brightness(70%);
+    }
+
+    // ---- The party lobby: a centred card ----
+
+    html.touch-device #create-team-menu {
+        width: min(600px, calc(100vw - var(--inset-left) - var(--inset-right) - 16px));
+        max-height: calc(100vh - var(--inset-top) - var(--inset-bottom));
+        max-height: calc(100dvh - var(--inset-top) - var(--inset-bottom));
+        border-radius: 16px !important;
+        background: palette.$bg;
+        box-shadow: 0 10px 32px rgba(0, 0, 0, 0.6);
+        flex-direction: column;
+
+        .dialog-header {
+            flex: none;
+            height: $bar;
+
+            h3 {
+                margin: 0 0 0 16px;
+                font-size: 18px;
+            }
+
+            .dialog-close-btn {
+                display: flex;
+                align-items: center;
+                justify-content: center;
+                width: $tap;
+                height: $tap;
+                margin-right: 4px;
+                font-size: 20px;
+                line-height: 1;
+            }
+        }
+
+        #create-team-container {
+            gap: 10px;
+            padding: 4px 16px 16px;
+
+            // members: round portraits with their names, up to four in a row
+            #create-team-players {
+                flex-wrap: nowrap;
+                justify-content: center;
+                gap: 10px;
+
+                .create-team-player-container {
+                    flex: 0 1 112px;
+                    min-width: 0;
+                    width: auto;
+                    height: auto;
+                    padding: 0;
+                    background: none;
+                    border-radius: 0;
+                    justify-content: flex-start;
+                    gap: 4px;
+
+                    .skin {
+                        zoom: 0.62;
+                        width: 102px;
+                        height: 102px;
+                        margin: 0;
+                        transform: none;
+                        border: 3px solid $edge;
+                        border-radius: 50%;
+                        background: rgba(228, 220, 199, 0.08);
+                        box-sizing: border-box;
+                    }
+
+                    .fa-crown {
+                        top: -4px;
+                        right: calc(50% - 42px);
+                        font-size: 16px;
+                        color: palette.$yellow;
+                    }
+
+                    .create-team-kick {
+                        top: -10px;
+                        right: -6px;
+                        font-size: 16px;
+                    }
+
+                    .create-team-player-name-container {
+                        margin: 0;
+
+                        .create-team-player-name {
+                            font-size: 14px;
+                        }
+
+                        .create-team-player-badge {
+                            height: 16px;
+                        }
+                    }
+
+                    // "Loading" or "Reconnecting" across the bottom of the portrait
+                    .create-team-player-state {
+                        top: 50px !important;
+                        transform: translateX(-50%) !important;
+                        font-size: 11px !important;
+                    }
+                }
+            }
+
+            #create-team-url {
+                flex-wrap: nowrap;
+
+                #create-team-url-field {
+                    flex: 1 1 auto;
+                    height: $tap;
+                    margin: 0;
+                    border: none;
+                    border-radius: 12px 0 0 12px;
+                    box-shadow: none;
+                    font-size: 14px;
+                }
+
+                #btn-copy-team-url,
+                #btn-share-team-url {
+                    flex: none;
+                    height: $tap;
+                    margin: 0;
+                    padding: 0 14px;
+                    border-radius: 0;
+                    background: $chip;
+                    border-left: 1px solid $edge;
+                    box-shadow: none;
+                    filter: none;
+                    font-size: 15px;
+                }
+
+                #btn-copy-team-url:last-child,
+                #btn-share-team-url {
+                    border-radius: 0 12px 12px 0;
+                }
+            }
+
+            #create-team-options {
+                min-height: $tap;
+
+                #create-team-waiting {
+                    padding: 0;
+                    font-size: 15px;
+                }
+
+                #btn-start-game {
+                    height: 48px;
+                    border-radius: 14px;
+                    box-shadow: inset 0 -4px palette.$orange_bg;
+                    filter: none;
+                    font-size: 18px;
+                    font-weight: 700;
+                }
+            }
+        }
+
+        #create-team-status {
+            font-size: 14px;
+            line-height: 1.3;
+            text-shadow: none;
+        }
+    }
+
+    // a phone on its side in a browser: the link and Start share one row
+    @media #{$short} {
+        html.touch-device #create-team-menu #create-team-container {
+            display: grid;
+            grid-template-columns: minmax(0, 1fr) minmax(0, 200px);
+            grid-template-areas:
+                "players players"
+                "status status"
+                "url options";
+            gap: 8px;
+            padding: 0 12px 12px;
+
+            #create-team-players { grid-area: players; }
+            #create-team-status { grid-area: status; }
+            #create-team-url { grid-area: url; }
+            #create-team-options { grid-area: options; }
+
+            #create-team-players .create-team-player-container .skin {
+                zoom: 0.55;
+            }
+
+            #create-team-players .create-team-player-container .create-team-player-state {
+                top: 44px !important;
+            }
+
+            #create-team-options #btn-start-game {
+                height: $tap;
+                max-width: none;
+            }
+        }
+    }
+
+    @media (orientation: portrait) {
+        html.touch-device #create-team-menu #create-team-container {
+            #create-team-players .create-team-player-container .skin {
+                zoom: 0.55;
+            }
+
+            #create-team-players .create-team-player-container .create-team-player-state {
+                top: 44px !important;
+            }
+
+            #create-team-url {
+                flex-wrap: wrap;
+
+                #create-team-url-field {
+                    flex-basis: 100%;
+                    margin-bottom: 6px;
+                    border-radius: 12px;
+                }
+
+                #btn-copy-team-url,
+                #btn-share-team-url {
+                    flex: 1 1 0;
+                    border-left: none;
+                    border-radius: 12px;
+                }
+
+                #btn-share-team-url {
+                    margin-left: 6px;
+                }
+            }
+        }
+    }
+
+    // ---- The end of a match ----
+    //
+    // The end screen lives in the phone HUD's box, which is scaled with the screen height;
+    // it is drawn back at the screen's own scale so its text and buttons keep their size.
+
+    html.touch-device #game-over-overlay {
+        width: calc(100% * var(--hud-scale, 1));
+        height: calc(100% * var(--hud-scale, 1));
+        transform: scale(calc(1 / var(--hud-scale, 1)));
+        transform-origin: 0 0;
+        justify-content: center;
+        align-items: center;
+        gap: 8px;
+        padding: 8px;
+        box-sizing: border-box;
+        overflow: hidden;
+        background: rgba(20, 18, 13, 0.74);
+        text-shadow: none;
+
+        #chicken-dinner {
+            flex: none;
+            width: auto;
+            height: 40px;
+            filter: none;
+        }
+
+        #game-over-text {
+            margin: 0;
+            font-size: 26px;
+            line-height: 1.15;
+        }
+
+        #game-over-rank-and-team-kills-holder {
+            gap: 16px;
+
+            #game-over-rank-container,
+            #game-over-team-kills-container {
+                display: flex;
+                align-items: baseline;
+                gap: 8px;
+                margin: 0;
+                padding: 0;
+                border: none;
+                font-size: 15px;
+                font-weight: 600;
+                color: rgba(228, 220, 199, 0.8);
+
+                #game-over-rank {
+                    margin: 0;
+                    color: $light;
+                    font-size: 44px;
+                    font-weight: 800;
+                    line-height: 1;
+
+                    &.won {
+                        color: palette.$orange;
+                    }
+                }
+            }
+        }
+
+        // the buttons: one row, Play again in the accent colour
+        #game-over-buttons-holder {
+            display: flex;
+            flex-wrap: nowrap;
+            justify-content: center;
+            gap: $gap;
+            width: 100%;
+            max-width: 680px;
+            margin: 4px 0 0;
+            transform: none;
+            bottom: auto;
+
+            .game-over-buttons-row {
+                display: contents;
+            }
+
+            .btn {
+                flex: 1 1 0;
+                width: auto;
+                min-width: 0;
+                height: $tap;
+                min-height: $tap;
+                margin: 0;
+                padding: 0 10px;
+                border-radius: 12px;
+                filter: none;
+                font-size: 16px;
+                font-weight: 600;
+                white-space: nowrap;
+            }
+
+            #btn-play-friends-end,
+            #btn-spectate,
+            #btn-menu {
+                border: 2px solid $edge;
+                background: $chip;
+                box-shadow: none;
+            }
+
+            #btn-play-friends-end {
+                min-width: 0;
+                gap: 6px;
+            }
+
+            #btn-play-again {
+                flex-grow: 1.3;
+                border: none;
+                background: palette.$primary;
+                box-shadow: inset 0 -3px palette.$orange_bg;
+                font-weight: 800;
+            }
+        }
+
+        #game-over-notice {
+            margin: 0;
+            font-size: 14px;
+        }
+    }
+
+    // the figures: one row of equal tiles; in a party, one card per member, all as tall
+    html.touch-device #player-game-over-cards {
+        zoom: 1;
+        transform: none;
+        bottom: auto;
+        display: flex;
+        flex-wrap: nowrap;
+        align-items: stretch;
+        justify-content: center;
+        gap: $gap;
+        width: 100%;
+        max-width: 680px;
+        padding: 0;
+
+        .go-card {
+            flex: 1 1 0;
+            min-width: 0;
+            width: auto;
+            max-width: none;
+            margin: 0;
+            padding: 0;
+            background: none;
+            border-radius: 0;
+            font-size: 14px;
+        }
+
+        .go-name {
+            display: flex;
+            align-items: center;
+            justify-content: center;
+            gap: 4px;
+            margin: 0 0 4px;
+            overflow: hidden;
+            font-size: 15px;
+            font-weight: 700;
+            white-space: nowrap;
+
+            span {
+                overflow: hidden;
+                text-overflow: ellipsis;
+            }
+
+            img {
+                flex: none;
+                width: 18px;
+                height: 18px;
+            }
+        }
+
+        .go-tiles {
+            display: flex;
+            gap: 6px;
+        }
+
+        .go-tile {
+            flex: 1 1 0;
+            min-width: 0;
+            display: flex;
+            flex-direction: column;
+            align-items: center;
+            justify-content: center;
+            gap: 2px;
+            padding: 8px 4px;
+            border-radius: 12px;
+            background: rgba(228, 220, 199, 0.1);
+
+            b {
+                font-size: 22px;
+                line-height: 1.1;
+                font-variant-numeric: tabular-nums;
+            }
+
+            span {
+                max-width: 100%;
+                overflow: hidden;
+                text-overflow: ellipsis;
+                white-space: nowrap;
+                font-size: 12px;
+                color: rgba(228, 220, 199, 0.75);
+            }
+        }
+
+        // a party: compact cards, the figures as short lines
+        &.party .go-card {
+            display: flex;
+            flex-direction: column;
+            padding: 8px 10px;
+            border-radius: 12px;
+            background: rgba(228, 220, 199, 0.1);
+        }
+
+        &.party .go-tiles {
+            flex-direction: column;
+            gap: 1px;
+        }
+
+        &.party .go-tile {
+            flex: none;
+            flex-direction: row-reverse;
+            justify-content: space-between;
+            padding: 0;
+            border-radius: 0;
+            background: none;
+
+            b {
+                font-size: 14px;
+            }
+
+            span {
+                font-size: 12px;
+            }
+        }
+    }
+
+    @media #{$short} {
+        html.touch-device #game-over-overlay {
+            gap: 6px;
+
+            #chicken-dinner {
+                display: none !important;
+            }
+
+            #game-over-text {
+                font-size: 22px;
+            }
+
+            #game-over-rank-and-team-kills-holder #game-over-rank-container #game-over-rank,
+            #game-over-rank-and-team-kills-holder #game-over-team-kills-container #game-over-rank {
+                font-size: 36px;
+            }
+        }
+
+        html.touch-device #player-game-over-cards .go-tile {
+            padding: 5px 4px;
+
+            b {
+                font-size: 19px;
+            }
+        }
+    }
+
+    // Upright: the cards and the buttons wrap two to a row
+    @media (orientation: portrait) {
+        html.touch-device #player-game-over-cards {
+            flex-wrap: wrap;
+
+            &:not(.party) .go-tiles {
+                flex-wrap: wrap;
+            }
+
+            &:not(.party) .go-tile {
+                flex: 1 1 28%;
+            }
+
+            &.party .go-card {
+                flex: 1 1 40%;
+            }
+        }
+
+        html.touch-device #game-over-overlay #game-over-buttons-holder {
+            flex-wrap: wrap;
+
+            .btn {
+                flex: 1 1 40%;
+            }
+        }
+    }
+}
+
+// ---- Inside the iOS app ----
+
+// the links are in the settings (moved there by mobile.ts), so no About button
+html.ios-app #btn-menu-about {
+    display: none !important;
+}

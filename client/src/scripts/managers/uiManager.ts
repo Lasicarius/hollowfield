@@ -572,6 +572,11 @@ class UIManagerClass {
         const hasTeammates = teammates.length > 1;
         const teamEliminated = hasTeammates && teammates.every(teammate => !teammate.alive);
 
+        // Phones and tablets: the figures as tiles, one compact card per member in a party
+        // (menu-touch.scss); a desktop keeps its cards
+        const tiles = document.documentElement.classList.contains("touch-device");
+        gameOverPlayerCards.toggleClass("party", tiles && hasTeammates);
+
         for (const { playerID, kills, damageDone, damageTaken, timeAlive, alive } of teammates) {
             // Medals:
             // Dead: Simply indicates the player is no longer alive
@@ -636,7 +641,21 @@ class UIManagerClass {
                     : ""
             );
 
-            const card = html`
+            const tile = (key: TranslationKeys, value: string | number): string => html`
+                <div class="go-tile"><b>${value}</b><span translation="${key}">${translate(key)}</span></div>`;
+            const zombieTile = this.zombieKills !== undefined && playerID === Game.activePlayerID
+                ? tile("go_tile_zombies", this.zombieKills)
+                : "";
+            const card = tiles
+                ? html`
+            <div class="game-over-screen go-card">
+              ${hasTeammates ? html`<div class="go-name">${medalHTML}<span>${name}</span>${badgeHTML}</div>` : ""}
+              <div class="go-tiles">
+                ${tile("go_tile_kills", kills)}${zombieTile}${tile("go_tile_damage_done", damageDone)}${tile("go_tile_damage_taken", damageTaken)}${tile("go_tile_time_alive", formatDate(timeAlive))}
+              </div>
+            </div>
+            `
+                : html`
             <div class="game-over-screen">
               <h1 class="game-over-player-name" class="modal-item">${medalHTML}${name}${badgeHTML}</h1>
                 <div class="modal-item game-over-stats">

@@ -856,6 +856,163 @@ function setUpRegionLine(): void {
     });
 }
 
+/**
+ * Dims the menu behind the party lobby. On phones and tablets a layer does it (menu-touch.scss):
+ * a filter over the slowly moving picture would cost every frame.
+ */
+function dimMenu(on: boolean): void {
+    const splash = UIManager.ui.splashUi;
+    if (document.documentElement.classList.contains("touch-device")) {
+        splash.toggleClass("lobby-open", on).css({ filter: "", pointerEvents: on ? "none" : "" });
+    } else {
+        splash.css({ filter: on ? "brightness(0.6)" : "", pointerEvents: on ? "none" : "" });
+    }
+}
+
+/** How often the menu's tip line changes on phones and tablets */
+const MENU_TIP_MS = 8000;
+
+/**
+ * The menu on phones and tablets (laid out by menu-touch.scss): the picture behind it, the
+ * round buttons of the top row, the tip line, the character as a way into the loadout, the
+ * news panel and the list of links under About, press feedback on every button, and the
+ * parts coming in once when the loading screen fades. Does nothing on a desktop.
+ */
+function setUpTouchMenu(tips: readonly string[]): void {
+    const root = document.documentElement;
+    if (!root.classList.contains("touch-device")) return;
+
+    const splash = document.getElementById("splash-ui");
+    const backdrop = document.getElementById("menu-backdrop");
+    if (splash === null || backdrop === null) return;
+
+    // The picture: decoded before it is shown, then faded in over the veil's colour
+    const picture = new Image();
+    picture.src = "./img/backgrounds/menu-wide.png";
+    picture.decode()
+        .then(() => {
+            backdrop.style.backgroundImage = `url("${picture.src}")`;
+            backdrop.classList.add("ready");
+        })
+        .catch(() => { /* no picture: the veil's colour stays */ });
+
+    // The drift stops while nobody can see it
+    const still = (): void => { root.classList.toggle("menu-still", document.visibilityState !== "visible"); };
+    document.addEventListener("visibilitychange", still);
+    still();
+
+    // Arrival: once, when the loading screen starts to fade (it takes "booting" off the page)
+    if (root.classList.contains("booting")) {
+        const watch = new MutationObserver(() => {
+            if (root.classList.contains("booting")) return;
+            watch.disconnect();
+            splash.classList.add("menu-arrive");
+            window.setTimeout(() => splash.classList.remove("menu-arrive"), 700);
+        });
+        watch.observe(root, { attributes: true, attributeFilter: ["class"] });
+    }
+
+    // The round buttons of the top row: each with an accessible name
+    const label = (id: string, text: string): HTMLElement | null => {
+        const element = document.getElementById(id);
+        element?.setAttribute("aria-label", text);
+        element?.setAttribute("title", text);
+        return element;
+    };
+    const newsButton = label("btn-menu-news", translate("news"));
+    const aboutButton = label("btn-menu-about", translate("settings_about"));
+    label("btn-menu-rules", translate("rules_and_tutorial"));
+    label("btn-menu-settings", translate("settings"));
+    label("btn-news-close", translate("menu_close"));
+
+    /** One small panel at a time: the news or the links under About */
+    const openPanel = (name: "news" | "about" | undefined): void => {
+        const news = name === "news";
+        const about = name === "about";
+        splash.classList.toggle("news-open", news);
+        splash.classList.toggle("about-open", about);
+        newsButton?.setAttribute("aria-expanded", String(news));
+        aboutButton?.setAttribute("aria-expanded", String(about));
+    };
+    newsButton?.addEventListener("click", event => {
+        event.stopPropagation();
+        openPanel(splash.classList.contains("news-open") ? undefined : "news");
+    });
+    aboutButton?.addEventListener("click", event => {
+        event.stopPropagation();
+        openPanel(splash.classList.contains("about-open") ? undefined : "about");
+    });
+    document.getElementById("btn-news-close")?.addEventListener("click", () => openPanel(undefined));
+    // A tap anywhere else closes them
+    document.addEventListener("click", event => {
+        const target = event.target as Element | null;
+        if (target?.closest("#splash-news, #splash-partners") !== null && target?.closest("#splash-partners a") === null) return;
+        if (splash.classList.contains("news-open") || splash.classList.contains("about-open")) openPanel(undefined);
+    });
+    document.addEventListener("keydown", event => {
+        if (event.key === "Escape") openPanel(undefined);
+    });
+
+    document.getElementById("btn-menu-rules")?.addEventListener("click", () => $("#btn-rules").trigger("click"));
+    document.getElementById("btn-menu-settings")?.addEventListener("click", event => {
+        // the dialog would take this tap as one outside it
+        event.stopPropagation();
+        openPanel(undefined);
+        $("#btn-settings").trigger("click");
+    });
+
+    // The community links: the social buttons, as round buttons in the top row
+    const community = document.getElementById("menu-bar-community");
+    for (const link of Array.from(document.querySelectorAll<HTMLAnchorElement>("#splash-socials a"))) {
+        const copy = link.cloneNode(true) as HTMLAnchorElement;
+        copy.className = "menu-icon";
+        copy.removeAttribute("id");
+        community?.append(copy);
+    }
+
+    // The character opens the loadout, like the button under it
+    const character = document.getElementById("skin-container");
+    if (character !== null) {
+        character.setAttribute("role", "button");
+        character.setAttribute("tabindex", "0");
+        character.setAttribute("aria-label", translate("loadout"));
+        character.addEventListener("click", () => $("#btn-customize").trigger("click"));
+        character.addEventListener("keydown", event => {
+            if (event.key === "Enter" || event.key === " ") $("#btn-customize").trigger("click");
+        });
+    }
+
+    // Every button shows its press and announces it, as the HUD's do
+    for (const element of Array.from(document.querySelectorAll<HTMLElement>([
+        "#splash-ui .menu-icon", "#splash-ui #btn-language", "#skin-container", "#btn-customize",
+        "#btn-play-solo", "#btn-play-friends", "#region-line-btn",
+        "#close-create-team", "#btn-copy-team-url", "#btn-share-team-url", "#btn-start-game",
+        "#btn-play-again", "#btn-play-friends-end", "#btn-spectate", "#btn-menu"
+    ].join(", ")))) bindPress(element);
+
+    // The tip line: one tip at a time, each shown for a while, in a shuffled order
+    const tipLine = document.getElementById("menu-tip");
+    if (tipLine !== null && tips.length > 0) {
+        const order = [...tips];
+        for (let i = order.length - 1; i > 0; i--) {
+            const j = Math.floor(Math.random() * (i + 1));
+            [order[i], order[j]] = [order[j], order[i]];
+        }
+        let index = 0;
+        tipLine.textContent = order[0];
+        window.setInterval(() => {
+            // only while the menu is in view
+            if (document.visibilityState !== "visible" || getComputedStyle(splash).display === "none") return;
+            tipLine.classList.add("changing");
+            window.setTimeout(() => {
+                index = (index + 1) % order.length;
+                tipLine.textContent = order[index];
+                tipLine.classList.remove("changing");
+            }, 300);
+        }, MENU_TIP_MS);
+    }
+}
+
 // Take the stuff that needs fetchServerData out of setUpUI and put it here
 // biome-ignore lint/suspicious/useAwait: there's a lot going on in this function
 export async function finalizeUI(): Promise<void> {
@@ -864,9 +1021,12 @@ export async function finalizeUI(): Promise<void> {
     const _modeName = Modes[modeName].similarTo ?? modeName;
 
     // Menu backdrop: a flat brand colour. The logo is a text wordmark (index.html), so it needs no per-mode swap.
-    const splashUi = $("#splash-ui").css("background-color", Brand.backgroundColor);
-    // Hook: a screenshot at public/img/backgrounds/menu.jpg, if present, is drawn over the colour.
-    const menuBackground = new Image(); menuBackground.onload = () => splashUi.css("background-image", `url(${menuBackground.src})`); menuBackground.src = "./img/backgrounds/menu.jpg";
+    // Phones and tablets draw their own picture behind the menu (setUpTouchMenu).
+    if (!document.documentElement.classList.contains("touch-device")) {
+        const splashUi = $("#splash-ui").css("background-color", Brand.backgroundColor);
+        // Hook: a screenshot at public/img/backgrounds/menu.jpg, if present, is drawn over the colour.
+        const menuBackground = new Image(); menuBackground.onload = () => splashUi.css("background-image", `url(${menuBackground.src})`); menuBackground.src = "./img/backgrounds/menu.jpg";
+    }
 
     if (playButtonImage) {
         const playButtons = [$("#btn-play-solo"), $("#btn-play-duo"), $("#btn-play-squad")];
@@ -1038,6 +1198,7 @@ export async function setUpUI(): Promise<void> {
         );
     }
     socials.toggle(socials.children().length > 0);
+    setUpTouchMenu(marqueeTexts);
 
     ui.lockedInfo.on("click", () => ui.lockedTooltip.fadeToggle(250));
 
@@ -1081,7 +1242,7 @@ export async function setUpUI(): Promise<void> {
     const showLobby = (): void => {
         createTeamMenu.fadeIn(250);
         // Dimmed menu behind the lobby
-        ui.splashUi.css({ filter: "brightness(0.6)", pointerEvents: "none" });
+        dimMenu(true);
     };
 
     /**
@@ -1106,7 +1267,7 @@ export async function setUpUI(): Promise<void> {
             ui.splashMsg.show();
         }
         createTeamMenu.fadeOut(250);
-        ui.splashUi.css({ filter: "", pointerEvents: "" });
+        dimMenu(false);
     };
 
     /**
@@ -1772,7 +1933,7 @@ export async function setUpUI(): Promise<void> {
             setAddressParty(undefined);
             createTeamMenu.fadeOut(250);
             // The menu is never left dimmed, even when this happens during a match
-            ui.splashUi.css({ filter: "", pointerEvents: "" });
+            dimMenu(false);
             resetPlayButtons();
 
             if (closedByPlayer) return;

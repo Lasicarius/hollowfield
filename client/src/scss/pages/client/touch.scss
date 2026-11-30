@@ -104,96 +104,7 @@ $hud-chip: var(--hud-chip, 26px);
         }
     }
 
-    // ---- Menu: inside the safe area, thumb-sized controls ----
-
-    html.touch-device #splash-ui {
-        padding: var(--inset-top) var(--inset-right) var(--inset-bottom) var(--inset-left);
-    }
-
-    // was 100vw, which would push the panes past the right inset
-    html.touch-device #splash-modals {
-        width: 100%;
-    }
-
-    html.touch-device #splash-version {
-        left: var(--inset-left);
-        bottom: var(--inset-bottom);
-    }
-
-    html.touch-device #splash-partners {
-        right: var(--inset-right);
-        bottom: var(--inset-bottom);
-    }
-
-    html.touch-device #language-dropdown {
-        transform: none;
-        top: var(--inset-top);
-        right: var(--inset-right) !important;
-
-        // the globe alone: the full label covered the end of the game's name
-        #btn-language {
-            width: $tap;
-            min-width: $tap;
-            min-height: $tap;
-            padding: 0;
-
-            txt,
-            .fa-caret-down {
-                display: none;
-            }
-        }
-
-        .dropdown-content {
-            top: 100%;
-            right: 0;
-        }
-    }
-
-    // An upright phone has no room beside the game's name: the menu starts below the
-    // language button instead of under it
-    @media (orientation: portrait) {
-        html.touch-device #splash-ui {
-            padding-top: calc(var(--inset-top) + #{$tap} + 4px);
-        }
-    }
-
-    // The line of tips scrolls behind the game's name on a phone-sized menu
-    html.touch-device .marquee-container {
-        display: none;
-    }
-
-    // A phone on its side inside a browser can have as little as 280px of height (the
-    // browser keeps its own bars): a smaller name and no empty band around the buttons,
-    // so the name field, Play and Play with friends all show without scrolling
-    @media (orientation: landscape) and (max-height: 340px) {
-        html.touch-device #splash-logo {
-            margin: 0 auto 2px;
-
-            .brand-wordmark {
-                font-size: 32px;
-            }
-        }
-
-        html.touch-device #splash-options {
-            min-height: 0;
-            padding-top: 8px;
-            padding-bottom: 8px;
-        }
-    }
-
-    html.touch-device #splash-ui .btn,
-    html.touch-device #splash-ui select,
-    html.touch-device #splash-options #region-line-btn,
-    html.touch-device #splash-options #username-input {
-        min-height: $tap;
-    }
-
-    html.touch-device #splash-socials .btn {
-        min-width: $tap;
-        min-height: $tap;
-    }
-
-    // Pause menu and the team lobby, as they are today
+    // The pause menu (the menu, the lobby and the end screen: menu-touch.scss)
     html.touch-device #game-menu .btn,
     html.touch-device #create-team-menu .btn {
         min-height: $tap;
@@ -854,52 +765,6 @@ $hud-chip: var(--hud-chip, 26px);
         z-index: 10;
     }
 
-    // End of match: the cards at 60% as on any screen up to 1280px, but by zoom where the
-    // browser has it, so the row takes only the room it is drawn in: a scaled box keeps
-    // its full size in the layout, which pushed four cards off the side of a phone and
-    // the second row of buttons below the screen. The row wraps rather than overflow.
-    html.touch-controls #player-game-over-cards {
-        flex-wrap: wrap;
-        justify-content: center;
-
-        @media (max-width: 1280px) {
-            bottom: auto;
-
-            @supports (zoom: 0.6) {
-                transform: none;
-                zoom: 0.6;
-            }
-        }
-    }
-
-    // End of match: the buttons at full size instead of scaled to 0.6 (27px tall)
-    html.touch-controls #game-over-overlay {
-        overflow-y: auto;
-        touch-action: pan-y;
-        justify-content: center;
-        justify-content: safe center;
-        // anything wider than the screen starts at its left edge instead of off it
-        align-items: safe center;
-    }
-
-    html.touch-controls #game-over-buttons-holder {
-        transform: none;
-        bottom: auto;
-        max-width: 100%;
-        flex-wrap: wrap;
-        justify-content: center;
-
-        // Play again and Play with friends need about 385 px side by side: on a
-        // narrower phone held upright they go on two lines
-        .game-over-buttons-row {
-            flex-wrap: wrap;
-            max-width: 100%;
-        }
-
-        .btn {
-            min-height: $tap;
-        }
-    }
 }
 
 // Shown only by the rule above; never on a desktop
@@ -1036,12 +901,8 @@ $hud-chip: var(--hud-chip, 26px);
         }
     }
 
-    // A short screen: the line stays one tap high but takes no extra room around it
+    // A short screen: the list keeps its rows, without the title
     @media (orientation: landscape) and (max-height: 340px) {
-        html.touch-device #splash-options #region-line {
-            margin: 3px 0 0;
-        }
-
         html.touch-device #region-list.sheet .region-list-title {
             display: none;
         }

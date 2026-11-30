@@ -723,6 +723,9 @@
 
     <!-- Main UI -->
     <div id="splash-ui">
+      <!-- Phones and tablets: the picture behind the menu, set by ui.ts (menu-touch.scss); never shown on a desktop -->
+      <div id="menu-backdrop" aria-hidden="true"></div>
+
       <!-- Logo -->
       <div id="splash-logo">
         <h1 class="brand-wordmark">%BRAND_NAME%</h1>
@@ -747,6 +750,8 @@
             </a>
           </h2>
           <div id="news-posts">%NEWS%</div>
+          <!-- Phones and tablets: the news opens as a panel over the menu, closed here -->
+          <button type="button" class="menu-icon" id="btn-news-close"><i class="fa-solid fa-xmark" aria-hidden="true"></i></button>
         </div>
 
         <!-- Center pane -->
@@ -870,14 +875,28 @@
 
       </div>
 
-      <!-- Language selector -->
-      <div id="language-dropdown" class="dropdown">
-        <button class="btn btn-darken btn-secondary" id="btn-language" aria-label="Languages">
-          <specialI class="fa-solid fa-globe"></specialI>
-          <txt translation="languages"></txt>
-          <i class="fa-solid fa-caret-down"></i></button>
-        <div id="languages-selector" class="dropdown-content persistent-scrollbar"></div>
+      <!-- Top row on phones and tablets: round buttons for what is one tap away. On a desktop
+           only the language selector inside it shows, in its corner as before -->
+      <div id="menu-bar">
+        <button type="button" class="menu-icon" id="btn-menu-news" aria-expanded="false" aria-controls="splash-news"><i class="fa-solid fa-newspaper" aria-hidden="true"></i></button>
+        <button type="button" class="menu-icon" id="btn-menu-rules"><i class="fa-solid fa-book-open" aria-hidden="true"></i></button>
+        <button type="button" class="menu-icon" id="btn-menu-settings"><i class="fa-solid fa-gear" aria-hidden="true"></i></button>
+        <!-- Language selector -->
+        <div id="language-dropdown" class="dropdown">
+          <button class="btn btn-darken btn-secondary" id="btn-language" aria-label="Languages">
+            <specialI class="fa-solid fa-globe"></specialI>
+            <txt translation="languages"></txt>
+            <i class="fa-solid fa-caret-down"></i></button>
+          <div id="languages-selector" class="dropdown-content persistent-scrollbar"></div>
+        </div>
+        <!-- The community links, filled in by ui.ts with the social buttons -->
+        <div id="menu-bar-community"></div>
+        <!-- Credits and the legal links (the footer row, which a phone does not show) -->
+        <button type="button" class="menu-icon" id="btn-menu-about" aria-expanded="false" aria-controls="splash-partners"><i class="fa-solid fa-circle-info" aria-hidden="true"></i></button>
       </div>
+
+      <!-- Phones and tablets: one of the tips, changed every few seconds by ui.ts -->
+      <p id="menu-tip" aria-hidden="true"></p>
 
       <!-- Bottom left & right links -->
       <div id="splash-version">
