@@ -1,17 +1,23 @@
 #!/bin/sh
-# Deploys the current commit to Railway.
+# Deploys the current commit (or DEPLOY_REF) to Railway.
 #
-# Railway builds what the CLI uploads, so this uploads a clean export of HEAD rather
-# than the working tree: nothing untracked or half-finished can ride along. The
-# export gets two additions that are not in the repository:
+# Railway builds what the CLI uploads, so this uploads a clean export of the commit
+# rather than the working tree: nothing untracked or half-finished can ride along.
+# The export gets two additions that are not in the repository:
 #   .build-id      the client build id (commit plus timestamp), read by the Dockerfile
 #   art-overlay/   the private art overlay, if ART_OVERLAY_DIR points at one
 #
 # Usage:
 #   RAILWAY_PROJECT_ID=<id> RAILWAY_SERVICE=<name> sh deploy/railway-up.sh
 # Optional: RAILWAY_ENVIRONMENT (default production), ART_OVERLAY_DIR, DEPLOY_DIR,
-# ALLOW_UNPUSHED=1 (deploy a commit that is not on a remote yet).
+# ALLOW_UNPUSHED=1 (deploy a commit that is not on a remote yet),
+# DEPLOY_REF=<commit, tag or branch> (deploy that commit instead of HEAD, for
+# example to go back to an earlier build; the working tree is not touched).
 # The two required values can also live in deploy/railway.local.env (git-ignored).
+#
+# Every deploy appends one line to deploy/deploys.log (git-ignored; DEPLOY_RECORD
+# names another file): UTC time, commit, build id, service and environment, and
+# how the upload ended. It is the record of which commit each build id came from.
 set -eu
 
 ROOT=$(git rev-parse --show-toplevel)
@@ -21,26 +27,39 @@ ROOT=$(git rev-parse --show-toplevel)
 : "${RAILWAY_SERVICE:?set RAILWAY_SERVICE}"
 : "${RAILWAY_ENVIRONMENT:=production}"
 
-if ! git -C "$ROOT" diff --quiet HEAD --; then
+REF=${DEPLOY_REF:-HEAD}
+if ! COMMIT=$(git -C "$ROOT" rev-parse --verify --quiet "$REF^{commit}"); then
+    echo "DEPLOY_REF is not a commit in this repository: $REF" >&2
+    exit 1
+fi
+
+if [ "$REF" = "HEAD" ] && ! git -C "$ROOT" diff --quiet HEAD --; then
     echo "There are uncommitted changes. Commit them first: only HEAD is deployed." >&2
     exit 1
 fi
 
 # The client that this deploys is handed to every visitor, so under the GPL its
 # source has to be public: deploy only commits that are already on a remote.
-if [ "${ALLOW_UNPUSHED:-0}" != "1" ] && [ -z "$(git -C "$ROOT" branch -r --contains HEAD 2>/dev/null)" ]; then
-    echo "HEAD is not on any remote branch. Push it first (the deployed client's source must be public)," >&2
+if [ "${ALLOW_UNPUSHED:-0}" != "1" ] && [ -z "$(git -C "$ROOT" branch -r --contains "$COMMIT" 2>/dev/null)" ]; then
+    echo "$REF is not on any remote branch. Push it first (the deployed client's source must be public)," >&2
     echo "or set ALLOW_UNPUSHED=1 for a private test deployment that nobody else can reach." >&2
     exit 1
 fi
 
-SHA=$(git -C "$ROOT" rev-parse --short=8 HEAD)
+SHA=$(git -C "$ROOT" rev-parse --short=8 "$COMMIT")
 BUILD_ID="$SHA-$(date +%s)"
 OUT=${DEPLOY_DIR:-"$ROOT/../.deploy-export"}
+RECORD=${DEPLOY_RECORD:-"$ROOT/deploy/deploys.log"}
+
+# One line per deploy: time, commit, build id, target, outcome (tab-separated)
+record() {
+    printf '%s\t%s\t%s\t%s\t%s\n' "$(date -u +%Y-%m-%dT%H:%M:%SZ)" "$COMMIT" "$BUILD_ID" \
+        "$RAILWAY_SERVICE/$RAILWAY_ENVIRONMENT" "$1" >> "$RECORD"
+}
 
 rm -rf "$OUT"
 mkdir -p "$OUT"
-git -C "$ROOT" archive HEAD | tar -x -C "$OUT"
+git -C "$ROOT" archive "$COMMIT" | tar -x -C "$OUT"
 printf '%s\n' "$BUILD_ID" > "$OUT/.build-id"
 
 if [ -n "${ART_OVERLAY_DIR:-}" ]; then
@@ -56,7 +75,18 @@ fi
 
 echo "Deploying $SHA as build $BUILD_ID to $RAILWAY_SERVICE ($RAILWAY_ENVIRONMENT)"
 cd "$OUT"
+trap 'record "interrupted"; exit 130' INT TERM
 # --no-gitignore: the export is already exactly what should be uploaded, and the
 # overlay folder is listed in .gitignore.
-exec railway up --ci --no-gitignore \
-    --project "$RAILWAY_PROJECT_ID" --service "$RAILWAY_SERVICE" --environment "$RAILWAY_ENVIRONMENT"
+status=0
+railway up --ci --no-gitignore \
+    --project "$RAILWAY_PROJECT_ID" --service "$RAILWAY_SERVICE" --environment "$RAILWAY_ENVIRONMENT" || status=$?
+trap - INT TERM
+if [ "$status" = 0 ]; then
+    record "deployed"
+    echo "Recorded in $RECORD: $SHA = build $BUILD_ID"
+else
+    record "failed (railway exit $status)"
+    echo "railway up failed (exit $status); recorded in $RECORD" >&2
+fi
+exit "$status"
