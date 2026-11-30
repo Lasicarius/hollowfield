@@ -63,6 +63,47 @@ export function addressWithParty(href: string, code: string | undefined, dropPar
     return code === undefined ? url.href.replace(/#$/, "") : url.href;
 }
 
+/** Where a tab keeps the party code it wrote into its own address (`sessionStorage`). */
+export const OWN_ADDRESS_PARTY_KEY = "party_address_code";
+
+/** The part of `Storage` used here, so a test can pass a stand-in. */
+export interface PartyCodeStore {
+    getItem(key: string): string | null
+    setItem(key: string, value: string): void
+    removeItem(key: string): void
+}
+
+/**
+ * Remembers, for this tab only, the code the page itself wrote into the address
+ * (undefined: the code was removed). A reload keeps both, which is how the page tells
+ * its own lobby from an invite link. A missing or failing store is ignored.
+ */
+export function rememberAddressParty(store: PartyCodeStore | undefined, code: string | undefined): void {
+    try {
+        if (code === undefined) store?.removeItem(OWN_ADDRESS_PARTY_KEY);
+        else store?.setItem(OWN_ADDRESS_PARTY_KEY, code);
+    } catch {
+        // storage blocked: every code in the address then reads as an invite
+    }
+}
+
+/**
+ * The party named in the address fragment, and whether it is a rejoin: the code this
+ * tab wrote there itself (the page was reloaded while in a lobby) rather than one
+ * that came with an invite link. Undefined when the fragment holds no code.
+ */
+export function addressParty(hash: string | null | undefined, store: PartyCodeStore | undefined): { readonly code: string, readonly rejoin: boolean } | undefined {
+    const code = partyCodeFromHash(hash);
+    if (code === undefined) return undefined;
+    let own: string | null = null;
+    try {
+        own = store?.getItem(OWN_ADDRESS_PARTY_KEY) ?? null;
+    } catch {
+        // storage blocked: read as an invite
+    }
+    return { code, rejoin: own === code };
+}
+
 /**
  * Pauses before each new attempt when matchmaking has no game to give (every match
  * is full or every game slot is busy), in milliseconds. After the last one the

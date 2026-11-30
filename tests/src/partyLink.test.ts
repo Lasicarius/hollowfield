@@ -3,6 +3,7 @@
 // Run with `bun test src/partyLink.test.ts` from tests/.
 import { describe, expect, test } from "@jest/globals";
 import {
+    addressParty,
     addressWithParty,
     deferred,
     hasTeammates,
@@ -14,7 +15,8 @@ import {
     matchmakingRetryDelay,
     partyCodeFromHash,
     partyCodeFromText,
-    refusalOutcome
+    refusalOutcome,
+    rememberAddressParty
 } from "../../client/src/scripts/utils/partyLink";
 
 describe("party codes", () => {
@@ -87,6 +89,57 @@ describe("the page address", () => {
     test("parameters already read are dropped", () => {
         expect(addressWithParty("https://play.example.com/?region=sin#k7x2qp", "k7x2qp", ["region"])).toBe("https://play.example.com/#k7x2qp");
         expect(addressWithParty("https://play.example.com/?region=sin&perf=1", undefined, ["region"])).toBe("https://play.example.com/?perf=1");
+    });
+});
+
+describe("a reload while in a lobby", () => {
+    /** A tab's storage, as `sessionStorage` behaves: kept across reloads of the same tab. */
+    const tabStorage = () => {
+        const items = new Map<string, string>();
+        return {
+            getItem: (key: string) => items.get(key) ?? null,
+            setItem: (key: string, value: string) => { items.set(key, value); },
+            removeItem: (key: string) => { items.delete(key); }
+        };
+    };
+
+    test("an invite link opened in a fresh tab is an invite", () => {
+        expect(addressParty("#k7x2qp", tabStorage())).toEqual({ code: "k7x2qp", rejoin: false });
+        expect(addressParty("#k7x2qp", undefined)).toEqual({ code: "k7x2qp", rejoin: false });
+    });
+
+    test("the code the tab wrote itself is a rejoin, not an invite", () => {
+        const tab = tabStorage();
+        rememberAddressParty(tab, "k7x2qp"); // the lobby answered with its code
+        expect(addressParty("#k7x2qp", tab)).toEqual({ code: "k7x2qp", rejoin: true });
+    });
+
+    test("another code pasted into the same tab is an invite", () => {
+        const tab = tabStorage();
+        rememberAddressParty(tab, "k7x2qp");
+        expect(addressParty("#zz99aa", tab)).toEqual({ code: "zz99aa", rejoin: false });
+    });
+
+    test("after leaving, the same code is an invite again", () => {
+        const tab = tabStorage();
+        rememberAddressParty(tab, "k7x2qp");
+        rememberAddressParty(tab, undefined); // left or kicked: the address is cleared
+        expect(addressParty("#k7x2qp", tab)).toEqual({ code: "k7x2qp", rejoin: false });
+    });
+
+    test("no code in the address, or storage the browser blocks", () => {
+        const tab = tabStorage();
+        rememberAddressParty(tab, "k7x2qp");
+        expect(addressParty("", tab)).toBeUndefined();
+        expect(addressParty("#tgWebAppData=x", tab)).toBeUndefined();
+
+        const blocked = {
+            getItem: (): string | null => { throw new Error("blocked"); },
+            setItem: (): void => { throw new Error("blocked"); },
+            removeItem: (): void => { throw new Error("blocked"); }
+        };
+        expect(() => rememberAddressParty(blocked, "k7x2qp")).not.toThrow();
+        expect(addressParty("#k7x2qp", blocked)).toEqual({ code: "k7x2qp", rejoin: false });
     });
 });
 

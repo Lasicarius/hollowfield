@@ -35,7 +35,7 @@ import { copyText } from "./utils/clipboard";
 import { Identity } from "./utils/identity";
 import { html, requestFullscreen } from "./utils/misc";
 import { setUpMobile } from "./utils/mobile";
-import { addressWithParty, deferred, inviteLink, LobbyAttempts, lobbyRefusal, MATCHMAKING_RETRY_DELAYS, matchmakingRetryDelay, partyCodeFromHash, partyCodeFromText, refusalOutcome, type Deferred } from "./utils/partyLink";
+import { addressParty, addressWithParty, deferred, inviteLink, LobbyAttempts, lobbyRefusal, MATCHMAKING_RETRY_DELAYS, matchmakingRetryDelay, partyCodeFromText, refusalOutcome, rememberAddressParty, type Deferred, type PartyCodeStore } from "./utils/partyLink";
 import { spritesheetLoadPromise } from "./utils/pixi";
 import { Store, StoreKeys } from "./utils/storage";
 import { mustUpdate, ownVersion } from "./utils/updateScreen";
@@ -97,12 +97,23 @@ let pendingPartyStart: number | undefined;
 /** Joins the lobby named in the address fragment, if any (set up in `setUpUI`). */
 let joinPartyFromAddress = (): void => { /* replaced in setUpUI */ };
 
+/** This tab's own storage, or undefined where the browser blocks it. */
+function tabStore(): PartyCodeStore | undefined {
+    try {
+        return window.sessionStorage;
+    } catch {
+        return undefined;
+    }
+}
+
 /**
  * Writes the party code into the address fragment, or removes it, without a reload,
  * a `hashchange` event or a new history entry. The `region` parameter of an invite
- * link has been read by then and is dropped.
+ * link has been read by then and is dropped. The tab remembers the code it wrote, so
+ * a reload rejoins its own lobby instead of counting as an invite.
  */
 function setAddressParty(code: string | undefined): void {
+    rememberAddressParty(tabStore(), code);
     try {
         history.replaceState(history.state, "", addressWithParty(window.location.href, code, ["region"]));
     } catch (e) {
@@ -244,7 +255,9 @@ export async function fetchServerData(): Promise<void> {
     // Ask for an anonymous identity in the background. Joining a match or a lobby
     // waits for it briefly (Identity.ready); the session report waits for it too.
     void Identity.ensure(ClientConfig.apiUrl);
-    void reportSession(partyCodeFromHash(window.location.hash) !== undefined);
+    // A reload while in a lobby keeps the lobby's code in the address: not an invite
+    const party = addressParty(window.location.hash, tabStore());
+    void reportSession(party !== undefined && !party.rejoin);
 
     defaultRegionID = bootstrap.region;
     for (const region of bootstrap.regions ?? []) {
@@ -895,8 +908,11 @@ export async function setUpUI(): Promise<void> {
      * once; the socket opens when the anonymous token is there (waiting at most 2 s).
      * `link` receives the invite link when the server has given the code, and is
      * rejected when the lobby does not open, so a copy never gets a wrong link.
+     * `rejoin` marks a return to this tab's own lobby after a reload: the server does
+     * not count it as an invite joined, and a lobby that is gone by then is left
+     * quietly for the menu.
      */
-    const openLobby = async(code: string | undefined, link?: Deferred<string>): Promise<void> => {
+    const openLobby = async(code: string | undefined, link?: Deferred<string>, rejoin = false): Promise<void> => {
         const region = selectedRegion;
         if (teamSocket !== undefined || lobbyAttempts.opening || region === undefined) {
             link?.reject();
@@ -931,6 +947,7 @@ export async function setUpUI(): Promise<void> {
 
         const params = new URLSearchParams();
         if (code !== undefined) params.set("teamID", code);
+        if (code !== undefined && rejoin) params.set("rejoin", "1");
         params.set("name", GameConsole.getBuiltInCVar("cv_player_name"));
         params.set("skin", GameConsole.getBuiltInCVar("cv_loadout_skin"));
         if (token !== undefined) params.set("token", token);
@@ -1050,9 +1067,11 @@ export async function setUpUI(): Promise<void> {
                     joining: Game.connecting,
                     inMatch: Game.gameStarted
                 });
+                // Back from a reload to a lobby that closed meanwhile: just the menu
+                const quiet = rejoin && message === "party_err_gone";
                 if (outcome === "menu") {
-                    backToMenu(message);
-                } else if (outcome === "message") {
+                    backToMenu(quiet ? undefined : message);
+                } else if (outcome === "message" && !quiet) {
                     ui.splashMsgText.html(translate(message));
                     ui.splashMsg.show();
                 }
@@ -1132,11 +1151,11 @@ export async function setUpUI(): Promise<void> {
 
     // Opening an invite link joins its lobby as soon as the region list is known (fetchServerData)
     joinPartyFromAddress = (): void => {
-        const code = partyCodeFromHash(window.location.hash);
-        if (code === undefined || code === teamID) return;
+        const party = addressParty(window.location.hash, tabStore());
+        if (party === undefined || party.code === teamID) return;
         // Once: not while a lobby is open or opening, and never out of a running match
         if (teamSocket !== undefined || lobbyAttempts.opening || Game.gameStarted || Game.connecting) return;
-        void openLobby(code);
+        void openLobby(party.code, undefined, party.rejoin);
     };
 
     ui.closeCreateTeam.on("click", leaveLobby);
