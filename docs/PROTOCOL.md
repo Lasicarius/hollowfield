@@ -6,9 +6,9 @@ Paths are relative to the repository root. "u8", "u16", "u24", "u32" are unsigne
 
 ## Scope and versioning
 
-This document describes **`GameConstants.protocolVersion` = 1001** (`common/src/constants.ts`).
+This document describes **`GameConstants.protocolVersion` = 1002** (`common/src/constants.ts`).
 
-This fork numbers its protocol from 1001. Upstream Suroi was at 77 when we forked and counts upward one at a time, so the two ranges cannot meet: an upstream client and one of ours can never look compatible by coincidence. Version 1001 differs from upstream 77 in the Join packet (see "Join") and in the `Skins` list, which gained two entries; every other packet is byte-for-byte upstream's.
+This fork numbers its protocol from 1001. Upstream Suroi was at 77 when we forked and counts upward one at a time, so the two ranges cannot meet: an upstream client and one of ours can never look compatible by coincidence. Our versions differ from upstream 77 in the Join packet (see "Join"), in the Update packet's player data (the `zombieKills` field) and in the `Skins`, `Melees`, `Emotes`, `Obstacles` and `Buildings` lists (see "Changes by version"). Every other packet is byte-for-byte upstream's.
 
 The version number covers everything a peer must agree on to decode a byte: the primitive encodings in `common/src/utils/byteStream.ts` and `suroiByteStream.ts`, the packet layouts in `common/src/packets/`, the object serializers in `common/src/utils/objectsSerializations.ts`, the bullet serializer in `common/src/utils/baseBullet.ts`, and the contents and order of every definition list that is written as an index (see "Definition references").
 
@@ -23,6 +23,15 @@ A peer with the right layout but a different list decodes without error and gets
 The version travels as the first two bytes of the Join packet and in the JSON of `/api/serverInfo` and `/api/getGame` (see "Join" and "HTTP API").
 
 **When to bump.** Add one to `protocolVersion` in the same commit as any of these: a change to a packet layout, a primitive encoding or an object serializer; an entry added to, removed from or moved within any definition list; a change to a definition field that a serializer reads to decide a layout; a merge from upstream that includes any of the above. Do not bump for changes that only one side can see (server logic, client rendering, sprites, sounds, translations). A bump makes every older client show its update screen, so batch protocol changes into one release where possible.
+
+**Changes by version.** The comment on `protocolVersion` keeps the same list.
+
+| Version | What changed |
+| --- | --- |
+| 1001 | The Join packet starts with the frozen prefix (version, platform, build id) and carries the anonymous player token. `survivor` and `zombie` appended to `Skins`. |
+| 1002 | `zombie_claws` appended to `Melees` (index 26). `Loots` concatenates the item lists with Melees third, so `zombie_claws` is `Loots` index 118 and every `Loots` entry from 118 up (all throwables, healing items, armours, backpacks, scopes, skins and perks) moved up by one; `Loots` has 290 entries. `Emotes` contains one emote per gun, melee and throwable (`common/src/definitions/emotes.ts`), so it gained `zombie_claws` at index 230 and the nine throwable emotes moved up by one (240 entries). Five wrecked vehicles appended at the end of `Obstacles` (indices 491 to 495) and `village_church`, `village_streets` and `village_fields` at the end of `Buildings` (228 to 230); no existing index in those two lists moved. Player data gained the optional `zombieKills` field (see "Player data"). The `zombie` skin gained `noDrop`, `noSwap`, `hideEquipment` and a new `SkinDefinition` field `zombie`; no serializer reads these, so they change behaviour, not layout. |
+
+The comment on `protocolVersion` does not mention the `Emotes` change; it follows from the `Melees` one.
 
 **What may never change, in any version.** A client that is years out of date must still be told to update, so these are frozen: the wire byte of the Join packet (3), the Join prefix (see "Join"), the meaning of the `DisconnectCode` close codes, and the `protocolVersion` and `clientBuildId` fields of the HTTP API.
 
@@ -71,7 +80,7 @@ Optional query: `checkPunishments=true`.
 | `serverVersion` | string | Server package version, informational. |
 | `region` | string | Id of the region this server belongs to. |
 | `regions` | array | Every region a player may choose, this server's first: `{ id, name, flag?, apiUrl }`. `apiUrl` is that region's main server base URL. |
-| `playerCount` | number | Players alive across this server's games. |
+| `playerCount` | number | Real players connected to this server's games that are not over, playing or watching (`GameManager.playerCount`, summing each game's `realPlayerCount`). Server-controlled bots and zombies are not counted. |
 | `teamMode` | number | Current team size (1, 2, 4). Always present. |
 | `nextTeamMode`, `teamModeSwitchTime` | number, optional | Next team size and milliseconds until the switch. Present only when the server's `teamMode` setting is a rotation with a cron schedule, absent when it is a fixed value. |
 | `mode` | string | Current game mode. Always present. |
@@ -87,7 +96,7 @@ Query: `protocol` (the client's `protocolVersion`), `build` (its build id), `pla
 Success:
 
 ```json
-{ "success": true, "gameID": 0, "mode": "normal", "address": "wss://play.example.com/game/8001", "region": "eu", "protocolVersion": 1001, "clientBuildId": "a1b2c3d4-xyz", "enforceClientBuild": true }
+{ "success": true, "gameID": 0, "mode": "normal", "address": "wss://play.example.com/game/8001", "region": "eu", "protocolVersion": 1002, "clientBuildId": "a1b2c3d4-xyz", "enforceClientBuild": true }
 ```
 
 `clientBuildId` is absent when the server knows no client build, as in `/api/serverInfo`, and `enforceClientBuild` is then false. Both come from `versionInfo` (`server/src/utils/net.ts`).
@@ -119,9 +128,13 @@ The custom team lobby for duo and squad modes. JSON text messages, types in `Cus
 
 Not an endpoint, but part of the contract with whatever reads results later. For every real player the game writes one JSON object per line to the file named by `matchLog` (default `server/logs/matches.jsonl`), from `server/src/plugins/matchLogPlugin.ts`:
 
-`time` (ISO 8601), `region`, `game`, `map`, `teamMode`, `playerId` (the anonymous id, or `null`), `name`, `platform` (tag), `input` (`"touch"` or `"keyboard+mouse"`), `build`, `outcome` (`"won"`, `"died"` or `"left"`), `rank` (1 is the winner), `kills`, `damageDone`, `damageTaken`, `timeAlive` (seconds), `cause` and, when another identified player got the kill, `killerId`. No IP address is written.
+`time` (ISO 8601), `region`, `game`, `map`, `teamMode`, `playerId` (the anonymous id, or `null`), `name`, `platform` (tag), `input` (`"touch"` or `"keyboard+mouse"`), `build`, `outcome` (`"won"`, `"died"` or `"left"`), `rank` (1 is the winner), `kills`, `zombieKills`, `realPlayers`, `bots`, `damageDone`, `damageTaken`, `timeAlive` (seconds), `cause` and, when another identified real player got the kill, `killerId`. No IP address is written.
 
-`left` means the player closed the connection while still alive. The game then kills the body, so a `left` line carries the placement that gave and the cause `disconnect` (or `player` with a `killerId`, when someone who had just hit the leaver gets the kill). On a map with a fixed spawn point leaving does not kill, and `rank` is `null`. A connection that is refused, or closed before it joins, writes nothing.
+- `kills` counts participants only: real players and bots. Zombies killed are in `zombieKills` and never in `kills`.
+- `realPlayers` and `bots` are how many real players (this one included) and bots had joined the match when the line was written (`Game.realPlayersJoined`, `Game.botsJoined`), counting those who had already left. Zombies are not counted.
+- `cause` says what killed the player. When the killer was a player-entity it is `self` (the player's own doing), `player` (a real player; only then is `killerId` written), `bot` or `zombie`. Otherwise it is the damage source in lower case (`gas`, `bleedout`, `disconnect`, ...) or `object`. A `won` line has no `cause`.
+
+Bots and zombies have no socket and get no line of their own. `left` means the player closed the connection while still alive. The game then kills the body, so a `left` line carries the placement that gave and the cause `disconnect` (or the attacker's kind, with a `killerId` for a real player, when someone who had just hit the leaver gets the kill). On a map whose spawn mode is `fixed` leaving does not kill, and `rank` is `null`. A connection that is refused, or closed before it joins, writes nothing.
 
 ## Connection and handshake
 
@@ -202,7 +215,7 @@ The intent is sound (tapping a virtual stick for every shot is impractical), but
 
 There is no session resume. When a socket closes for any reason, `Game.removePlayer` runs at once:
 
-- On a map without a fixed spawn point (every real map) a living player is killed immediately. If another player damaged them in the last 12 seconds (`combatLogTimeoutMs`), that player is credited with the kill; otherwise the death is recorded as `Disconnect`. The combat-log window decides only who gets the kill. It is not a grace period.
+- On a map whose spawn mode is not `fixed` (every real map, `village` included) a living player is killed immediately. If another player damaged them in the last 12 seconds (`combatLogTimeoutMs`), that player is credited with the kill; otherwise the death is recorded as `Disconnect`. The combat-log window decides only who gets the kill. It is not a grace period.
 - The player object stays in the world as a corpse; its loot drops as for any death.
 - A new connection is a new player in whatever game `getGame` returns.
 
@@ -296,19 +309,19 @@ World coordinates: x grows to the right and y grows downwards, so the Input flag
 
 ### Definition references
 
-`ObjectDefinitions.writeToStream` / `readFromStream` (`common/src/utils/objectDefinitions.ts`) write a definition as its index in its list: **u8 when the list has at most 255 entries, u16 when it has 256 or more** (`overLength = count > 255`). The decoder throws `RangeError` for an index past the end. Sizes at protocol version 1001, measured with the real lists:
+`ObjectDefinitions.writeToStream` / `readFromStream` (`common/src/utils/objectDefinitions.ts`) write a definition as its index in its list: **u8 when the list has at most 255 entries, u16 when it has 256 or more** (`overLength = count > 255`). The decoder throws `RangeError` for an index past the end. Sizes at protocol version 1002, measured with the real lists:
 
 | List | Entries | Index width | Used in |
 | --- | --- | --- | --- |
-| `Loots` | 289 | **2** | Join skin, Input DropItem/UseItem, Pickup, Debug, player active item and action item, loot objects, inventory weapons |
-| `Obstacles` | 491 | **2** | Map objects, obstacle objects, player disguise, Kill weapon (obstacle) |
-| `Emotes` | 239 | 1 | Joined, Join, Input Emote, Update emotes |
-| `Buildings` | 228 | 1 | Map objects, building objects |
+| `Loots` | 290 | **2** | Join skin, Input DropItem/UseItem, Pickup, Debug, player active item and action item, loot objects, inventory weapons |
+| `Obstacles` | 496 | **2** | Map objects, obstacle objects, player disguise, Kill weapon (obstacle) |
+| `Emotes` | 240 | 1 | Joined, Join, Input Emote, Update emotes |
+| `Buildings` | 231 | 1 | Map objects, building objects |
 | `Bullets` | 93 | 1 | Update bullets |
 | `Skins` | 93 | 1 | player full data |
 | `Guns` | 78 | 1 | Kill weapon |
 | `Perks` | 44 | 1 | player data perks |
-| `Melees` | 26 | 1 | Kill weapon, player back-equipped melee |
+| `Melees` | 27 | 1 | Kill weapon, player back-equipped melee |
 | `Explosions` | 24 | 1 | Kill weapon, Update explosions |
 | `Badges` | 21 | 1 | Join, Update new players |
 | `Decals` | 15 | 1 | decal objects |
@@ -329,7 +342,7 @@ Server to client. Queued by `Player.sendGameOverPacket` (`server/src/objects/pla
 
 | Field | Encoding | Bytes | Cond. | Meaning |
 | --- | --- | --- | --- | --- |
-| rank | u8 | 1 | | 1 for a win, else `aliveCount + 1` |
+| rank | u8 | 1 | | 1 for a win, else `aliveCount + 1` but at least 2, so a player who did not win is never sent 1 (one killed by a zombie before the match starts could otherwise be). `aliveCount` counts participants, never zombies. |
 | teammates | array, u8 length | 1 + 10n | | |
 | . playerID | u16 | 2 | | |
 | . kills | u8 | 1 | | |
@@ -411,6 +424,8 @@ Server to client. `common/src/packets/killPacket.ts`. Built in `Player.die` and 
 | weaponUsed | index | 1 or 2 | by damageSource | Gun: `Guns` (1), Melee: `Melees` (1), Throwable: `Throwables` (1), Explosion: `Explosions` (1), Obstacle: `Obstacles` (2); Gas, BleedOut, FinallyKilled, Disconnect: nothing |
 | killstreak | u8 | 1 | weapon definition has `killstreak: true` | killer's streak with that weapon |
 
+Zombies (server-controlled players that are not participants, see `docs/ARCHITECTURE.md`) change two things, both in `Player.die`. A zombie's death sends no Kill packet at all. A player killed by a zombie gets a Kill packet with the zombie as `attackerId`, `kills` 0 and no `creditedId`, and the weapon `zombie_claws` (Melee). Bots are ordinary players here.
+
 The comment diagram in `KillPacket.serialize` (`a c c d k s s s s s r r r r r r`) does not match the bit positions the code uses; the table above follows the code.
 
 ### Map
@@ -442,6 +457,8 @@ Server to client. `common/src/packets/mapPacket.ts`. Serialized once per game in
 | . name | string, max 24 | 1 to 24 | | |
 | . position | position | 4 | | |
 
+Rivers a map definition places at exact points (`fixedRivers`, as the `village` creek) are sent in `rivers` like random ones. Place positions are the definition's fractions times the map size plus a random offset of up to 4% of the map size, or exactly those positions when the map sets `exactPlaces` (`GameMap` constructor). Neither changes the layout.
+
 Obstacle scale and layer are not sent; the decoder uses `definition.scale.spawnMax ?? 1`. An obstacle's variation is not sent either, in this packet or in Update. When `definition.variations` is defined, the client uses the object ID modulo `definition.variations` (`Obstacle` in `client/src/scripts/objects/obstacle.ts` and `MapManager` in `client/src/scripts/managers/mapManager.ts`). Decoded rotation: `Limited` = `-orientation * pi/2`, `Binary` = `orientation * pi/2`.
 
 ### Pickup
@@ -470,6 +487,8 @@ Client to server. `common/src/packets/spectatePacket.ts`, handled by `Player.spe
 | --- | --- | --- | --- | --- |
 | spectateAction | u8 | 1 | | `SpectateActions` |
 | playerID | u16 | 2 | action = SpectateSpecific (3) | player to watch |
+
+Only participants can be watched. The server picks targets from `Game.spectatablePlayers`, which never holds a zombie, or takes the kill leader, who is never a zombie, so a SpectateSpecific naming a zombie finds nobody.
 
 ### Update
 
@@ -505,7 +524,7 @@ Always present in practice: `Player.secondUpdate` always sets `pingSeq` and `blo
 | Field | Encoding | Bytes | Cond. | Meaning |
 | --- | --- | --- | --- | --- |
 | presence word | boolean group, 16 bits | 2 | | bit 0 minMax, 1 health, 2 adrenaline, 3 shield, 4 zoom, 5 layer, 6 id, 7 teammates, 8 highlightedPlayers, 9 inventory, 10 lockedSlots, 11 items, 12 activeC4s, 13 perks, 14 teamID, **15 blockEmoting (a value, not a presence bit)** |
-| presence byte | boolean group | 1 | | bit 0 infection; bits 1 to 7 unused |
+| presence byte | boolean group | 1 | | bit 0 infection; bit 1 reserved (upstream's disabled `updatedPerks`, always written 0); bit 2 zombieKills; bits 3 to 7 unused |
 | pingSeq | u8 | 1 | | echo of the last input `pingSeq` the server accepted (0 to 127) |
 | maxHealth | f32 | 4 | minMax | |
 | minAdrenaline | f32 | 4 | minMax | |
@@ -533,6 +552,9 @@ Always present in practice: `Player.secondUpdate` always sets `pingSeq` and `blo
 | activeC4s | u8 | 1 | activeC4s | 255 when the player has live C4, else 0 |
 | perks | array (u8 length) of `Perks` index | 1 + n | perks | |
 | teamID | u8 | 1 | teamID | |
+| zombieKills | u16 | 2 | zombieKills (presence byte bit 2) | zombies the watched player has killed. The last field of player data, after teamID. |
+
+**`zombieKills`** is sent only in a game that has had a zombie (`Game.hadZombies`, set by the first `spawnZombie` in `server/src/ai/participants.ts`, which also marks every connected player so that each is sent its 0). In such a game it is sent in a player's first Update, whenever the value changes (`Player.zombieKills` marks `dirty.zombieKills`), and when the player starts spectating, when it describes the spectated player. The server clamps it to 65,535. It costs 0 bytes when absent and 2 when present. A client that has never received it shows no zombie counter (`#zombie-kill-counter` in `client/index.html` stays hidden). Zombie kills are never counted in `kills` or in the inventory weapon `kills` byte.
 
 **Inventory** (weapon slots):
 
@@ -549,7 +571,7 @@ Always present in practice: `Player.secondUpdate` always sets `pingSeq` and `blo
 
 | Field | Encoding | Bytes | Cond. | Meaning |
 | --- | --- | --- | --- | --- |
-| presence bits | `ceil(itemKeysLength / 8)` u8 groups | 5 at version 1001 | | `itemKeysLength` = 33. Bit `k mod 8` of byte `k div 8` is set when item key `k` has a count above 0. Key order is `itemKeys` (`common/src/defaultInventory.ts`): HealingItems, Ammos, Scopes, Throwables, each in list order. At version 1001 that is keys 0 to 4 HealingItems (`Loots` indices 127 to 131), 5 to 18 Ammos (78 to 91), 19 to 23 Scopes (147 to 151) and 24 to 32 Throwables (118 to 126). The lists are the full `HealingItems`, `Ammos`, `Scopes` and `Throwables` definition lists, with nothing filtered out. Bits past the last key are 0. |
+| presence bits | `ceil(itemKeysLength / 8)` u8 groups | 5 at version 1002 | | `itemKeysLength` = 33. Bit `k mod 8` of byte `k div 8` is set when item key `k` has a count above 0. Key order is `itemKeys` (`common/src/defaultInventory.ts`): HealingItems, Ammos, Scopes, Throwables, each in list order. At version 1002 that is keys 0 to 4 HealingItems (`Loots` indices 128 to 132), 5 to 18 Ammos (78 to 91), 19 to 23 Scopes (148 to 152) and 24 to 32 Throwables (119 to 127). The lists are the full `HealingItems`, `Ammos`, `Scopes` and `Throwables` definition lists, with nothing filtered out. Bits past the last key are 0. |
 | counts | u16 each | 2 per set bit | | in key order |
 | scope | `Scopes` index | 1 | | active scope |
 
@@ -714,19 +736,21 @@ Float [0, 1], 2 bytes: completion ratio of the current stage.
 
 #### New players
 
-u8 count, then per player: id u16, name (player name, 1 to 16 bytes), decorations u8 (bit 1 has colour, bit 0 has badge), nameColor u24 if bit 1 (RGB), badge `Badges` index (1) if bit 0. The first Update a player receives lists every player in the game; later ones list players who joined that tick.
+u8 count, then per player: id u16, name (player name, 1 to 16 bytes), decorations u8 (bit 1 has colour, bit 0 has badge), nameColor u24 if bit 1 (RGB), badge `Badges` index (1) if bit 0. The first Update a player receives lists every player in the game; later ones list players who joined that tick. Bots and zombies are listed like anyone else; every zombie has the name `Zombie`.
 
 #### Deleted players
 
 u8 count, then u16 IDs.
 
-An ID appears here only when `Game.removePlayer` removes the player object from the game, and then it also appears in Deleted objects of the same Update. That happens when a player's socket closes and `Player.canDespawn` is still true. `canDespawn` becomes false once the player takes damage, is downed or dies, or presses the interact key. A player who is killed and then disconnects is therefore never listed, and stays in the world as a dead Player object.
+An ID appears here when a player object is taken out of the game, and then it also appears in Deleted objects of the same Update. For a real player that happens only in `Game.removePlayer`, when the socket closes and `Player.canDespawn` is still true. `canDespawn` becomes false once the player takes damage, is downed or dies, or presses the interact key. A real player who is killed and then disconnects is therefore never listed, and stays in the world as a dead Player object.
 
-What a leaver causes depends on the map. On a map with no `spawn` rule (every real map) a living leaver is killed at once, so `canDespawn` becomes false: other clients receive a Kill (source `Disconnect`, or the credited attacker) and no Deleted players entry. On a map with a `spawn` rule, such as `arena`, `singleBuilding`, `singleObstacle`, `singleGun`, `layoutFixes` and `bunkerSpawnTest` (all `spawn: { mode: "fixed" }`), a leaver is not killed. If `canDespawn` is still true they are removed and listed here and in Deleted objects. Otherwise they stay as an idle Player object.
+Players without a socket (bots and zombies, and the dummies of the `gunsTest` and debug maps) are removed by `Game.removeAiPlayer`. A dead one is removed on the tick after it died, after that tick's Kill packet has named it, so its ID is listed here then. A living one removed by the server is listed at once if it is a zombie or a bot nothing has happened to yet. Any other living bot first dies as a `Disconnect` (a Kill packet) and is listed on the next tick.
+
+What a leaver causes depends on the map. On a map whose spawn mode is not `fixed` (every real map, `village` with its `edge` spawn included) a living leaver is killed at once, so `canDespawn` becomes false: other clients receive a Kill (source `Disconnect`, or the credited attacker) and no Deleted players entry. On a map with `spawn: { mode: "fixed" }`, such as `arena`, `singleBuilding`, `singleObstacle`, `singleGun`, `layoutFixes` and `bunkerSpawnTest`, a leaver is not killed. If `canDespawn` is still true they are removed and listed here and in Deleted objects. Otherwise they stay as an idle Player object.
 
 #### Alive count
 
-u8. Above 255 it wraps.
+u8. Above 255 it wraps. It counts participants (real players and bots) and never zombies (`Game.aliveCount` is `livingPlayers` minus `livingZombies`).
 
 #### Planes
 
@@ -742,7 +766,7 @@ u8 count, then per indicator: id u8, boolean group (bit 0 positionDirty, bit 1 d
 
 #### Kill leader
 
-id u16 (65,535 when there is no kill leader; the server writes -1), kills u8.
+id u16 (65,535 when there is no kill leader; the server writes -1), kills u8. A zombie is never kill leader (`Game.updateKillLeader`).
 
 ### Debug
 
@@ -765,6 +789,7 @@ Client to server; the server acts on it only when `NODE_ENV === "development"` (
 - **Tick rate.** `GameConstants.tps` = 40. `Game.tick` reschedules itself with `setTimeout(idealDt - elapsed)`, so ticks are nominally 25 ms apart.
 - **Per tick, per connected player** (`Player.secondUpdate`), one WebSocket message is sent. It contains, in order: the packets queued on that player with `sendPacket` since the last message (Joined, Pickup, GameOver, Report), then that tick's Update, then every packet in `game.packets` (Kill packets, shared by all players). Packets queued after `secondUpdate` in a tick (for example GameOver from the win check at the end of `Game.tick`) go out with the next tick's message.
 - **Map** is the exception: it is sent with `sendData` as a message of its own when the join is accepted.
+- **Players without a socket** (bots, zombies) are in the game's player sets but get no message: `Player.secondUpdate` returns before building their Update and drops whatever was queued for them. `Player.buildUpdatesWithoutSocket` switches this off for tests that measure the cost.
 - **Serialization order within a tick.** All players move (`player.update`), then every partially dirty object is serialized, then every fully dirty one, then each player's `secondUpdate` assembles its packet from the cached bytes.
 - **Visibility.** Recalculated in `secondUpdate` when `ticksSinceLastUpdate > 8` (every ninth tick, 225 ms), or when `game.updateObjects` or `player.updateObjects` is set (objects created or removed, layer or scope changes and similar). The visible set is the objects in a square of side `zoom * 2 + 8` centred on the watched player (`screenHitbox`). Objects that left the square go in DeletedObjects; objects that entered go in FullObjects. On other ticks only dirty objects already in view are sent.
 - **First Update** (`_firstPacket`) always carries gas, gas percentage, alive count, kill leader, all players as new players, and every map indicator with both dirty flags set.
@@ -785,7 +810,7 @@ Client to server; the server acts on it only when `NODE_ENV === "development"` (
 
 ### Measured cost
 
-Measured with `tests/src/stressTest.ts`. Tick times are from the game worker's own log. The first two rows are a production-mode server on a single development machine with the clients on the same machine, so they describe message sizes and simulation cost, not network conditions. The third is the staging container on Railway (shared virtual CPUs) with the clients on another continent.
+Measured with `tests/src/stressTest.ts` at protocol version 1001, before the `village` map, bots and zombies existed and before the tick log had its `ai` figure. They have not been repeated at 1002. Tick times are from the game worker's own log. The first two rows are a production-mode server on a single development machine with the clients on the same machine, so they describe message sizes and simulation cost, not network conditions. The third is the staging container on Railway (shared virtual CPUs) with the clients on another continent.
 
 | Scenario | Clients | Tick, average | Tick, worst | Ticks over the 25 ms budget | Down per client | Up per client | Largest message |
 | --- | --- | --- | --- | --- | --- | --- | --- |
@@ -861,7 +886,7 @@ Produced by `cd tests && bun src/protocolExamples.ts` (also `bun run protocolExa
 
 ```
 ### Desktop Input packet
-12 bytes: 01 05 c9 9f ff 78 80 02 40 0c 00 81
+12 bytes: 01 05 c9 9f ff 78 80 02 40 0c 00 82
 
 offset  bytes                    field
      0  01                       packet type: PacketType.Input (2) - 1 = 1
@@ -872,7 +897,7 @@ offset  bytes                    field
      7  02                       actions length = 2 (uint8)
      8  40                       action 0: EquipItem (0) + (slot 1 << 6) = 0x40
      9  0c                       action 1: UseItem (12)
-    10  00 81                    action 1 item: Loots index of "cola" = 129 (uint16, Loots has 289 entries)
+    10  00 82                    action 1 item: Loots index of "cola" = 130 (uint16, Loots has 290 entries)
 decoded: rotation 0.7853622101741295 (sent 0.7853981633974483), distanceToMouse 120.50183871213855 (sent 120.5)
 ```
 
@@ -891,7 +916,7 @@ offset  bytes                    field
      7  c7 ff                    distanceToMouse, writeFloat(200, 0, 256, 2)
      9  02                       actions length = 2
     10  0d                       action 0: Emote (13)
-    11  00                       action 0 emote: Emotes index of "happy_face" = 0 (uint8, Emotes has 239 entries)
+    11  00                       action 0 emote: Emotes index of "happy_face" = 0 (uint8, Emotes has 240 entries)
     12  0e                       action 1: MapPing (14)
     13  02                       action 1 ping: MapPings index of "arrow_ping" = 2 (uint8)
     14  80 00                    action 1 position x, writePosition (uint16)
@@ -1033,9 +1058,9 @@ All examples round-tripped through the real deserializers.
 
 ### Decode depends on data the client must already hold
 
-10. **Definition lists, exactly as the server has them.** Every definition reference is an index (see "Definition references"). A client needs the same lists in the same order, and must know each list's length to pick the 1- or 2-byte width. `Emotes` has 239 entries: 17 more and every emote field becomes 2 bytes. `Buildings` has 228.
+10. **Definition lists, exactly as the server has them.** Every definition reference is an index (see "Definition references"). A client needs the same lists in the same order, and must know each list's length to pick the 1- or 2-byte width. `Emotes` has 240 entries: 16 more and every emote field becomes 2 bytes. `Emotes` also grows with every gun, melee weapon and throwable added, because each has an emote. `Buildings` has 231.
 11. **Definition properties that change the layout.** The decoder reads these from its own copy of the definition: `killstreak` (inventory weapons, Kill), `rotationMode`, `isDoor`, `isActivatable` (obstacles in Update and Map), `rotationMode` (decals), `allowRangeOverride` and `range` (bullets), `c4` (projectiles), `lifetime`, `angularVelocity`, `scale`, `alpha`, `variations`, `hasCreatorID` (synced particles), `isPlayerPing` (map pings), `scale.spawnMax` (Map obstacle scale). Changing any of these changes the wire format without touching a list, and the comment on `protocolVersion` does not ask for a bump in that case.
-12. **Inventory item keys.** The items block assumes both sides build `itemKeys` the same way (`common/src/defaultInventory.ts`: HealingItems, Ammos, Scopes, Throwables in that order). The bitfield is `ceil(33 / 8)` = 5 bytes at version 1001; at 41 keys it becomes 6.
+12. **Inventory item keys.** The items block assumes both sides build `itemKeys` the same way (`common/src/defaultInventory.ts`: HealingItems, Ammos, Scopes, Throwables in that order). The bitfield is `ceil(33 / 8)` = 5 bytes at version 1002; at 41 keys it becomes 6.
 13. **Partial blocks need a prior full block.** Obstacle, Loot, Building, Parachute and Projectile partial blocks carry no definition. A client that missed the full block (for example, it ignored a FullObjects entry it could not decode) cannot use the partial ones.
 
 ### Widths, ranges and lossy values
@@ -1054,7 +1079,7 @@ All examples round-tripped through the real deserializers.
 22. **No packet lengths, no unknown-packet skipping.** An unknown type byte, an unknown object category or an index past the end of a list throws in the decoder and loses the rest of the message (`PacketStream.deserialize`, `ObjectSerializations[type]`, `ObjectDefinitions.readFromStream`). A newer server adding a packet type, an object category or an Update flag breaks older clients for the whole message.
 23. **Silent mis-decode under list skew.** If server and client lists have the same length class but different order, every index decodes to a valid but wrong definition. Nothing in the protocol detects this; only the version check does.
 24. **Message size.** The server's per-player message and the map packet are limited to 65,536 bytes each; exceeding either throws `RangeError` on the server. A large map with many minimap obstacles is the most likely to approach the limit.
-25. **Arrays truncate silently at 255 or 65,535 elements** while the flag stays set; the receiver sees fewer entries than the sender held (for example, more than 255 new bullets in one tick).
+25. **Arrays truncate silently at 255 or 65,535 elements** while the flag stays set; the receiver sees fewer entries than the sender held (for example, more than 255 new bullets in one tick, or more than 255 players joining or removed in one tick in New players and Deleted players, where server-spawned bots and zombies count too).
 
 ### Not verified
 
