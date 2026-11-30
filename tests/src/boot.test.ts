@@ -331,7 +331,8 @@ describe("app shell start-up messages", () => {
             });
             listener?.(0.6, "Reaching the servers");
             await shell.ready();
-            expect(sent).toEqual([{ type: "ready" }]);
+            // after ready the app hears where the page starts (the match state)
+            expect(sent).toEqual([{ type: "ready" }, { type: "match", state: "menu" }]);
         } finally {
             shellPage.webkit = undefined;
         }

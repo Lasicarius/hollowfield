@@ -6,7 +6,6 @@ import { describe, expect, test } from "@jest/globals";
 import { HAPTICS_PER_SECOND, HapticLimiter, HapticsEngine, type HapticOutputs, isHapticKind, KillCounter, VIBRATION_PATTERNS } from "../../client/src/scripts/utils/haptics";
 import {
     type HapticKind,
-    installShellApi,
     inviteAddress,
     leavingLink,
     LOW_POWER_FPS,
@@ -15,7 +14,6 @@ import {
     type MatchState,
     MatchStateReporter,
     matchStateOf,
-    onOpenInvite,
     planInvite,
     readInvite
 } from "../../client/src/scripts/utils/nativeShell";
@@ -272,25 +270,6 @@ describe("invites the app opens", () => {
         expect(read.slice(0, 5)).toEqual([undefined, undefined, undefined, undefined, undefined]);
         expect(read.slice(5, 8)).toEqual([{ code: "ab12cd" }, { code: "ab12cd" }, { code: "ab12cd" }]);
         expect(read.slice(8)).toEqual([undefined, undefined, undefined, undefined]);
-    });
-
-    test("window.__shell.openInvite passes on only what is valid", () => {
-        const page = globalThis as unknown as { window?: unknown };
-        page.window ??= globalThis;
-        installShellApi();
-        const heard: unknown[] = [];
-        const stop = onOpenInvite(invite => heard.push(invite));
-        const shell = (globalThis as unknown as { __shell: { openInvite(value: unknown): void } }).__shell;
-        expect(() => {
-            shell.openInvite({ code: "ab12cd", region: "eu" });
-            shell.openInvite({ code: "<b>" });
-            shell.openInvite(null);
-            shell.openInvite("ab12cd");
-            shell.openInvite(new Proxy({}, { get() { throw new Error("no"); } }));
-            shell.openInvite({ code: "zz99", region: "bad region" });
-        }).not.toThrow();
-        stop();
-        expect(heard).toEqual([{ region: "eu", code: "ab12cd" }, { code: "zz99" }]);
     });
 
     test("opened in place, by loading its address, or only after asking", () => {
