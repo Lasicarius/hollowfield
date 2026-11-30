@@ -34,7 +34,8 @@ writeFileSync(configPath, JSON.stringify({
     gas: { disabled: true },
     region: { id: "test", name: "Test" },
     clientBuild: { file: join(dir, "build.json") },
-    identitySecret: "village-types-test-secret"
+    identitySecret: "village-types-test-secret",
+    matchLog: join(dir, "matches.jsonl")
 }));
 process.env.SERVER_CONFIG = configPath;
 process.env.NODE_ENV = "production";
