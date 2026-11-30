@@ -1312,6 +1312,8 @@ export const Game = new (class Game {
     };
 
     startGame(packet: JoinedData): void {
+        SoundManager.startMatch();
+
         // Sound which notifies the player that the
         // game started if page is out of focus.
         if (!document.hasFocus()) SoundManager.play("join_notification");
@@ -1429,6 +1431,8 @@ export const Game = new (class Game {
             releaseBackGuard();
 
             SoundManager.stopAll();
+            // decoded sounds this match did not use are let go
+            SoundManager.endMatch();
             this.gameOver = true;
             this._socket?.close();
 

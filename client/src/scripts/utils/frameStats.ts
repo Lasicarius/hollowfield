@@ -373,3 +373,131 @@ export class UpdateGapAverage {
         this._average = this.initialMs;
     }
 }
+
+/** A decoded sound held in memory, for {@link soundsOverLimit} and {@link soundsUnusedSince}. */
+export interface HeldSound {
+    readonly id: string
+    /** Size of the decoded samples. */
+    readonly bytes: number
+    /** When it was last started (any clock, the same for all). */
+    readonly lastUsed: number
+    /** Playing now: never released. */
+    readonly playing: boolean
+}
+
+/**
+ * Which decoded sounds to release so that what is held is at most `limitBytes`: the least
+ * recently used first, never one that is playing. If the sounds playing alone are over
+ * the limit, every other one is released and the total stays over until they end.
+ */
+export function soundsOverLimit(sounds: readonly HeldSound[], limitBytes: number): string[] {
+    let total = 0;
+    for (const sound of sounds) total += sound.bytes;
+    if (total <= limitBytes) return [];
+    const candidates = sounds.filter(sound => !sound.playing).sort((a, b) => a.lastUsed - b.lastUsed);
+    const released: string[] = [];
+    for (const sound of candidates) {
+        if (total <= limitBytes) break;
+        released.push(sound.id);
+        total -= sound.bytes;
+    }
+    return released;
+}
+
+/** The decoded sounds not started since `since` and not playing: those a match did not use. */
+export function soundsUnusedSince(sounds: readonly HeldSound[], since: number): string[] {
+    return sounds.filter(sound => !sound.playing && sound.lastUsed < since).map(sound => sound.id);
+}
+
+/** The render-quality setting with touch controls (`mb_render_quality`). */
+export type RenderQuality = "auto" | "sharp" | "balanced" | "fast";
+
+/**
+ * The renderer's resolution (device pixels per CSS pixel) for a quality setting: sharp 2,
+ * balanced 1.5, fast 1, never above the screen's own pixel ratio. Automatic starts sharp.
+ */
+export function qualityResolution(quality: RenderQuality, devicePixelRatio: number): number {
+    const dpr = devicePixelRatio > 0 ? devicePixelRatio : 1;
+    switch (quality) {
+        case "balanced": return Math.min(dpr, 1.5);
+        case "fast": return Math.min(dpr, 1);
+        default: return Math.min(dpr, 2);
+    }
+}
+
+/**
+ * The automatic render quality: starts at the sharpest resolution and steps down (2, then
+ * 1.5, then 1.25) when frames run long for {@link AutoResolution.SLOW_SECONDS} seconds in
+ * a row. It never steps back up: a phone that could not keep up a moment ago will not
+ * keep up after the next fight either, and a picture that sharpens and softens by turns
+ * is worse than one that stays soft.
+ *
+ * A second is slow when its frames took on average more than 1.2 times the frame budget
+ * (the display's refresh interval times the refreshes per frame of the frame-rate cap):
+ * at a 60 fps target, under 50 fps. Pauses (over a second: the page was hidden) end a run.
+ */
+export class AutoResolution {
+    static readonly STEPS = [2, 1.5, 1.25] as const;
+    static readonly SLOW_SECONDS = 3;
+    /** Seconds not judged after a step, while the renderer settles at its new size. */
+    static readonly SETTLE_SECONDS = 2;
+    static readonly SLOW_FACTOR = 1.2;
+
+    private _step: number;
+    private _windowStart: number | undefined;
+    private _windowTime = 0;
+    private _windowFrames = 0;
+    private _slowRun = 0;
+    private _settle = 0;
+
+    /** @param maxResolution the highest resolution allowed (the screen's pixel ratio, at most 2) */
+    constructor(readonly maxResolution: number) {
+        const steps = AutoResolution.STEPS;
+        let step = 0;
+        while (step < steps.length - 1 && steps[step] > maxResolution) step++;
+        this._step = step;
+    }
+
+    /** The resolution to render at now. */
+    get resolution(): number {
+        return Math.min(this.maxResolution, AutoResolution.STEPS[this._step]);
+    }
+
+    /** True once there is no lower step left. */
+    get atLowest(): boolean { return this._step === AutoResolution.STEPS.length - 1; }
+
+    /**
+     * Counts a rendered frame: `frameMs` since the previous one, `budgetMs` the time a frame
+     * may take, `now` a clock in ms. Returns the new resolution when it steps down.
+     */
+    addFrame(frameMs: number, budgetMs: number, now: number): number | undefined {
+        if (!(frameMs > 0) || frameMs > 1000) {
+            // a pause: start again
+            this._windowStart = undefined;
+            this._slowRun = 0;
+            return undefined;
+        }
+        this._windowStart ??= now;
+        this._windowTime += frameMs;
+        this._windowFrames++;
+        if (now - this._windowStart < 1000) return undefined;
+
+        const slow = this._windowTime / this._windowFrames > budgetMs * AutoResolution.SLOW_FACTOR;
+        this._windowStart = now;
+        this._windowTime = 0;
+        this._windowFrames = 0;
+
+        if (this._settle > 0) {
+            this._settle--;
+            return undefined;
+        }
+        this._slowRun = slow ? this._slowRun + 1 : 0;
+        if (this._slowRun < AutoResolution.SLOW_SECONDS || this.atLowest) return undefined;
+
+        this._slowRun = 0;
+        this._settle = AutoResolution.SETTLE_SECONDS;
+        const before = this.resolution;
+        while (!this.atLowest && this.resolution >= before) this._step++;
+        return this.resolution < before ? this.resolution : undefined;
+    }
+}

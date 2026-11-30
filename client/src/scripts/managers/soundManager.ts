@@ -10,6 +10,7 @@ import { GameConsole } from "../console/gameConsole";
 import type { Tween } from "../utils/tween";
 import { Modes, type ModeName } from "@common/definitions/modes";
 import { Boot, withRetries } from "../utils/boot";
+import { soundsOverLimit, soundsUnusedSince, type HeldSound } from "../utils/frameStats";
 
 export interface SoundOptions {
     position?: Vector
@@ -98,8 +99,11 @@ export class GameSound {
             return;
         }
 
+        SoundManager.noteUse(id);
         const instanceOrPromise = PixiSound.sound.play(id, {
             loaded: (_err, _sound, instance) => {
+                // decoded just now: keep the decoded total under its limit
+                SoundManager.keepUnderLimit();
                 if (instance) this.init(instance);
             },
             filters: [this.stereoFilter],
@@ -310,14 +314,104 @@ class SoundManagerClass {
     decodedAudio(): { seconds: number, bytes: number } {
         let seconds = 0;
         let bytes = 0;
-        const sounds = (PixiSound.sound as unknown as { _sounds: Record<string, PixiSound.Sound> })._sounds;
-        for (const id in sounds) {
-            const buffer = (sounds[id].media as { buffer?: AudioBuffer | null } | undefined)?.buffer;
-            if (!buffer) continue;
+        for (const { buffer } of this.held()) {
             seconds += buffer.duration;
             bytes += buffer.length * buffer.numberOfChannels * 4;
         }
         return { seconds, bytes };
+    }
+
+    /*
+        Decoded sound. A sound is decoded the first time it plays and its samples are kept
+        (32-bit floats per channel: a minute of stereo at 48 kHz is 22 MB). Without a limit
+        a long session ends up holding every sound in the file, well over 100 MB. So:
+        - between matches, the sounds the last match did not use are let go;
+        - at any time, the total decoded is kept under DECODED_SOUND_LIMIT, letting go of the
+          sounds used longest ago first, never one that is playing.
+        A sound that was let go is decoded again the next time it plays (it starts a moment
+        late, once). The compressed bytes needed for that are copied just before a sound's
+        first decode, which consumes them.
+    */
+
+    /**
+     * The most decoded sound held at once, in bytes. A busy match decodes 10 to 20 MB
+     * (measured on the village); this leaves room for three such matches' worth of
+     * different sounds while staying a small part of a phone page's memory.
+     */
+    static readonly DECODED_SOUND_LIMIT = 48 * 1024 * 1024;
+
+    /** What is needed to add a sound again after its samples were let go. */
+    private readonly _kept = new Map<string, { readonly source?: ArrayBuffer, readonly url?: string }>();
+    /** When each sound was last started (performance.now()). */
+    private readonly _lastUsed = new Map<string, number>();
+    private _matchStart = 0;
+
+    private _library(): Record<string, PixiSound.Sound> {
+        return (PixiSound.sound as unknown as { _sounds: Record<string, PixiSound.Sound> })._sounds;
+    }
+
+    /** The sounds whose samples are decoded now. */
+    private *held(): Generator<{ id: string, sound: PixiSound.Sound, buffer: AudioBuffer }> {
+        const sounds = this._library();
+        for (const id in sounds) {
+            const sound = sounds[id];
+            const buffer = (sound.media as { buffer?: AudioBuffer | null } | undefined)?.buffer;
+            if (buffer) yield { id, sound, buffer };
+        }
+    }
+
+    /** Called as a sound starts: records the use and, before its first decode, keeps its bytes. */
+    noteUse(id: string): void {
+        this._lastUsed.set(id, performance.now());
+        if (this._kept.has(id)) return;
+        const sound = this._library()[id] as PixiSound.Sound | undefined;
+        if (sound === undefined || sound.isLoaded) return;
+        const source = (sound.media as { source?: ArrayBuffer | null } | undefined)?.source;
+        if (source instanceof ArrayBuffer && source.byteLength > 0) {
+            this._kept.set(id, { source: source.slice(0) });
+        } else if (sound.url) {
+            this._kept.set(id, { url: sound.url });
+        }
+    }
+
+    private _heldList(): HeldSound[] {
+        const list: HeldSound[] = [];
+        for (const { id, sound, buffer } of this.held()) {
+            list.push({
+                id,
+                bytes: buffer.length * buffer.numberOfChannels * 4,
+                lastUsed: this._lastUsed.get(id) ?? 0,
+                playing: sound.isPlaying
+            });
+        }
+        return list;
+    }
+
+    /** Lets go of a sound's samples; it is decoded again when it next plays. */
+    private _release(id: string): boolean {
+        const kept = this._kept.get(id);
+        const sound = this._library()[id] as PixiSound.Sound | undefined;
+        if (kept === undefined || sound === undefined || sound.isPlaying) return false;
+        PixiSound.sound.remove(id);
+        this._kept.delete(id);
+        this.addSound(id, kept.source !== undefined ? { source: kept.source } : { url: kept.url, preload: false });
+        return true;
+    }
+
+    /** Keeps the decoded total at or under the limit. */
+    keepUnderLimit(): void {
+        for (const id of soundsOverLimit(this._heldList(), SoundManagerClass.DECODED_SOUND_LIMIT)) this._release(id);
+    }
+
+    /** A match starts: from now on, a sound it plays counts as used by it. */
+    startMatch(): void {
+        this._matchStart = performance.now();
+    }
+
+    /** A match ended: lets go of the sounds it did not use. */
+    endMatch(): void {
+        for (const id of soundsUnusedSince(this._heldList(), this._matchStart)) this._release(id);
+        this.keepUnderLimit();
     }
 
     has(name: string): boolean {
