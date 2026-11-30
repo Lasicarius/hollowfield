@@ -1167,7 +1167,7 @@ export const LootTables: Record<ModeName, Record<string, LootTable>> = {
             healing, and so on. Small containers (bins, sinks, plants) roll `village_scraps`.
             Guns bring their own ammunition, as everywhere else.
         */
-        // Mostly S- and A-tier guns, so the station leads on the best guns in every match
+        // Mostly S- and A-tier guns, so the station has the best guns in every match
         village_police: [
             { item: "mk14", weight: 0.4 },
             { item: "acr", weight: 0.35 },
