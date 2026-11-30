@@ -13,10 +13,11 @@
  *
  * A second reading goes by sound: Cyrillic and Greek letters are read as the
  * letters they sound like (not as the Latin letters they look like), `ph` as
- * `f`, `y` as `i` and `q` as `g`. In it the same roots are matched again, along
- * with the usual phonetic spellings of the whole-word roots (`nikka`, `phag`,
- * `kyke`, `spick`, `trannie`) and those roots run together with a word such as
- * `boy` or `hunter`.
+ * `f`, `y` as `i` and `q` as `g`. In it the same roots are matched again, with
+ * `v` for `w` (Cyrillic has no w), along with the usual phonetic spellings of the
+ * roots (`phag`, `kyke`, `trannie`, `vetbak`) and those roots run together with
+ * a word such as `boy` or `hunter`. Spellings that are also ordinary names or
+ * words (`Nikka`, `Spick`) count only in the plural or run together.
  */
 
 import { GameConstants } from "@common/constants";
@@ -67,34 +68,61 @@ const ordinaryWords: ReadonlySet<string> = new Set(["jaap"]);
 
 /**
  * The whole-word roots and their usual phonetic spellings, as read by sound
- * (after `soundFold`): matched as a whole word, with an optional plural ending,
- * and optionally run together with one of `compoundTails`. Spellings that are
- * ordinary words or names elsewhere are left out on purpose: a single g
- * (`Niger`, `Nigar`), `nikkah`, `Trani`, `Kun`, `Guk`.
+ * (after `fold` by sound): matched as a whole word, with an optional plural
+ * ending, and optionally run together with one of `compoundTails`. Spellings
+ * that are ordinary words or names elsewhere are left out on purpose: a single g
+ * (`Niger`, `Nigar`), `Nighar`, `nikkah`, `Trani`, `Kun`, `Guk`, `Koon`.
  */
 const soundRoots: readonly string[] = [
-    // The n-word by sound: a doubled g or a g with an h, or a doubled k ending in a or er
-    "n+i+(?:g{2,}|g+h+)(?:a+h*|u+h*|e+r+|a+r+|o+r+)",
-    "n+i+k{2,}(?:a+|e+r+)",
+    // The n-word by sound: a doubled g or a g with an h, or a doubled k ending in er
+    "n+i+g{2,}(?:a+h*|u+h*|e+r+|a+r+|o+r+)",
+    "n+i+g+h+(?:a+h*|u+h*|e+r+|o+r+)",
+    "n+i+k{2,}e+r+",
     "f+a+g+",
     "k+i+k+e+",
-    "s+p+i+(?:c+k*|k+)",
+    "s+p+i+c+",
     "c+h+i+n+k+",
+    "k+h+i+n+k+",
     "c+o{2,}n+",
     "g+o{2,}k+",
     "j+a+p+",
     "p+a+k+i+",
-    "w+o+p+",
+    // Russian plural ending -ы read as i
+    "[wv]+o+p+i*",
     "b+e+a+n+e+r+",
     "t+r+a+n{2,}i+e*",
     "r+e+t+a+r+d+"
+];
+
+/**
+ * Phonetic spellings that are also ordinary names or words (`Nikka` is a name,
+ * `Spick` a word and a family name): matched only with a plural ending or run
+ * together with one of `compoundTails`, never alone.
+ */
+const soundCompoundRoots: readonly string[] = [
+    "n+i+k{2,}a+",
+    "s+p+i+(?:c+k+|k+)"
+];
+
+/**
+ * Phonetic spellings of anywhere roots, matched anywhere in a word read by
+ * sound: `v` for `w`, and the vowels a Cyrillic spelling uses (`ветбэк`,
+ * `тауэлхэд`, `голливог`)
+ */
+const soundAnywhere: readonly string[] = [
+    "[wv]+e+t+b+[ae]+[ck]+",
+    "t+(?:o+|a+u+)[wv]*e+l+h+e+d+",
+    "g+o+l+i+[wv]+o+g+"
 ];
 
 /** Words a slur is run together with in a name: `spicboi`, `fagboy`, `coonhunter` */
 const compoundTails: readonly string[] = ["boi", "boy", "hunter", "killer", "lover", "slayer"];
 
 const plural = "(?:s+|z+)?";
-const soundRegex = new RegExp(`^(?:${soundRoots.join("|")})${plural}(?:(?:${compoundTails.join("|")})${plural})?$`);
+const tails = `(?:${compoundTails.join("|")})`;
+const soundRegex = new RegExp(`^(?:${soundRoots.join("|")})${plural}(?:${tails}${plural})?$`);
+/** The compound-only roots: with a plural ending, a compound tail or both, never bare */
+const soundCompoundRegex = new RegExp(`^(?:${soundCompoundRoots.join("|")})(?:(?:s+|z+)(?:${tails}${plural})?|${tails}${plural})$`);
 
 /**
  * Cyrillic and Greek letters read by sound, for slurs typed in those alphabets
@@ -140,6 +168,10 @@ const anywhereSource = anywhereRoots.map(root => {
 const anywhereRegex = new RegExp(anywhereSource);
 /** The same roots, only at the start of the text */
 const startRegex = new RegExp(`^(?:${anywhereSource})`);
+/** Read by sound: the anywhere roots with `v` for `w`, and their phonetic spellings */
+const soundAnywhereSource = `${anywhereSource.replace(/w/g, "[wv]")}|${soundAnywhere.join("|")}`;
+const soundAnywhereRegex = new RegExp(soundAnywhereSource);
+const soundStartRegex = new RegExp(`^(?:${soundAnywhereSource})`);
 const wordRegex = new RegExp(`^(?:${wordRoots.map(rootPattern).join("|")})(?:s+|z+)?$`);
 
 /** Look-alikes mapped to the letter they stand for (after lower-casing and removing marks) */
@@ -277,14 +309,24 @@ export function containsSlur(name: string): boolean {
     for (const reading of ["shape", "sound"] as const) {
         for (const ambiguousAs of ["i", "l"] as const) {
             const { typed, words, parts } = wordsOf(name, ambiguousAs, reading);
+            const anywhere = reading === "shape" ? anywhereRegex : soundAnywhereRegex;
+            const start = reading === "shape" ? startRegex : soundStartRegex;
             // Anywhere inside a word as typed
-            if (typed.some(word => anywhereRegex.test(word))) return true;
+            if (typed.some(word => anywhere.test(word))) return true;
             // Across spaces, when the match starts at the start of a word: "ab cd"
             for (let i = 0; i < typed.length - 1; i++) {
-                if (startRegex.test(typed.slice(i).join(""))) return true;
+                if (start.test(typed.slice(i).join(""))) return true;
             }
-            const whole = reading === "shape" ? wordRegex : soundRegex;
-            if ([...words, ...parts].some(word => !ordinaryWords.has(word) && whole.test(word))) return true;
+            const matches = reading === "shape"
+                ? (word: string) => wordRegex.test(word)
+                : (word: string) => soundRegex.test(word) || soundCompoundRegex.test(word);
+            if ([...words, ...parts].some(word => !ordinaryWords.has(word) && matches(word))) return true;
+            // A compound-only spelling and its tail typed as two words: "Spick Boy"
+            if (reading === "sound") {
+                for (let i = 0; i < typed.length - 1; i++) {
+                    if (soundCompoundRegex.test(typed[i] + typed[i + 1])) return true;
+                }
+            }
         }
     }
     return false;

@@ -101,17 +101,16 @@ const dodges = [
 console.log("\nSpellings by sound, other alphabets and run-together words are caught");
 const bySound = [
     // Phonetic spellings
-    "nikka",
     "Nikkas",
-    "N1KKA",
+    "nikkaboi",
     "nygger",
     "nigher",
     "phag",
     "phaggot",
     "kyke",
     "kykes",
-    "spick",
     "Spick Boy",
+    "spicks",
     "trannie",
     "TRANNIES",
     // Run together with another word
@@ -126,8 +125,20 @@ const bySound = [
     "нигга",
     "фаггот",
     "Фаг",
-    "спик",
+    "спикбой",
     "чинк",
+    "кхинк",
+    // Roots with a w, typed in Cyrillic (which has no w) or with a v
+    "воп",
+    "вопы",
+    "vop",
+    "ветбак",
+    "ветбэк",
+    "vetback",
+    "голливог",
+    "gollivog",
+    "тауэлхэд",
+    "тауэлхед",
     "джап",
     "паки",
     "транни",
@@ -218,7 +229,22 @@ const ordinary = [
     "Sp Ic",
     "Big Ger",
     "Agent007",
-    "Spic3y Chef"
+    "Spic3y Chef",
+    // Names and words spelled like a slur read by sound
+    "Nikka",
+    "N1KKA",
+    "Nikka Singh",
+    "Nikka Whisky",
+    "Никка",
+    "Spick",
+    "Spick and Span",
+    "Спик",
+    "Nighar",
+    "Vova",
+    "Voprosy",
+    "Вопрос",
+    "Vetbaza",
+    "Golovin"
 ];
 const changed = ordinary.filter(name => cleanName(name) !== name);
 check(`${ordinary.length} ordinary names and words pass unchanged`, ordinary.length >= 40 && changed.length === 0,
