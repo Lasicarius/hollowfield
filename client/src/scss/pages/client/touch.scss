@@ -224,6 +224,24 @@ $tap: 44px; // smallest tap target (Apple's guideline; Android's 48dp is close t
         min-width: $tap;
     }
 
+    // End of match: the cards at 60% as on any screen up to 1280px, but by zoom where the
+    // browser has it, so the row takes only the room it is drawn in: a scaled box keeps
+    // its full size in the layout, which pushed four cards off the side of a phone and
+    // the second row of buttons below the screen. The row wraps rather than overflow.
+    html.touch-controls #player-game-over-cards {
+        flex-wrap: wrap;
+        justify-content: center;
+
+        @media (max-width: 1280px) {
+            bottom: auto;
+
+            @supports (zoom: 0.6) {
+                transform: none;
+                zoom: 0.6;
+            }
+        }
+    }
+
     // End of match: the buttons at full size instead of scaled to 0.6 (27px tall)
     html.touch-controls #game-over-overlay {
         overflow-y: auto;
