@@ -1975,6 +1975,56 @@ const shed = (num: number, ceilingTint: number): BuildingDefinition => ({
     ]
 });
 
+/*
+    The village map's own pieces. The streets and fields carry only ground colours and
+    floors, so they draw on the map but block nothing; their geometry is given relative to
+    the centre of the map, where the village places them.
+*/
+export const VillageStreetLayout = {
+    /** The main street runs west to east through the centre. */
+    main: RectangleHitbox.fromRect(764, 22, Vec(0, 0)),
+    /** The paved square at the centre, in front of the church. */
+    square: RectangleHitbox.fromRect(100, 100, Vec(0, 0)),
+    /** Two lanes cross the main street from north to south. */
+    westLane: RectangleHitbox.fromRect(16, 764, Vec(-152, 0)),
+    eastLane: RectangleHitbox.fromRect(16, 764, Vec(168, 0))
+};
+
+const villageStreetColors = {
+    asphalt: 0x3f3e3a,
+    paving: 0x7d7a70,
+    gravel: 0x6b6a3f,
+    paint: 0xb9a05c,
+    crack: 0x2e2a24
+};
+
+/** Faded paint dashes along the middle of the main street, with gaps where it is worn away. */
+const villageStreetDashes = (): Array<{ color: number, hitbox: RectangleHitbox }> => {
+    const dashes: Array<{ color: number, hitbox: RectangleHitbox }> = [];
+    const { min, max } = VillageStreetLayout.main;
+    for (let x = min.x + 12, i = 0; x < max.x - 12; x += 20, i++) {
+        if (Math.abs(x) < 58 || i % 5 === 3) continue; // no paint across the square, and some dashes are gone
+        dashes.push({ color: villageStreetColors.paint, hitbox: RectangleHitbox.fromRect(9, 0.9, Vec(x, 0)) });
+    }
+    return dashes;
+};
+
+/** Ploughed fields: dark earth with rows of dry crops. Each entry is a field centre and size. */
+export const VillageFields: ReadonlyArray<{ readonly center: Vector, readonly width: number, readonly height: number }> = [
+    { center: Vec(-330, -95), width: 120, height: 90 },
+    { center: Vec(-330, 110), width: 120, height: 110 },
+    { center: Vec(-30, 300), width: 110, height: 70 }
+];
+
+const villageFieldGraphics = (): Array<{ color: number, hitbox: RectangleHitbox }> =>
+    VillageFields.flatMap(({ center, width, height }) => {
+        const out = [{ color: 0x4a3823, hitbox: RectangleHitbox.fromRect(width, height, center) }];
+        for (let y = center.y - height / 2 + 5; y < center.y + height / 2 - 3; y += 8) {
+            out.push({ color: 0x7a7446, hitbox: RectangleHitbox.fromRect(width - 6, 3, Vec(center.x, y)) });
+        }
+        return out;
+    });
+
 export const Buildings = new ObjectDefinitions<BuildingDefinition>([
     pallet(1, [
         { idString: "box", position: Vec(-2.3, -1.5) },
@@ -17091,5 +17141,161 @@ export const Buildings = new ObjectDefinitions<BuildingDefinition>([
         { idString: { grenade_box: 1, box: 0.25 }, position: Vec(41.32, 21.72), outdoors: true },
         { idString: iglooOuterObstacle, position: Vec(-34.44, -15.76), outdoors: true },
         { idString: iglooOuterObstacle, position: Vec(-35.05, 14.72), outdoors: true }
-    ])
+    ]),
+
+    // -------------------------------------------------------------------------
+    // Village
+    // -------------------------------------------------------------------------
+
+    /*
+        A stone church with a cross-shaped plan: a long nave running north to south, a
+        transept across its northern half, and a small tower at the south end holding the
+        main door. Its walls are part of the building and cannot be broken. A single
+        stairway at the north end of the nave leads down to a bunker on the basement layer.
+    */
+    {
+        idString: "village_church",
+        name: "Church",
+        defType: DefinitionType.Building,
+        material: "stone",
+        particle: "rock_particle",
+        particleVariations: 2,
+        hitbox: new GroupHitbox(
+            // Nave, north end and the side walls north of the transept
+            RectangleHitbox.fromRect(32, 2, Vec(0, -39)),
+            RectangleHitbox.fromRect(2, 18, Vec(-15, -31)),
+            RectangleHitbox.fromRect(2, 18, Vec(15, -31)),
+            // West arm of the transept, with a window in its end wall
+            RectangleHitbox.fromRect(18, 2, Vec(-23, -21)),
+            RectangleHitbox.fromRect(18, 2, Vec(-23, -7)),
+            RectangleHitbox.fromRect(2, 3, Vec(-31, -20.5)),
+            RectangleHitbox.fromRect(2, 3, Vec(-31, -7.5)),
+            // East arm of the transept, with a side door in its end wall
+            RectangleHitbox.fromRect(18, 2, Vec(23, -21)),
+            RectangleHitbox.fromRect(18, 2, Vec(23, -7)),
+            RectangleHitbox.fromRect(2, 2.925, Vec(31, -20.54)),
+            RectangleHitbox.fromRect(2, 2.925, Vec(31, -7.46)),
+            // Nave side walls south of the transept, two windows each
+            RectangleHitbox.fromRect(2, 7, Vec(-15, -4.5)),
+            RectangleHitbox.fromRect(2, 8, Vec(-15, 13)),
+            RectangleHitbox.fromRect(2, 7, Vec(-15, 30.5)),
+            RectangleHitbox.fromRect(2, 7, Vec(15, -4.5)),
+            RectangleHitbox.fromRect(2, 8, Vec(15, 13)),
+            RectangleHitbox.fromRect(2, 7, Vec(15, 30.5)),
+            // South end of the nave, open into the tower
+            RectangleHitbox.fromRect(11, 2, Vec(-10.5, 33)),
+            RectangleHitbox.fromRect(11, 2, Vec(10.5, 33)),
+            // Tower, with the main door facing south
+            RectangleHitbox.fromRect(2, 16, Vec(-8, 42)),
+            RectangleHitbox.fromRect(2, 16, Vec(8, 42)),
+            RectangleHitbox.fromRect(3.925, 2, Vec(-7.04, 49)),
+            RectangleHitbox.fromRect(3.925, 2, Vec(7.04, 49)),
+            // The back lip of the stairwell, so the stairs are entered from the south only
+            RectangleHitbox.fromRect(12, 1, Vec(0, -36.7))
+        ),
+        spawnHitbox: RectangleHitbox.fromRect(72, 104, Vec(0, 6)),
+        ceilingHitbox: new GroupHitbox(
+            RectangleHitbox.fromRect(28, 70, Vec(0, -3)),
+            RectangleHitbox.fromRect(60, 12, Vec(0, -14)),
+            RectangleHitbox.fromRect(14, 16, Vec(0, 41))
+        ),
+        ceilingImages: [{
+            key: "village_church_ceiling",
+            position: Vec(0, 5.5),
+            scale: Vec(2, 2)
+        }],
+        floorImages: [{
+            key: "small_bunker_entrance_floor",
+            position: Vec(-0.05, -29),
+            scale: Vec(2.2, 2.2)
+        }],
+        graphics: [
+            // Flagstone floor with a worn runner down the aisle
+            { color: 0x7d7a70, hitbox: RectangleHitbox.fromRect(28, 70, Vec(0, -3)) },
+            { color: 0x7d7a70, hitbox: RectangleHitbox.fromRect(60, 12, Vec(0, -14)) },
+            { color: 0x7d7a70, hitbox: RectangleHitbox.fromRect(14, 16, Vec(0, 41)) },
+            { color: 0x7a3a1f, hitbox: RectangleHitbox.fromRect(6, 50, Vec(0, 8)) },
+            // Walls: a dark edge with a lighter stone core
+            ...[
+                [32, 2, 0, -39], [2, 18, -15, -31], [2, 18, 15, -31],
+                [18, 2, -23, -21], [18, 2, -23, -7], [2, 16, -31, -14],
+                [18, 2, 23, -21], [18, 2, 23, -7], [2, 16, 31, -14],
+                [2, 42, -15, 13], [2, 42, 15, 13],
+                [11, 2, -10.5, 33], [11, 2, 10.5, 33],
+                [2, 16, -8, 42], [2, 16, 8, 42], [18, 2, 0, 49]
+            ].flatMap(([w, h, x, y]) => [
+                { color: 0x2e2a24, hitbox: RectangleHitbox.fromRect(w, h, Vec(x, y)) },
+                { color: 0x8a9093, hitbox: RectangleHitbox.fromRect(Math.max(w - 0.8, 0.8), Math.max(h - 0.8, 0.8), Vec(x, y)) }
+            ])
+        ],
+        floors: [{
+            type: FloorNames.Stone,
+            hitbox: new GroupHitbox(
+                RectangleHitbox.fromRect(28, 70, Vec(0, -3)),
+                RectangleHitbox.fromRect(60, 12, Vec(0, -14)),
+                RectangleHitbox.fromRect(14, 16, Vec(0, 41))
+            )
+        }],
+        obstacles: IS_CLIENT ? undefined : [
+            { idString: "door", position: Vec(0, 49), rotation: 0 },
+            { idString: "door", position: Vec(31, -14), rotation: 1 },
+            { idString: "window", position: Vec(-31, -14), rotation: 0 },
+            { idString: "window", position: Vec(-15, 4), rotation: 0 },
+            { idString: "window", position: Vec(-15, 22), rotation: 0 },
+            { idString: "window", position: Vec(15, 4), rotation: 0 },
+            { idString: "window", position: Vec(15, 22), rotation: 0 },
+            { idString: "piano", position: Vec(-22, -14), rotation: 0 },
+            { idString: "bookshelf", position: Vec(16, -18.8), rotation: 0 },
+            { idString: "small_table", position: Vec(-9, 26), rotation: 0 },
+            { idString: "box", position: Vec(10, 28) },
+            { idString: "potted_plant", position: Vec(10, -33.5) },
+            { idString: "potted_plant", position: Vec(-10, -33.5) }
+        ],
+        subBuildings: IS_CLIENT ? undefined : [
+            { idString: "small_bunker_entrance", position: Vec(0, -29), layer: Layer.ToBasement },
+            { idString: "small_bunker_main", position: Vec(0, -54), layer: Layer.Basement }
+        ]
+    },
+
+    /** The village streets: ground colour and stone floor only, so they draw on the map and block nothing. */
+    {
+        idString: "village_streets",
+        name: "Village Streets",
+        defType: DefinitionType.Building,
+        spawnHitbox: new GroupHitbox(
+            VillageStreetLayout.main,
+            VillageStreetLayout.square,
+            VillageStreetLayout.westLane,
+            VillageStreetLayout.eastLane
+        ),
+        groundGraphics: [
+            { color: villageStreetColors.gravel, hitbox: VillageStreetLayout.westLane },
+            { color: villageStreetColors.gravel, hitbox: VillageStreetLayout.eastLane },
+            { color: villageStreetColors.asphalt, hitbox: VillageStreetLayout.main },
+            { color: villageStreetColors.paving, hitbox: VillageStreetLayout.square },
+            ...villageStreetDashes(),
+            // Cracks in the paving of the square
+            { color: villageStreetColors.crack, hitbox: RectangleHitbox.fromRect(14, 0.8, Vec(-24, -30)) },
+            { color: villageStreetColors.crack, hitbox: RectangleHitbox.fromRect(0.8, 10, Vec(-17, -25.4)) },
+            { color: villageStreetColors.crack, hitbox: RectangleHitbox.fromRect(18, 0.8, Vec(20, 33)) }
+        ],
+        floors: [{
+            type: FloorNames.Stone,
+            hitbox: new GroupHitbox(
+                VillageStreetLayout.main,
+                VillageStreetLayout.square,
+                VillageStreetLayout.westLane,
+                VillageStreetLayout.eastLane
+            )
+        }]
+    },
+
+    /** Ploughed fields around the farm: ground colour only. */
+    {
+        idString: "village_fields",
+        name: "Village Fields",
+        defType: DefinitionType.Building,
+        spawnHitbox: new GroupHitbox(...VillageFields.map(({ center, width, height }) => RectangleHitbox.fromRect(width, height, center))),
+        groundGraphics: villageFieldGraphics()
+    }
 ]);
