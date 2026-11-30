@@ -66,7 +66,7 @@ import { AutoResolution, FrameGate, PerfRecorder, UpdateGapAverage, frameBudgetM
 import { setUpNetGraph } from "./utils/graph/netGraph";
 import { Identity } from "./utils/identity";
 import { guardBackDuringMatch, releaseBackGuard } from "./utils/backGuard";
-import { setInPlay } from "./utils/mobile";
+import { matchBegan, matchLeft, matchOver, matchSpectating, setInPlay } from "./utils/mobile";
 import { loadSpritesheets, maxTextureSize, prefetchSpritesheets, spritesheetLoadPromise, SuroiSprite } from "./utils/pixi";
 import { Boot } from "./utils/boot";
 import { startShellBoot } from "./utils/nativeShell";
@@ -1257,6 +1257,7 @@ export const Game = new (class Game {
             case PacketType.GameOver:
                 setInPlay(false);
                 UIManager.showGameOverScreen(packet);
+                matchOver(packet.rank === 1);
                 this.reportFrameStats(true);
                 break;
             case PacketType.Kill:
@@ -1365,6 +1366,7 @@ export const Game = new (class Game {
         ui.canvas.addClass("active");
         ui.splashUi.fadeOut(400, () => resetPlayButtons());
         setInPlay(true);
+        matchBegan(this._socket);
         // A back gesture during the match must not leave the page
         guardBackDuringMatch();
 
@@ -1479,6 +1481,7 @@ export const Game = new (class Game {
 
                 if (teamSocket) ui.createTeamMenu.fadeIn(250, resolve);
                 else resolve();
+                matchLeft();
             });
         });
     }
@@ -1819,6 +1822,7 @@ export const Game = new (class Game {
             if (this.spectating && playerData.teamID !== undefined && playerData.id !== undefined) {
                 this.teamID = playerData.teamID;
             }
+            if (this.spectating) matchSpectating();
         }
 
         for (const deletedPlayerId of updateData.deletedPlayers ?? []) {

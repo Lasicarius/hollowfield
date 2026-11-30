@@ -1,11 +1,10 @@
 import { GameConstants, Layer, ZIndexes } from "@common/constants";
 import { type ExplosionDefinition } from "@common/definitions/explosions";
 import { adjacentOrEqualLayer } from "@common/utils/layer";
-import { EaseFunctions } from "@common/utils/math";
+import { EaseFunctions, Geometry } from "@common/utils/math";
 import { randomFloat, randomPointInsideCircle } from "@common/utils/random";
 import { FloorTypes } from "@common/utils/terrain";
 import { Vec, type Vector } from "@common/utils/vector";
-import { isMobile } from "pixi.js";
 import { GameConsole } from "../console/gameConsole";
 import { Game } from "../game";
 import { CameraManager } from "../managers/cameraManager";
@@ -14,6 +13,7 @@ import { ParticleManager } from "../managers/particleManager";
 import { SoundManager } from "../managers/soundManager";
 import { DIFF_LAYER_HITBOX_OPACITY, SHOCKWAVE_EXPLOSION_MULTIPLIERS } from "../utils/constants";
 import { DebugRenderer } from "../utils/debugRenderer";
+import { Haptics } from "../utils/haptics";
 import { SuroiSprite, toPixiCoords } from "../utils/pixi";
 
 export function explosion(definition: ExplosionDefinition, position: Vector, layer: Layer): void {
@@ -97,10 +97,14 @@ export function explosion(definition: ExplosionDefinition, position: Vector, lay
         );
     }
 
-    if (GameConsole.getBuiltInCVar("mb_haptics") && isMobile.any) {
-        navigator.vibrate?.(
-            definition.animation.duration * 0.75
-        );
+    // Felt when it goes off close to the player (within twice its reach); haptics.ts decides the rest
+    const player = Game.activePlayer;
+    if (
+        player !== undefined
+        && isOnSameLayer
+        && Geometry.distanceSquared(player.position, position) <= (2 * definition.radius.max) ** 2
+    ) {
+        Haptics.play("explosion");
     }
 
     if (definition.sound !== undefined) {

@@ -35,6 +35,7 @@ import { copyText } from "./utils/clipboard";
 import { Identity } from "./utils/identity";
 import { canRequestFullscreen, html, requestFullscreen } from "./utils/misc";
 import { motionWithoutPermission, setUpMobile } from "./utils/mobile";
+import { inShell, openOutside, post } from "./utils/nativeShell";
 import { bindPress, bindTap, dispatchHaptic, startHold, TouchHud } from "./utils/touchHud";
 import { addressParty, addressWithParty, deferred, inviteLink, inviteRegionAtStart, isPartyCode, LobbyAttempts, lobbyRefusal, MATCHMAKING_RETRY_DELAYS, matchmakingRetryDelay, partyCodeFromText, refusalOutcome, rememberAddressParty, rememberInviteRegion, type Deferred, type PartyCodeStore } from "./utils/partyLink";
 import { bootstrapAddresses, chooseAutomatic, cleanRegionList, failoverRegions, isRegionId, measureRegion, readRemembered, rememberedText, resolveRegion, signalLevel, versionUse, type Candidate, type ChoiceSource, type PingResult, type PingTools, type RememberedChoice } from "./utils/regionChoice";
@@ -1068,7 +1069,8 @@ export async function setUpUI(): Promise<void> {
         }
         lobbyWaiting.toggle(joinedTeam && !globalIsLeader && !canJoinStarted && !startWaiting && lobbyWait === undefined);
         copyUrl.toggleClass("btn-disabled", inviteUrl === undefined);
-        shareUrl.toggle(inviteUrl !== undefined && typeof navigator.share === "function");
+        // Inside the app the app's own share sheet takes the link
+        shareUrl.toggle(inviteUrl !== undefined && (inShell() || typeof navigator.share === "function"));
     };
 
     const showLobby = (): void => {
@@ -1907,7 +1909,12 @@ export async function setUpUI(): Promise<void> {
     });
 
     shareUrl.on("click", () => {
-        if (inviteUrl === undefined || typeof navigator.share !== "function") return;
+        if (inviteUrl === undefined) return;
+        if (inShell()) {
+            post({ type: "share", url: inviteUrl, text: Brand.name });
+            return;
+        }
+        if (typeof navigator.share !== "function") return;
         navigator.share({ title: Brand.name, url: inviteUrl }).catch(() => { /* closed by the player, or not allowed */ });
     });
 
@@ -2020,7 +2027,8 @@ export async function setUpUI(): Promise<void> {
     // Event listener for rules button
     rulesBtn.on("click", () => {
         GameConsole.setBuiltInCVar("cv_rules_acknowledged", true);
-        window.open("/rules/", "_blank")?.focus();
+        // inside the app in the system browser, so the game stays where it is
+        openOutside("/rules/");
     });
 
     $("#btn-quit-game, #btn-spectate-menu, #btn-menu").on("click", () => {

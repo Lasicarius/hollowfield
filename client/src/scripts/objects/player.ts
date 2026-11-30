@@ -34,6 +34,7 @@ import { type GameSound, SoundManager } from "../managers/soundManager";
 import { UIManager } from "../managers/uiManager";
 import { BULLET_WHIZ_SCALE, DIFF_LAYER_HITBOX_OPACITY, HITBOX_COLORS, PIXI_SCALE, PLAYER_PARTICLE_ZINDEX, TEAMMATE_COLORS, UI_DEBUG_MODE } from "../utils/constants";
 import { DebugRenderer } from "../utils/debugRenderer";
+import { Haptics } from "../utils/haptics";
 import { SuroiSprite, toPixiCoords } from "../utils/pixi";
 import { translate } from "../utils/translations/translations";
 import { type TranslationKeys } from "../utils/translations/typings";
@@ -1784,6 +1785,8 @@ export class Player extends GameObject.derive(ObjectCategory.Player) {
 
                             const hitbox = getMeleeHitbox(this, this.activeItem);
                             const hits = getMeleeTargets<Player | Obstacle | Projectile | Building>(hitbox, this.activeItem, this, Game.isTeamMode, Game.objects);
+                            // the player's own blow landed on someone
+                            if (this.isActivePlayer && hits.some(hit => hit.object.isPlayer)) Haptics.play("hit");
 
                             for (const hit of hits) {
                                 const target = hit.object;
@@ -2271,6 +2274,9 @@ export class Player extends GameObject.derive(ObjectCategory.Player) {
     get bloodDecals(): Set<Particle> { return this._bloodDecals; }
 
     hitEffect(position: Vector, angle: number, sound?: string): void {
+        // the player is hit (a shot, a blow, bleeding while downed)
+        if (this.isActivePlayer) Haptics.play("hurt");
+
         if (!Game.gameOver) {
             SoundManager.play(
                 sound ?? `${

@@ -135,6 +135,13 @@
 "settings_render_quality_sharp": "Sharp"
 "settings_render_quality_balanced": "Balanced"
 "settings_render_quality_fast": "Fast"
+// Inside the app: the settings' about section and an invite opened during play
+"settings_about": "About"
+"app_invite_title": "Join your friend's party?"
+"app_invite_leave_match": "You will leave this match."
+"app_invite_leave_party": "You will leave your current party."
+"app_invite_join": "Join"
+"app_invite_stay": "Stay"
 "loadout_skins": "Skins"
 "loadout_emotes": "Emotes"
 "loadout_crosshairs": "Crosshairs"

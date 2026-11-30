@@ -14,6 +14,7 @@ import { CameraManager } from "../managers/cameraManager";
 import { ParticleManager } from "../managers/particleManager";
 import { SoundManager } from "../managers/soundManager";
 import { PIXI_SCALE, SATURATION_SOUND_SPEED, SPLIT_SOUND_SPEED, THIN_SOUND_SPEED } from "../utils/constants";
+import { Haptics } from "../utils/haptics";
 import { SuroiSprite, toPixiCoords } from "../utils/pixi";
 import type { Building } from "./building";
 import { type Obstacle } from "./obstacle";
@@ -185,6 +186,8 @@ export class Bullet extends BaseBullet {
                         });
                 } else {
                     (object as Player | Obstacle | Building | Projectile).hitEffect(point, Math.atan2(normal.y, normal.x));
+                    // the player's own shot landed on someone
+                    if (isPlayer && this.sourceID === Game.activePlayerID && object.id !== this.sourceID) Haptics.play("hit");
                 }
 
                 this.collidedIDs.add(object.id);

@@ -1047,3 +1047,106 @@ $hud-chip: var(--hud-chip, 26px);
         }
     }
 }
+
+// ---- Inside the iOS app ----
+//
+// The app puts `ios-app` on <html> before the page loads (and a small style of its own
+// with the same no-selection rules). The app is always full screen and sideways, so the
+// page shows nothing that only makes sense in a browser. Not under a pointer query: the
+// class alone says where the page is.
+
+// Nothing selectable, no callouts and no text cursor on a long press, outside text fields
+html.ios-app,
+html.ios-app body,
+html.ios-app *:not(input):not(textarea):not([contenteditable]) {
+    -webkit-touch-callout: none;
+    -webkit-user-select: none;
+    user-select: none;
+    -webkit-tap-highlight-color: transparent;
+}
+
+html.ios-app input,
+html.ios-app textarea,
+html.ios-app [contenteditable] {
+    -webkit-touch-callout: default;
+    -webkit-user-select: text;
+    user-select: text;
+}
+
+// No rotate prompts and no full-screen button: the app is sideways and full screen
+html.ios-app #rotate-overlay,
+html.ios-app #splash-rotate-message,
+html.ios-app #btn-fullscreen {
+    display: none !important;
+}
+
+// The footer row (build line, credits and legal links) lives in Settings, Mobile tab
+// (moved there by mobile.ts): plain lines in the dialog instead of corner boxes
+html.ios-app #app-about {
+    margin-top: 12px;
+
+    h4 {
+        margin: 0 0 6px;
+    }
+
+    #splash-version,
+    #splash-partners {
+        position: static;
+        display: flex;
+        flex-wrap: wrap;
+        align-items: center;
+        gap: 0 2px;
+        width: auto;
+        max-width: none;
+        margin: 0 0 6px;
+        padding: 0;
+        background: none;
+        box-shadow: none;
+        font-size: 14px;
+        text-shadow: none;
+    }
+
+    #splash-version-text {
+        opacity: 0.8;
+    }
+
+    #splash-partners a {
+        display: inline-flex;
+        align-items: center;
+        min-height: $tap;
+        padding: 0 8px;
+    }
+}
+
+// The question asked when an invite arrives during a match or in another party
+html.ios-app #app-invite-question {
+    position: fixed;
+    top: 50%;
+    left: 50%;
+    transform: translate(-50%, -50%);
+    z-index: 100001;
+    width: min(380px, calc(100vw - var(--inset-left) - var(--inset-right) - 24px));
+    padding: 16px 20px !important;
+    background: #2b2a22; // the palette's $bg (this sheet does not load the palette)
+    color: white;
+    text-align: center;
+
+    h3 {
+        margin: 0 0 8px;
+    }
+
+    p {
+        margin: 0 0 16px;
+    }
+
+    .app-invite-buttons {
+        display: flex;
+        gap: 12px;
+
+        .btn {
+            flex: 1;
+            min-height: $tap;
+            margin: 0;
+        }
+    }
+}
