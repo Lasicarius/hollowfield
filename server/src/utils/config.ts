@@ -10,6 +10,7 @@ import type { ConfigSchema } from "./config.d";
       SERVER_CONFIG    path of a different config file to load instead
       SERVER_HOSTNAME  overrides "hostname"
       SERVER_PORT      overrides "port"
+      SERVER_MAP       overrides "map", for example "normal" or "singleBuilding:barn"
 
     Public addresses, allowed origins and the other network settings have their
     own variables; see utils/net.ts.
@@ -26,9 +27,11 @@ const file = (
 
 const envPort = Number(process.env.SERVER_PORT);
 const envHostname = process.env.SERVER_HOSTNAME?.trim();
+const envMap = process.env.SERVER_MAP?.trim();
 
 export const Config: ConfigSchema = {
     ...file,
     ...(envHostname ? { hostname: envHostname } : {}),
-    ...(Number.isInteger(envPort) && envPort > 0 ? { port: envPort } : {})
+    ...(Number.isInteger(envPort) && envPort > 0 ? { port: envPort } : {}),
+    ...(envMap ? { map: envMap } : {})
 };

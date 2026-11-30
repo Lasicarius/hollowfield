@@ -2,7 +2,7 @@
     "$schema": "../server/config.schema.json",
     "hostname": "127.0.0.1",
     "port": 8000,
-    "map": "normal",
+    "map": "village",
     "teamMode": "solo",
     "spawn": { "mode": "default" },
     "maxPlayersPerGame": 80,
