@@ -167,6 +167,8 @@ export interface LobbyRequest {
     readonly creatorKey: string
     /** Code of the lobby to join; undefined to create a new one */
     readonly teamID?: string
+    /** A page rejoining its own lobby after a reload; not an invite joined */
+    readonly rejoin: boolean
     readonly name: string
     readonly skin: string
     readonly badge?: string

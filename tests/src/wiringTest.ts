@@ -613,6 +613,27 @@ async function analyticsOn(): Promise<void> {
         leader.socket.close();
         member.socket.close();
 
+        // A page that reloads comes back to its own lobby with rejoin=1: that is
+        // the same member, not one more invite joined
+        const invitesJoined = async(): Promise<number> => (await statsJson(server, "?days=1")).perDay[0]?.invitesJoined ?? -1;
+        const host = openLobby(server, 12, { name: "host" });
+        await lobbyJoined(host);
+        const hostCode = String(host.last(CustomTeamMessages.Join)?.teamID);
+        const beforeGuest = await invitesJoined();
+        const guest = openLobby(server, 13, { name: "guest", teamID: hostCode });
+        await lobbyJoined(guest);
+        const afterGuest = await invitesJoined();
+        guest.socket.close();
+        await until(() => (host.last(CustomTeamMessages.Update)?.players as unknown[] | undefined)?.length === 1);
+        const reloaded = openLobby(server, 13, { name: "guest", teamID: hostCode, rejoin: "1" });
+        const reloadedIn = await lobbyJoined(reloaded);
+        const afterRejoin = await invitesJoined();
+        check("a member who joins by the code counts as an invite joined; the same page rejoining with rejoin=1 does not",
+            afterGuest === beforeGuest + 1 && reloadedIn && afterRejoin === afterGuest,
+            `before ${beforeGuest}, after the join ${afterGuest}, rejoined ${reloadedIn}, after the rejoin ${afterRejoin}`);
+        host.socket.close();
+        reloaded.socket.close();
+
         console.log("\nThe stats route");
         const noCredentials = await fetch(`${server.apiUrl}/api/stats`, { headers: from(9) });
         check("401 without credentials, asking for Basic authentication",

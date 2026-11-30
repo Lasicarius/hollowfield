@@ -668,7 +668,10 @@ if (Cluster.isPrimary && require.main === module) {
                 // A missing or bad token is no reason to refuse: the member has no id.
                 const playerId = Net.verifyPlayerToken(searchParams.get("token") ?? undefined);
 
-                const request: LobbyRequest = { ip, creatorKey, teamID, name, skin, badge, nameColor, playerId };
+                // A page coming back to its own lobby after a reload says so
+                const rejoin = searchParams.get("rejoin") === "1";
+
+                const request: LobbyRequest = { ip, creatorKey, teamID, rejoin, name, skin, badge, nameColor, playerId };
                 const upgraded = res.upgrade(req, {
                     data: { request, messageCount: 0, messageWindowStart: 0 } satisfies CustomTeamPlayerContainer
                 });
@@ -712,7 +715,9 @@ if (Cluster.isPrimary && require.main === module) {
                 player.socket = socket;
                 team.addPlayer(player);
 
-                callPartyHook(created ? "created" : "joined", request.playerId, team.id);
+                // A rejoin after a reload is the same member, not a new invite joined
+                if (created) callPartyHook("created", request.playerId, team.id);
+                else if (!request.rejoin) callPartyHook("joined", request.playerId, team.id);
             },
 
             message(socket: Bun.ServerWebSocket<CustomTeamPlayerContainer>, message: string | Buffer) {
