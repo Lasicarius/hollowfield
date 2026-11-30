@@ -1,15 +1,18 @@
-// Phone-only layout rules of the client, checked against the compiled stylesheet.
+// Phone-only layout rules of the client.
 // Run with `bun test src/touchLayout.test.ts` from tests/.
 //
-// The in-game HUD on a landscape phone is modelled from the compiled CSS (the values the
-// browser would pick for a touch device at the given viewport) to check that the healing
-// item slots stay clear of the minimap and the round buttons beside it, which sit above
-// them and take their taps.
+// The in-game HUD on a phone is one table of rectangles (client/src/scripts/utils/hudLayout.ts)
+// resolved for a viewport, its safe-area insets, a HUD size and the left-handed setting.
+// The checks below resolve it for the phone sizes the client is looked at with and check
+// that nothing that takes touches overlaps, leaves the HUD box, is smaller than 44 design
+// pixels, or reaches into the circle around either stick's rest position. The rest of the
+// file checks phone rules of the compiled stylesheet.
 import { describe, expect, test } from "@jest/globals";
 import { readFileSync } from "node:fs";
 import path from "node:path";
 import postcss from "postcss";
 import * as sass from "sass";
+import { distanceToShape, MIN_DESIGN_BOX, PHONE_HUD, rectsOverlap, resolveHud, THUMB_RADIUS, type HudLayout, type Insets } from "../../client/src/scripts/utils/hudLayout";
 
 const clientDir = path.join(__dirname, "../../client");
 const css = sass.compile(path.join(clientDir, "src/scss/pages/client.scss"), { style: "expanded" }).css;
@@ -106,129 +109,6 @@ function inset(vp: Viewport, side: "top" | "right" | "bottom" | "left"): number 
     return Math.max(vp.safe?.[side] ?? 0, 12);
 }
 
-interface Box { readonly left: number, readonly top: number, readonly right: number, readonly bottom: number }
-
-function overlaps(a: Box, b: Box): boolean {
-    return a.left < b.right && b.left < a.right && a.top < b.bottom && b.top < a.bottom;
-}
-
-const HEALING_ITEMS = 5; // every HealingItems definition gets a slot, shown or not
-
-/** Boxes in the coordinates of the inset HUD box (#game-ui). */
-function hudLayout(vp: Viewport): { healing: Box, minimap: Box, mobileOptions: Box, equipment: Box, perks: Box } {
-    const hudHeight = vp.height - inset(vp, "top") - inset(vp, "bottom");
-
-    // #healing-items-container: absolutely placed from the bottom left of #game-ui
-    const container = ["#healing-items-container", "html.touch-controls #healing-items-container"];
-    const slot = [".inventory-container .inventory-slot", ".items-container .item-slot", "html.touch-controls #healing-items-container .item-slot"];
-    const slotHeight = Math.max(px(computed(slot, "height", vp)), px(computed(slot, "min-height", vp)));
-    const slotWidth = Math.max(px(computed(slot, "width", vp)), px(computed(slot, "min-width", vp)));
-    const gap = px(computed([".inventory-container", ...container], "gap", vp));
-    const display = computed([".inventory-container", ...container], "display", vp);
-    const columns = display === "grid"
-        ? Number(/repeat\((\d+)/.exec(computed(container, "grid-template-columns", vp) ?? "")?.[1] ?? 1)
-        : 1;
-    const rows = Math.ceil(HEALING_ITEMS / columns);
-    const healingBottom = hudHeight - px(computed(container, "bottom", vp));
-    const healingLeft = px(computed(container, "left", vp));
-    const healing: Box = {
-        left: healingLeft,
-        right: healingLeft + columns * slotWidth + (columns - 1) * gap,
-        bottom: healingBottom,
-        top: healingBottom - (rows * slotHeight + (rows - 1) * gap)
-    };
-
-    // #top-left-container holds the minimap and, beside it, the column of round buttons
-    const topLeft = ["#top-left-container"];
-    const tlTop = px(computed(topLeft, "top", vp));
-    const tlLeft = px(computed(topLeft, "left", vp));
-    const mapSize = px(computed(["#minimap-border"], "height", vp));
-    const mapMargin = px(computed(["#minimap-border"], "margin-right", vp));
-    const minimap: Box = { left: tlLeft, top: tlTop, right: tlLeft + mapSize, bottom: tlTop + mapSize };
-
-    const button = ["#mobile-options button", "html.touch-controls #mobile-options button"];
-    const buttonHeight = Math.max(px(computed(button, "height", vp)), px(computed(button, "min-height", vp)));
-    const buttonWidth = Math.max(px(computed(button, "width", vp)), px(computed(button, "min-width", vp)));
-    const buttonMargin = px(computed(button, "margin", vp));
-    const buttons = 3; // menu, emotes, ping
-    const optionsLeft = minimap.right + mapMargin;
-    const mobileOptions: Box = {
-        left: optionsLeft,
-        top: tlTop,
-        right: optionsLeft + buttonWidth + 2 * buttonMargin,
-        bottom: tlTop + buttons * (buttonHeight + 2 * buttonMargin)
-    };
-
-    // #equipment-container and #perk-container along the bottom edge (z-index above the
-    // healing slots); one row of perks, as a player normally holds one
-    const hudWidth = vp.width - inset(vp, "left") - inset(vp, "right");
-    const bottomRow = (id: string, slots: number): Box => {
-        const container = [`#${id}`];
-        const slot = [".inventory-container .inventory-slot", `#${id} .inventory-slot`];
-        const width = px(computed(slot, "width", vp));
-        const height = px(computed(slot, "height", vp));
-        const margin = px(computed([`#${id} .perk-set .inventory-slot`], "margin", vp));
-        const rowWidth = slots * (width + 2 * margin) + (slots - 1) * px(computed([".inventory-container"], "gap", vp));
-        const leftValue = computed(container, "left", vp) ?? "0";
-        let left = leftValue.endsWith("%") ? hudWidth * px(leftValue) / 100 : px(leftValue);
-        const shift = /translateX\((-?[\d.]+)%\)/.exec(computed(container, "transform", vp) ?? "");
-        if (shift) left += rowWidth * Number(shift[1]) / 100;
-        const bottom = hudHeight - px(computed(container, "bottom", vp));
-        return { left: left + margin, right: left + rowWidth - margin, bottom: bottom - margin, top: bottom - margin - height };
-    };
-    const equipment = bottomRow("equipment-container", 3);
-    const perks = bottomRow("perk-container", 3);
-
-    return { healing, minimap, mobileOptions, equipment, perks };
-}
-
-const landscapePhones: [string, Viewport][] = [
-    ["iPhone SE / 8", { width: 667, height: 375 }],
-    ["iPhone X / 11 Pro", { width: 812, height: 375, safe: { left: 44, right: 44, bottom: 21 } }],
-    ["iPhone 12 to 14", { width: 844, height: 390, safe: { left: 47, right: 47, bottom: 21 } }],
-    ["iPhone Plus / Max", { width: 926, height: 428, safe: { left: 47, right: 47, bottom: 21 } }],
-    ["Android 360 dp", { width: 640, height: 360 }],
-    ["Android 412 dp", { width: 915, height: 412 }],
-    ["Android, browser bar shown", { width: 740, height: 340 }],
-    ["Android 360 dp, browser bar shown", { width: 740, height: 304 }],
-    ["iPad mini", { width: 1133, height: 744, safe: { bottom: 20 } }],
-    ["iPad Air", { width: 1180, height: 820, safe: { bottom: 20 } }],
-    ["iPad Pro 12.9-inch", { width: 1366, height: 1024, safe: { bottom: 20 } }]
-];
-
-describe("healing slots on a landscape phone or tablet", () => {
-    test.each(landscapePhones)("%s: clear of the minimap, its buttons, the equipment and the perks", (_name, vp) => {
-        const { healing, minimap, mobileOptions, equipment, perks } = hudLayout(vp);
-        expect(healing.bottom - healing.top).toBeGreaterThan(0);
-        expect(overlaps(healing, minimap)).toBe(false);
-        expect(overlaps(healing, mobileOptions)).toBe(false);
-        expect(overlaps(healing, equipment)).toBe(false);
-        expect(overlaps(healing, perks)).toBe(false);
-    });
-
-    test("every slot is at least 44px tall", () => {
-        for (const [, vp] of landscapePhones) {
-            const slot = [".items-container .item-slot", "html.touch-controls #healing-items-container .item-slot"];
-            expect(px(computed(slot, "min-height", vp))).toBeGreaterThanOrEqual(44);
-        }
-    });
-
-    test("the desktop column is unchanged (one column of 40px slots, no touch rules)", () => {
-        const desktop = (selectors: string[], prop: string): string | undefined => {
-            // a desktop browser matches no html.touch-* class and no coarse-pointer media
-            let value: string | undefined;
-            for (const d of decls) {
-                if (d.prop !== prop || d.media.some(m => /pointer|hover|max-/.test(m))) continue;
-                if (d.selectors.some(s => selectors.includes(s))) value = d.value;
-            }
-            return value;
-        };
-        expect(desktop([".items-container .item-slot"], "height")).toBe("40px");
-        expect(desktop([".inventory-container"], "display")).toBe("flex");
-        expect(decls.some(d => d.selectors.includes("#healing-items-container") && d.prop === "display")).toBe(false);
-    });
-});
-
 describe("rotate prompt", () => {
     const portraitRule = decls.filter(d => d.prop === "display" && d.value === "flex"
         && d.selectors.some(s => s.endsWith("#rotate-overlay"))
@@ -271,67 +151,20 @@ describe("no text selection during play on a touch device", () => {
     });
 });
 
-// Layout of the gas timer against the team panel, the end screen cards, the
-// party lobby and the menu footer on phones
+// End screen, party lobby and menu footer on phones
 
-const phones = landscapePhones.filter(([, vp]) => vp.height <= 465);
+const landscapePhones: [string, Viewport][] = [
+    ["iPhone SE / 8", { width: 667, height: 375 }],
+    ["iPhone X / 11 Pro", { width: 812, height: 375, safe: { left: 44, right: 44, bottom: 21 } }],
+    ["iPhone 12 to 14", { width: 844, height: 390, safe: { left: 47, right: 47, bottom: 21 } }],
+    ["iPhone Plus / Max", { width: 926, height: 428, safe: { left: 47, right: 47, bottom: 21 } }],
+    ["Android 360 dp", { width: 640, height: 360 }],
+    ["Android 412 dp", { width: 915, height: 412 }],
+    ["Android, browser bar shown", { width: 740, height: 340 }],
+    ["Android 360 dp, browser bar shown", { width: 740, height: 304 }]
+];
 
-/** Where the gas timer is drawn, and the whole gas area: the timer, the coordinates under it, and room to the right edge of the top-left group. */
-function gasBoxes(vp: Viewport): { timer: Box, block: Box } {
-    const tlTop = px(computed(["#top-left-container"], "top", vp));
-    const tlLeft = px(computed(["#top-left-container"], "left", vp));
-    const button = ["#mobile-options button", "html.touch-controls #mobile-options button"];
-    const buttonHeight = Math.max(px(computed(button, "height", vp)), px(computed(button, "min-height", vp)));
-    const buttonMargin = px(computed(button, "margin", vp));
-    const mapSize = px(computed(["#minimap-border"], "height", vp));
-    const containerHeight = Math.max(mapSize, 3 * (buttonHeight + 2 * buttonMargin));
-    const gas = ["#gas-and-debug", ".gas-and-debug-mobile-patch"];
-    const padding = px(computed(gas, "padding", vp));
-    const left = tlLeft + px(computed(gas, "left", vp)) + px(computed(gas, "margin-left", vp));
-    const bottom = tlTop + containerHeight - px(computed(gas, "bottom", vp));
-    const timerWidth = px(computed(["#gas-timer", "#gas-and-debug #gas-timer"], "width", vp));
-    const timerMargin = px(computed(["#gas-timer"], "margin", vp));
-    const timerHeight = 26; // one 15px line of text with 4px padding above and below
-    const readout = px(computed(["#gas-and-debug #coordinates-hud"], "height", vp));
-    const height = padding + timerMargin + timerHeight + timerMargin + readout + padding;
-    const top = bottom - height;
-    const scale = /scale\(([\d.]+)%\)/.exec(computed([".gas-and-debug-mobile-patch"], "transform", vp) ?? "");
-    const k = scale ? Number(scale[1]) / 100 : 1;
-    const at = (x: number, y: number): [number, number] => [left + (x - left) * k, top + (y - top) * k];
-    const [tl, tt] = at(left + padding, top + padding + timerMargin);
-    const [tr, tb] = at(left + padding + timerWidth, top + padding + timerMargin + timerHeight);
-    const [, bb] = at(left, bottom);
-    return { timer: { left: tl, top: tt, right: tr, bottom: tb }, block: { left, top, right: tlLeft + 340, bottom: bb } };
-}
-
-/** The team panel holding `entries` players (including the viewer), drawn without names as on screens at most 465px tall. */
-function teamPanel(vp: Viewport, entries: number): Box {
-    const sel = ["#team-container", "html.touch-controls #team-container"];
-    const left = px(computed(sel, "left", vp));
-    const top = px(computed(sel, "top", vp));
-    const k = Number(/scale\(([\d.]+)%\)/.exec(computed(sel, "transform", vp) ?? "")?.[1] ?? 100) / 100;
-    const gap = px(computed(sel, "gap", vp));
-    const item = 48 + 2 * 7;
-    const length = (entries * item + (entries - 1) * gap) * k;
-    return computed(sel, "flex-direction", vp) === "row"
-        ? { left, top, right: left + length, bottom: top + item * k }
-        : { left, top, right: left + item * k, bottom: top + length };
-}
-
-describe("team panel on a landscape phone", () => {
-    for (const entries of [2, 4]) {
-        test.each(phones)(`%s, ${entries} in the party: clear of the gas timer and readout, the healing slots and the round buttons`, (_name, vp) => {
-            const panel = teamPanel(vp, entries);
-            const { timer, block } = gasBoxes(vp);
-            const { healing, mobileOptions } = hudLayout(vp);
-            expect(overlaps(panel, timer)).toBe(false);
-            expect(overlaps(panel, block)).toBe(false);
-            expect(overlaps(panel, healing)).toBe(false);
-            expect(overlaps(panel, mobileOptions)).toBe(false);
-            expect(panel.bottom).toBeLessThanOrEqual(vp.height - inset(vp, "top") - inset(vp, "bottom"));
-        });
-    }
-});
+const phones = landscapePhones;
 
 describe("end screen cards on a landscape phone", () => {
     const cards = ["#player-game-over-cards", "html.touch-controls #player-game-over-cards"];
@@ -379,4 +212,114 @@ describe("menu footer on a phone", () => {
             expect(px(computed(["#splash-version a", "#splash-partners a"], "min-height", vp))).toBeGreaterThanOrEqual(44);
         });
     }
+});
+
+// ---- The phone HUD table ----
+
+/** Phone sizes the client is looked at with, and the safe-area insets each has (left and right, top, bottom). */
+const PHONE_SIZES: Array<[string, number, number, Insets]> = [
+    ["iPhone Safari landscape, bars shown", 874, 295, { left: 62, right: 62, top: 0, bottom: 0 }],
+    ["iPhone 17 landscape", 874, 402, { left: 62, right: 62, top: 20, bottom: 20 }],
+    ["iPhone 12 to 16 landscape", 844, 390, { left: 47, right: 47, top: 12, bottom: 21 }],
+    ["iPhone Pro Max landscape", 932, 430, { left: 59, right: 59, top: 12, bottom: 21 }],
+    ["iPhone SE landscape", 667, 375, { left: 12, right: 12, top: 12, bottom: 12 }],
+    ["Android landscape", 800, 360, { left: 12, right: 12, top: 12, bottom: 12 }],
+    ["iPhone portrait", 390, 844, { left: 0, right: 0, top: 47, bottom: 34 }],
+    ["Android small portrait", 360, 640, { left: 0, right: 0, top: 24, bottom: 0 }],
+    // the shortest a phone browser gets with its bars shown, and a tablet
+    ["very short landscape", 640, 270, { left: 12, right: 12, top: 0, bottom: 0 }],
+    ["iPad landscape", 1180, 820, { left: 0, right: 0, top: 24, bottom: 20 }]
+];
+
+const touchItems = PHONE_HUD.filter(item => item.touch);
+
+function checkLayout(layout: HudLayout): string[] {
+    const problems: string[] = [];
+    const { width, height } = layout.design;
+    for (const item of touchItems) {
+        const r = layout.rects[item.id];
+        if (r.x < -1e-9 || r.y < -1e-9 || r.x + r.w > width + 1e-9 || r.y + r.h > height + 1e-9) {
+            problems.push(`${item.id} leaves the HUD box`);
+        }
+        if (Math.min(r.w, r.h) < 44) problems.push(`${item.id} is smaller than 44`);
+        for (const [side, rest] of Object.entries(layout.restsDesign)) {
+            const distance = distanceToShape(rest, r, item.shape);
+            if (distance < THUMB_RADIUS - 1e-6) problems.push(`${item.id} is ${distance.toFixed(1)} from the ${side} thumb`);
+        }
+    }
+    for (let i = 0; i < touchItems.length; i++) {
+        for (let j = i + 1; j < touchItems.length; j++) {
+            const a = touchItems[i];
+            const b = touchItems[j];
+            if (rectsOverlap(layout.rects[a.id], layout.rects[b.id])) problems.push(`${a.id} overlaps ${b.id}`);
+        }
+    }
+    return problems;
+}
+
+describe("phone HUD table", () => {
+    for (const swap of [false, true]) {
+        for (const hudSize of [0.8, 1, 1.2]) {
+            test.each(PHONE_SIZES)(`%s (%i x %i)${swap ? ", sides swapped" : ""}, HUD size ${hudSize}: no overlaps, inside the box, 44 px, thumbs free`, (_name, width, height, insets) => {
+                const layout = resolveHud({ width, height, insets, hudSize, swap });
+                expect(checkLayout(layout)).toEqual([]);
+            });
+        }
+    }
+
+    test("844 x 390 with its notch is the design, kept 1 design pixel taller for the thumb circles", () => {
+        // At 750 x 357 the left thumb circle would reach 1 design pixel into the tablets slot
+        // (212 + 70 + 76 = 358), so the box is scaled by 357 / 358 instead of 1.
+        const layout = resolveHud({ width: 844, height: 390, insets: { left: 47, right: 47, top: 12, bottom: 21 } });
+        expect(layout.scale).toBeCloseTo(357 / 358, 9);
+        expect(layout.design.height).toBeCloseTo(358, 9);
+        expect(layout.design.width).toBeCloseTo(750 * 358 / 357, 9);
+        const W = layout.design.width;
+        const H = layout.design.height;
+        expect(layout.rects.minimap).toEqual({ x: 0, y: 0, w: 104, h: 104 });
+        expect(layout.rects.weapon2.x).toBeCloseTo(W - 60, 9);
+        expect(layout.rects.weapon2.y).toBe(116);
+        expect(layout.rects.reload.x).toBeCloseTo(W - 186 - 28, 9);
+        expect(layout.rects.reload.y).toBeCloseTo(H - 62 - 28, 9);
+        expect(layout.rests.left.x).toBeCloseTo(47 + 84 * layout.scale, 9);
+        expect(layout.rests.left.y).toBeCloseTo(12 + (H - 76) * layout.scale, 9);
+        expect(layout.rests.right.x).toBeCloseTo(844 - 47 - 84 * layout.scale, 9);
+    });
+
+    test("the scale follows the viewport height within 0.68 to 1.3, times the HUD size", () => {
+        const scale = (height: number, hudSize = 1): number => resolveHud({ width: 2000, height, insets: { top: 0, right: 0, bottom: 0, left: 0 }, hudSize }).scale;
+        expect(scale(390)).toBeCloseTo(1);
+        expect(scale(800)).toBeCloseTo(1.3);
+        expect(scale(800, 0.8)).toBeCloseTo(1.04);
+        expect(scale(295)).toBeCloseTo(Math.min(295 / 390, (295 - 24) / MIN_DESIGN_BOX.height));
+    });
+
+    test("never smaller than the box the table needs (a larger HUD size gives way on a short screen)", () => {
+        for (const [, width, height, insets] of PHONE_SIZES) {
+            const layout = resolveHud({ width, height, insets, hudSize: 1.2 });
+            expect(layout.design.width).toBeGreaterThanOrEqual(MIN_DESIGN_BOX.width - 1e-9);
+            expect(layout.design.height).toBeGreaterThanOrEqual(MIN_DESIGN_BOX.height - 1e-9);
+        }
+    });
+
+    test("swapping sides mirrors the thumb clusters and keeps the top row", () => {
+        const insets = { left: 47, right: 47, top: 12, bottom: 21 };
+        const normal = resolveHud({ width: 844, height: 390, insets });
+        const swapped = resolveHud({ width: 844, height: 390, insets, swap: true });
+        const W = normal.design.width;
+        for (const id of ["gauze", "medikit", "weapon1", "weapon4", "c4", "reload", "interact"]) {
+            const a = normal.rects[id];
+            const b = swapped.rects[id];
+            expect(b.x).toBeCloseTo(W - a.x - a.w);
+            expect(b.y).toBeCloseTo(a.y);
+        }
+        for (const id of ["minimap", "menu", "emote", "ping", "status", "health"]) {
+            expect(swapped.rects[id]).toEqual(normal.rects[id]);
+        }
+    });
+
+    test("insets below 12 px count as 12", () => {
+        const layout = resolveHud({ width: 844, height: 390, insets: { left: 0, right: 0, top: 0, bottom: 0 } });
+        expect(layout.box).toEqual({ x: 12, y: 12, w: 820, h: 366 });
+    });
 });
