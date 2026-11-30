@@ -1229,9 +1229,11 @@ export async function setUpUI(): Promise<void> {
 
         // No free match, or the region refused: the next nearest region under the limit
         // is tried, and the player is told in one line. A party stays in its own region.
+        let movedNotice: string | undefined;
         if (!response?.success && partyCode === undefined) {
             const tried = new Set([region.id]);
             const from = region;
+            const full = response?.success === false && response.reason === "no_game_available";
             for (;;) {
                 const nextId = failoverRegions(
                     region.id,
@@ -1243,7 +1245,7 @@ export async function setUpUI(): Promise<void> {
                 tried.add(nextId);
                 const ms = regionTime(nextId);
                 ui.loaderText.text(translate(
-                    response?.success === false && response.reason === "no_game_available" ? "region_moving_full" : "region_moving_down",
+                    full ? "region_moving_full" : "region_moving_down",
                     { from: from.name, to: next.name, ms: ms === undefined ? "?" : String(ms) }
                 ));
                 console.log(`Region ${region.id} gave no game; trying region ${nextId}`);
@@ -1251,6 +1253,7 @@ export async function setUpUI(): Promise<void> {
                 if (answer?.success) {
                     region = next;
                     response = answer;
+                    movedNotice = translate(full ? "region_moved_full" : "region_moved_down", { from: from.name, to: next.name });
                     break;
                 }
                 // A region on another build is passed over here, never a reason to update
@@ -1322,6 +1325,17 @@ export async function setUpUI(): Promise<void> {
             partyCode === undefined ? undefined : partyJoinFailed
         );
         ui.splashMsg.hide();
+        // Moved to another region: the match itself says where the player is, once it is up
+        // (joining clears the line the notice uses)
+        if (movedNotice !== undefined) {
+            const notice = movedNotice;
+            const shownBy = Date.now() + 15000;
+            const showWhenIn = (): void => {
+                if (ui.canvas.hasClass("active")) UIManager.showNotice(notice, 6000);
+                else if (Date.now() < shownBy && Game.gameStarted) window.setTimeout(showWhenIn, 250);
+            };
+            window.setTimeout(showWhenIn, 250);
+        }
 
         // Check again because there is a small chance that the create-team-menu element won't hide.
         if (createTeamMenu.css("display") !== "none") createTeamMenu.stop(true, true).hide();

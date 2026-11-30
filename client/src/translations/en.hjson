@@ -375,6 +375,8 @@
 "region_line_label": "Server region: <line>. Choose another"
 "region_moving_full": "<from> has no free match. Trying <to> (<ms> ms)..."
 "region_moving_down": "<from> is not answering. Trying <to> (<ms> ms)..."
+"region_moved_full": "Playing in <to>: <from> had no free match."
+"region_moved_down": "Playing in <to>: <from> did not answer."
 "region_party_unreachable": "Your party's region is not answering. Try again in a moment."
 "region_invite_unreachable": "The party's region is not answering. Reload the page to try again."
 
