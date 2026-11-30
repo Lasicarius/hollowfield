@@ -1,0 +1,26 @@
+# Sprites hand-detailed after the palette pass; restylePalette.ts leaves these alone. One repo-relative path per line.
+client/public/img/game/obstacles/regular_crate/regular_crate.svg
+client/public/img/game/obstacles/barrel/barrel.svg
+client/public/img/game/obstacles/rock/rock_1.svg
+client/public/img/game/obstacles/rock/rock_2.svg
+client/public/img/game/obstacles/rock/rock_3.svg
+client/public/img/game/obstacles/rock/rock_4.svg
+client/public/img/game/obstacles/rock/rock_5.svg
+client/public/img/game/obstacles/rock/rock_7.svg
+client/public/img/game/obstacles/super_barrel/super_barrel.svg
+client/public/img/game/obstacles/grenade_crate/grenade_crate.svg
+client/public/img/game/obstacles/oak_tree_normal/oak_tree_leaves_1.svg
+client/public/img/game/obstacles/oak_tree_normal/oak_tree_leaves_2.svg
+client/public/img/game/obstacles/bush/bush.svg
+client/public/img/game/obstacles/blueberry_bush/blueberry_bush.svg
+client/public/img/game/obstacles/window/window.svg
+client/public/img/game/obstacles/door/door.svg
+client/public/img/game/obstacles/fence/fence.svg
+client/public/img/game/buildings/mobile_home/mobile_home_ceiling.svg
+client/public/img/game/buildings/porta_potty/porta_potty_ceiling.svg
+client/public/img/game/buildings/red_house/red_house_ceiling.svg
+client/public/img/game/buildings/warehouse/warehouse_ceiling_1.svg
+client/public/img/game/buildings/warehouse/warehouse_ceiling_2.svg
+client/public/img/game/buildings/green_house/green_house_ceiling_1.svg
+client/public/img/game/buildings/container/container_ceiling_open1.svg
+client/public/img/game/buildings/container/container_ceiling_open2.svg

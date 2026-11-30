@@ -202,7 +202,7 @@
 
     @keyframes advancing {
         0% {
-            background-color: #ff4800aa;
+            background-color: rgba(palette.$orange, 0.67);
         }
 
         50% {
@@ -210,7 +210,7 @@
         }
 
         100% {
-            background-color: #ff4800aa;
+            background-color: rgba(palette.$orange, 0.67);
         }
     }
 
@@ -1076,10 +1076,10 @@
 
     #adrenaline-bar {
         background: palette.$orange;
-        background: linear-gradient(90deg, palette.$orange 0px, #ffc800 330px);
+        background: palette.$orange;
 
         @media screen and (max-width: variables.$screen_large) {
-            background: linear-gradient(90deg, palette.$orange 0px, #ffc800 230px);
+            background: palette.$orange;
         }
     }
 
@@ -2626,8 +2626,8 @@
         background-color: none;
     }
     50% {
-        box-shadow: 0px 0px 25px #008aff;
-        background-color: #008aff;
+        box-shadow: 0px 0px 25px palette.$info;
+        background-color: palette.$info;
     }
     100% {
         box-shadow: none;

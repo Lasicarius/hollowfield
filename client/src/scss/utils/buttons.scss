@@ -109,102 +109,6 @@
   box-shadow: inset 0 -2px palette.$success;
 }
 
-.btn-kofi {
-  background: palette.$kofi;
-  border-bottom: 2px solid palette.$kofi_bg;
-  box-shadow: inset 0 -2px palette.$kofi_bg;
-
-  img {
-    @include variables.drop-shadow;
-  }
-}
-
-// Socials
-.btn-social {
-  display: inline-block;
-
-  height: 45px;
-  width: 45px;
-
-  font-size: large;
-
-  border: none;
-  border-radius: 12px;
-
-  background-size: 60%;
-  background-position: center;
-  background-repeat: no-repeat;
-  text-align: center;
-
-  @media screen and (max-width: 800px) {
-    background-size: 50%;
-  }
-}
-
-.btn-bsky {
-  background-image: url("/img/socials/bsky.svg");
-  background-color: palette.$bsky;
-  box-shadow: inset 0 -4px palette.$bsky_bg;
-}
-
-.btn-instagram {
-  background-image: url("/img/socials/instagram.svg");
-  background-color: palette.$instagram;
-  background-position-y: calc(50% - 2px);
-  box-shadow: inset 0 -4px palette.$instagram_bg;
-}
-
-.btn-reddit {
-  background-image: url("/img/socials/reddit.svg");
-  background-color: palette.$reddit;
-  background-position-y: calc(50% - 1px);
-  box-shadow: inset 0 -4px palette.$reddit_bg;
-}
-
-.btn-qq {
-  background-image: url("/img/socials/qq.svg");
-  background-color: palette.$qq;
-  background-position-y: calc(50% - 2px);
-  box-shadow: inset 0 -4px palette.$qq_bg;
-}
-
-.btn-discord {
-  background-image: url("/img/socials/discord.svg");
-  background-color: palette.$discord;
-  box-shadow: inset 0 -4px palette.$discord_bg;
-}
-
-.btn-youtube {
-  background-image: url("/img/socials/youtube.svg");
-  background-color: palette.$youtube;
-  background-position-y: calc(50% - 2px);
-  box-shadow: inset 0 -4px palette.$youtube_bg;
-}
-
-.btn-github {
-  background-image: url("/img/socials/github.svg");
-  background-color: palette.$github;
-  background-position-y: calc(50% - 1px);
-  box-shadow: inset 0 -4px palette.$github_bg;
-}
-
-.btn-wiki {
-  background-color: palette.$orange;
-  box-shadow: inset 0 -4px palette.$orange_bg;
-}
-
-.btn-kofi, .btn-wiki {
-  height: 45px;
-  display: flex;
-  justify-content: center;
-  align-items: center;
-  gap: 8px;
-
-  &:hover {
-    text-decoration: none;
-  }
-}
-
 .btn-bind {
   display: flex;
   font-size: 14px;
@@ -233,7 +137,7 @@
 
   &:hover {
     transition: 0.25s;
-    box-shadow: inset 0 -2px #e340a4, 0 0 15px rgba(255, 255, 255, 1);
+    box-shadow: inset 0 -2px #e340a4;
   }
 
   a:hover {

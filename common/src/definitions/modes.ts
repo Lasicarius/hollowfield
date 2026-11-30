@@ -83,14 +83,14 @@ export interface ModeDefinition {
 export const Modes: Record<ModeName, ModeDefinition> = {
     normal: {
         colors: {
-            grass: "hsl(95, 41%, 38%)",
-            water: "hsl(211, 63%, 42%)",
-            border: "hsl(211, 63%, 30%)",
-            beach: "hsl(40, 39%, 55%)",
-            riverBank: "hsl(34, 41%, 32%)",
-            trail: "hsl(35, 50%, 40%)",
-            gas: "hsla(17, 100%, 50%, 0.55)",
-            void: "hsl(25, 80%, 6%)"
+            grass: "hsl(62, 26%, 33%)",
+            water: "hsl(196, 28%, 33%)",
+            border: "hsl(196, 30%, 24%)",
+            beach: "hsl(38, 26%, 47%)",
+            riverBank: "hsl(32, 28%, 27%)",
+            trail: "hsl(33, 30%, 34%)",
+            gas: "hsla(6, 85%, 42%, 0.5)",
+            void: "hsl(30, 18%, 6%)"
         },
         ambience: "wind_ambience",
         spriteSheets: ["shared", "normal"]
@@ -227,7 +227,7 @@ export const Modes: Record<ModeName, ModeDefinition> = {
         forcedGoldAirdropStage: 5,
         overrideUpstairsFunctionality: true,
         replaceMenuMusic: true,
-        playButtonImage: "./img/logos/lansirama_logo.svg",
+        playButtonImage: "./img/game/emotes/suroi_logo.svg",
         particleEffects: {
             frames: ["bush_particle_1", "bush_particle_2", "dead_pine_tree_particle", "pine_tree_particle"],
             delay: 1000

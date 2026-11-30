@@ -158,5 +158,14 @@ export const Skins = new ObjectDefinitions<SkinDefinition>([
         ...skin("Henry's Little Helper", 0xc30000,  0x059100,  0x059100),
         hideFromLoadout: true,
         sound: true
+    },
+
+    // This fork's own skins. Appended so existing indices do not move.
+    // Both use their own survivor_base / survivor_fist and zombie_base / zombie_fist frames.
+    skin("Survivor", undefined, undefined, 0x5a5438),
+    {
+        // Assigned by the server to AI zombies; players cannot pick it
+        ...skin("Zombie", undefined, undefined, 0x3b3a2c),
+        hideFromLoadout: true
     }
 ]);
