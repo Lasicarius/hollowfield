@@ -1080,10 +1080,17 @@ $signal-poor: #c4553a;
 
 #splash-options #region-line {
     margin: 5px 0;
+    // The line takes the panel's width and never sets it: with no width of its own it
+    // adds nothing to the panel's size, and a long region name is cut with an ellipsis
+    // instead of widening the Play buttons
+    width: 0;
+    min-width: 100%;
 }
 
 #region-line-btn {
     width: 100%;
+    max-width: 100%;
+    min-width: 0;
     min-height: 36px;
     display: flex;
     align-items: center;
