@@ -259,9 +259,9 @@ Both spawn functions return `undefined` in a team mode, when the game is over, o
 | A zombie is never kill leader. | `Game.updateKillLeader`, `Game.findNewKillLeader` |
 | Zombies are never spectated. | `Game.activatePlayer` keeps them out of `Game.spectatablePlayers` |
 | Zombies take no damage from other zombies, and none from the gas while `Tuning.zombies.gasImmune` is on (this covers synced-particle health drain, which uses the gas source too). | `Player.piercingDamage` |
-| Zombies never pick up loot. Doors still answer them, to melee hits and to Interact. | the Interact action in `Player.processInputs` |
+| Zombies never pick up loot. Doors still answer them, to melee hits and to Interact. | the Loot and Interact actions in `Player.processInputs` |
 | A zombie's maximum health is `Player.baseMaxHealth`, which `updateAndApplyModifiers` scales like the default health. | `Player.updateAndApplyModifiers` |
-| A rank of 1 goes only to a winner. A non-winner gets at least 2. | `Player.sendGameOverPacket` |
+| The GameOver packet sends rank 1 only to a winner, and a non-winner gets at least 2. The match log's `rank` is not raised, so it can be 1 for a player who died or left. | `Player.sendGameOverPacket`, `MatchLogPlugin` |
 | Players without a socket build no update packet. Their `visibleObjects` and `screenHitbox` are therefore not kept up to date, so nothing should read them for a bot's or zombie's view. `Player.buildUpdatesWithoutSocket` turns the skip off for tests. | `Player.secondUpdate` |
 | Bots and zombies write no match log lines. A real player's line records zombie kills, how many real players and bots had joined, and whether a `zombie`, `bot` or `player` killed them. | `MatchLogPlugin.record` |
 | Zombies never write a `"Zombie" left` log line. | `Game.removePlayer`, `Game.removeAiPlayer` |
@@ -326,11 +326,11 @@ A spawn or removal of more than 255 players in one tick is cut off on the wire (
 
 Today the code reads `match.closeWhenEmptyAfter`, the zombie values that `spawnZombie` and damage use (`health`, `chaseSpeed`, `hitDamage`, `hitCooldown`, `gasImmune`), the path finding values in `ai`, and all of `village`. The rest are for the controller that will drive bots and zombies.
 
-**Overrides.** `Tuning` is built once per process at start: a copy of `DefaultTuning`, then the server config's `tuning` key, then the `TUNING` environment variable (JSON), each a partial copy of the object, for example `TUNING='{"zombies":{"initialCount":50}}'`. Only the values named change, and a list (such as the gas table) is replaced whole. A name that does not exist, a value of the wrong type or invalid JSON is ignored. The main server logs `Tuning overrides: ...` for what was applied and one `Tuning override ignored (...)` warning per problem when it starts (`TuningOverrides` and `TuningProblems`, logged in `server/src/server.ts`). Values are read when the code that uses them runs or is loaded. The village map definition reads its spawn and gas values when `server/src/data/maps.ts` is loaded, so all of them come from the start-up overrides.
+**Overrides.** `Tuning` is built once per process at start: a copy of `DefaultTuning`, then the server config's `tuning` key, then the `TUNING` environment variable (JSON), each a partial copy of the object, for example `TUNING='{"zombies":{"initialCount":50}}'`. Only the values named change, and a list (such as the gas table) is replaced whole. A name that does not exist, a value whose type differs from the default (a list for a list, a number for a number) or invalid JSON is ignored. The entries of a list are not checked, so a malformed gas table is applied as given. The main server logs `Tuning overrides: ...` for what was applied and one `Tuning override ignored (...)` warning per problem when it starts (`TuningOverrides` and `TuningProblems`, logged in `server/src/server.ts`). Values are read when the code that uses them runs or is loaded. The village map definition reads its spawn and gas values when `server/src/data/maps.ts` is loaded, so all of them come from the start-up overrides.
 
 ## Tests added by this fork
 
-All run from `tests/`. The headless ones build games in-process on a virtual clock with a seeded `Math.random`, without sockets or ports.
+All run from `tests/`. The headless ones build games in-process, without sockets or ports. `aiRulesTest`, `navTest`, `villageMatch` and `villageBunker` run on a virtual clock, and `villageCheck` stops each game's tick loop instead. `aiRulesTest`, `villageCheck`, `villageMatch` and `villageBunker` always seed `Math.random`. `navTest` seeds it for some checks and for `pairs` with seeds, and for a whole run with `NAV_SEED`.
 
 | Command | What it checks |
 | --- | --- |
