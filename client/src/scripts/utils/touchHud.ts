@@ -1,4 +1,4 @@
-import { HUD_SIZE_LIMITS, PHONE_HUD, resolveHud, type HudLayout, type Insets, type Rect } from "./hudLayout";
+import { HUD_PARTS, HUD_SIZE_LIMITS, PHONE_HUD, resolveHud, SPECTATING_HUD, THUMB_RADIUS, touchItemsUnder, type HudLayout, type Insets, type Point, type Rect } from "./hudLayout";
 import { TouchSticks } from "./touchSticks";
 
 /**
@@ -60,28 +60,57 @@ function holdRing(): SVGSVGElement {
     return holdRingTemplate.cloneNode(true) as SVGSVGElement;
 }
 
+/** Whether a point on the screen lies inside a rectangle from `getBoundingClientRect` */
+function inside(box: DOMRect, x: number, y: number): boolean {
+    return x >= box.left && x <= box.right && y >= box.top && y <= box.bottom;
+}
+
+/**
+ * A tap on a HUD control: `onTap` runs when the finger that pressed the control lifts on it.
+ * A touch stays with the element it began on wherever the finger goes, so a finger that
+ * slides off the control and lifts elsewhere does nothing.
+ */
+export function bindTap(element: HTMLElement, onTap: (event: PointerEvent) => void): void {
+    let pointerId: number | undefined;
+    element.addEventListener("pointerdown", event => {
+        pointerId = event.button === 0 ? event.pointerId : undefined;
+    });
+    element.addEventListener("pointercancel", () => { pointerId = undefined; });
+    element.addEventListener("pointerup", event => {
+        if (event.pointerId !== pointerId) return;
+        pointerId = undefined;
+        if (inside(element.getBoundingClientRect(), event.clientX, event.clientY)) onTap(event);
+    });
+}
+
 /**
  * Starts a hold on a slot: a ring fills around it and `onComplete` runs after `ms` unless
  * the finger lifts, slides off the slot or is cancelled first, in which case `onTap` runs
- * (for a lift) or nothing does (slide-off, cancel). Returns a function that cancels it.
+ * (for a lift) or nothing does (slide-off, cancel). Without `onComplete` there is no ring
+ * and no time limit: a tap that a slide-off cancels. Returns a function that cancels it.
  */
 export function startHold(
     element: HTMLElement,
     event: PointerEvent,
-    { ms = HOLD_TO_DROP_MS, onComplete, onTap }: { ms?: number, onComplete: () => void, onTap?: () => void }
+    { ms = HOLD_TO_DROP_MS, onComplete, onTap }: { ms?: number, onComplete?: () => void, onTap?: () => void }
 ): () => void {
-    const ring = holdRing();
-    const rect = ring.querySelector("rect");
-    if (rect !== null) rect.style.animationDuration = `${ms}ms`;
-    element.appendChild(ring);
+    let ring: SVGSVGElement | undefined;
+    if (onComplete !== undefined) {
+        ring = holdRing();
+        const rect = ring.querySelector("rect");
+        if (rect !== null) rect.style.animationDuration = `${ms}ms`;
+        element.appendChild(ring);
+    }
     const pointerId = event.pointerId;
+    // read once: the slot does not move while it is held
+    const box = element.getBoundingClientRect();
 
     let done = false;
     const finish = (): void => {
         if (done) return;
         done = true;
-        window.clearTimeout(timer);
-        ring.remove();
+        if (timer !== undefined) window.clearTimeout(timer);
+        ring?.remove();
         element.removeEventListener("pointerup", onUp);
         element.removeEventListener("pointercancel", onCancel);
         element.removeEventListener("pointermove", onMove);
@@ -97,15 +126,15 @@ export function startHold(
     };
     // a touch is captured by the element it began on, so sliding off is checked by position
     const onMove = (e: PointerEvent): void => {
-        if (e.pointerId !== pointerId) return;
-        const box = element.getBoundingClientRect();
-        if (e.clientX < box.left || e.clientX > box.right || e.clientY < box.top || e.clientY > box.bottom) finish();
+        if (e.pointerId === pointerId && !inside(box, e.clientX, e.clientY)) finish();
     };
-    const timer = window.setTimeout(() => {
-        if (done) return;
-        finish();
-        onComplete();
-    }, ms);
+    const timer = onComplete === undefined
+        ? undefined
+        : window.setTimeout(() => {
+            if (done) return;
+            finish();
+            onComplete();
+        }, ms);
 
     element.addEventListener("pointerup", onUp);
     element.addEventListener("pointercancel", onCancel);
@@ -129,6 +158,9 @@ class TouchHudClass {
     private _gameUi?: HTMLElement;
     private _probe?: HTMLDivElement;
     private readonly _placers = new Map<string, Placer>();
+    /** The element of each row of the table that takes touches */
+    private readonly _controls = new Map<string, HTMLElement>();
+    private readonly _covered = new Set<HTMLElement>();
     private _hudSize: number = HUD_SIZE_LIMITS.default;
     private _swap = false;
     private _frame?: number;
@@ -174,7 +206,24 @@ class TouchHudClass {
             if (id === undefined && item.id !== "health") id = `${item.id}-slot`;
             if (id === undefined) continue;
             const element = byId(id);
-            if (element !== null) this._placers.set(item.id, rect => place(element, rect));
+            if (element === null) continue;
+            this._placers.set(item.id, rect => place(element, rect));
+            if (item.touch) this._controls.set(item.id, element);
+        }
+
+        // sizes inside the rows, from the table (set once: they do not change with the screen)
+        const parts = gameUi.style;
+        parts.setProperty("--hud-scope", `${HUD_PARTS.scope}px`);
+        parts.setProperty("--hud-scope-gap", `${HUD_PARTS.scopeGap}px`);
+        parts.setProperty("--hud-icon", `${HUD_PARTS.icon}px`);
+        parts.setProperty("--hud-icon-gap", `${HUD_PARTS.iconGap}px`);
+        parts.setProperty("--hud-chip", `${HUD_PARTS.chip}px`);
+
+        // the spectate bar
+        const spectating: Record<string, string> = { spectateControls: "spectating-container", spectate: "spectating-msg" };
+        for (const item of SPECTATING_HUD) {
+            const element = byId(spectating[item.id]);
+            if (element !== null) this._placers.set(`spectating:${item.id}`, rect => place(element, rect));
         }
 
         // health on the bottom 16 pixels of its row, adrenaline as a strip above it
@@ -255,12 +304,41 @@ class TouchHudClass {
         document.documentElement.classList.toggle("touch-swapped", this._swap);
 
         for (const [id, placer] of this._placers) {
-            const rect = layout.rects[id];
+            const rect = id.startsWith("spectating:") ? layout.spectating[id.slice(11)] : layout.rects[id];
             if (rect !== undefined) placer(rect);
         }
+        // the scale, for the stylesheet's floor on text sizes (set per layout, never per frame)
+        style.setProperty("--hud-scale", String(layout.scale));
 
-        TouchSticks.setRests(layout.rests);
+        TouchSticks.setRests(layout.rests, THUMB_RADIUS * layout.scale);
         this.onLayout?.();
+    }
+
+    /** While spectating the controls of play step back and the spectate bar shows (touch.scss) */
+    setSpectating(spectating: boolean): void {
+        document.documentElement.classList.toggle("touch-spectating", spectating);
+    }
+
+    /**
+     * An emote or ping wheel opened over the HUD (a circle on the screen in CSS pixels): every
+     * control under it steps back, hidden and taking no touches, so a touch anywhere on the
+     * wheel reaches the wheel. `uncover` brings them back.
+     */
+    cover(centre: Point, radius: number): void {
+        this.uncover();
+        const layout = this._layout;
+        if (layout === undefined) return;
+        for (const id of touchItemsUnder(layout, centre, radius)) {
+            const element = this._controls.get(id);
+            if (element === undefined) continue;
+            element.classList.add("under-wheel");
+            this._covered.add(element);
+        }
+    }
+
+    uncover(): void {
+        for (const element of this._covered) element.classList.remove("under-wheel");
+        this._covered.clear();
     }
 
     /** A point on the screen in the HUD box's design pixels */

@@ -13,6 +13,7 @@ import { MapManager } from "./mapManager";
 import { CameraManager } from "./cameraManager";
 import { PIXI_SCALE } from "../utils/constants";
 import { GameConsole } from "../console/gameConsole";
+import { TouchHud } from "../utils/touchHud";
 
 class EmoteWheelManagerClass {
     static readonly COLORS = {
@@ -184,17 +185,18 @@ class EmoteWheelManagerClass {
     tapAt(x: number, y: number): boolean {
         if (!this.active) return false;
         const { DIMENSIONS } = EmoteWheelManagerClass;
+        const scale = this.container.scale.x;
         const offset = Vec.sub(Vec(x, y), this.container.position);
         const distance = Vec.len(offset);
 
-        if (distance > DIMENSIONS.outerRingRadius) {
+        if (distance > DIMENSIONS.outerRingRadius * scale) {
             EmoteWheelManager.enabled = false;
             MapPingWheelManager._enabled = false;
             EmoteWheelManager.syncButtons();
             return false;
         }
 
-        if (distance > DIMENSIONS.innerRingRadius && !UIManager.blockEmoting && this.emotes.length > 0) {
+        if (distance > DIMENSIONS.innerRingRadius * scale && !UIManager.blockEmoting && this.emotes.length > 0) {
             const index = Math.round(Vec.direction(offset) / this._slotAngle);
             this.choose(this.emotes[((index % this.emotes.length) + this.emotes.length) % this.emotes.length]);
         } else {
@@ -235,6 +237,15 @@ class EmoteWheelManagerClass {
         this.container.position = position;
         this.container.visible = true;
         this.active = true;
+
+        if (InputManager.isMobile) {
+            // Drawn at the HUD's scale (never larger than designed), so it stays clear of the
+            // top row on a short screen; whatever control it still covers steps back while it is
+            // open, so a touch anywhere on the wheel reaches the wheel
+            const scale = Math.min(1, TouchHud.scale);
+            this.container.scale.set(scale);
+            TouchHud.cover(position, EmoteWheelManagerClass.DIMENSIONS.outerRingRadius * scale);
+        }
     }
 
     /**
@@ -245,6 +256,7 @@ class EmoteWheelManagerClass {
 
         this.container.visible = false;
         this.active = false;
+        if (InputManager.isMobile && !EmoteWheelManager.active && !MapPingWheelManager.active) TouchHud.uncover();
 
         if (this.selection === undefined || !emitEmote) return;
         this.emitEmote(this.emotes.at(this.selection));

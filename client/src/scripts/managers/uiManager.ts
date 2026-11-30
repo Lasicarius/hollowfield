@@ -38,6 +38,7 @@ import { PerkManager } from "./perkManager";
 import { ScreenRecordManager } from "./screenRecordManager";
 import { SoundManager } from "./soundManager";
 import { pickRandomInArray } from "@common/utils/random";
+import { TouchHud } from "../utils/touchHud";
 
 function safeRound(value: number): number {
     if (0 < value && value <= 1) return 1;
@@ -751,6 +752,7 @@ class UIManagerClass {
                 this.ui.emoteButton.toggle(!spectating);
                 this.ui.pingToggle.toggle(!spectating);
                 this.ui.menuButton.toggle(!spectating);
+                TouchHud.setSpectating(spectating);
             }
         }
 

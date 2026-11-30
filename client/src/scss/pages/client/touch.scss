@@ -19,6 +19,21 @@
 
 $tap: 44px; // smallest tap target (Apple's guideline; Android's 48dp is close to it)
 
+// Sizes inside the rows of the phone HUD come from its layout table (`HUD_PARTS` in
+// scripts/utils/hudLayout.ts), written on #game-ui as custom properties; the fallbacks are
+// only for the moment before the script runs.
+$hud-scope: var(--hud-scope, 44px);
+$hud-scope-gap: var(--hud-scope-gap, 4px);
+$hud-icon: var(--hud-icon, 22px);
+$hud-icon-gap: var(--hud-icon-gap, 2px);
+$hud-chip: var(--hud-chip, 26px);
+
+// Text in the scaled HUD box that must stay readable on a short screen: at least
+// `$min` CSS pixels on the screen whatever the scale (`--hud-scale`, from the layout)
+@function hud-text($size, $min: 10px) {
+    @return max(#{$size}, calc(#{$min} / var(--hud-scale, 1)));
+}
+
 @media (any-pointer: coarse) {
     // ---- The page: no zoom, no scrolling of the page itself, no pull-to-refresh ----
 
@@ -235,7 +250,9 @@ $tap: 44px; // smallest tap target (Apple's guideline; Android's 48dp is close t
         #health-bar-container,
         #adrenaline-bar-container,
         #equipment-container,
-        #perk-container {
+        #perk-container,
+        #spectating-msg,
+        #spectating-container {
             position: absolute !important;
             right: auto !important;
             bottom: auto !important;
@@ -323,13 +340,13 @@ $tap: 44px; // smallest tap target (Apple's guideline; Android's 48dp is close t
                 display: flex;
                 align-items: center;
                 gap: 4px;
-                height: 26px;
+                height: $hud-chip;
                 margin: 0;
                 padding: 0 8px;
-                border-radius: 13px;
+                border-radius: calc(#{$hud-chip} / 2);
                 background: rgba(0, 0, 0, 0.45);
                 font-size: 14px;
-                line-height: 26px;
+                line-height: $hud-chip;
                 width: auto;
                 position: static;
 
@@ -351,22 +368,23 @@ $tap: 44px; // smallest tap target (Apple's guideline; Android's 48dp is close t
         #scopes-container {
             display: flex;
             justify-content: center;
-            gap: 4px;
+            gap: $hud-scope-gap;
 
             &.touch-single-scope {
                 display: none !important;
             }
 
+            // !important: the desktop rules size these with !important as well
             .item-slot {
-                width: 44px;
-                height: 44px;
-                min-width: 44px;
+                width: $hud-scope !important;
+                height: $hud-scope !important;
+                min-width: $hud-scope;
                 padding: 0;
                 border-radius: 8px;
 
                 .item-image {
-                    width: 34px;
-                    height: 34px;
+                    width: calc(#{$hud-scope} - 10px);
+                    height: calc(#{$hud-scope} - 10px);
                 }
             }
         }
@@ -428,7 +446,7 @@ $tap: 44px; // smallest tap target (Apple's guideline; Android's 48dp is close t
                 position: absolute;
                 right: 4px;
                 bottom: 1px;
-                font-size: 12px;
+                font-size: hud-text(12px);
                 font-weight: 700;
                 margin: 0;
             }
@@ -483,7 +501,7 @@ $tap: 44px; // smallest tap target (Apple's guideline; Android's 48dp is close t
                 bottom: 1px;
                 left: auto;
                 top: auto;
-                font-size: 12px;
+                font-size: hud-text(12px);
                 font-weight: 700;
                 margin: 0;
             }
@@ -541,7 +559,7 @@ $tap: 44px; // smallest tap target (Apple's guideline; Android's 48dp is close t
             }
 
             #touch-reload-reserve {
-                font-size: 10px;
+                font-size: hud-text(10px);
                 opacity: 0.85;
             }
         }
@@ -586,8 +604,8 @@ $tap: 44px; // smallest tap target (Apple's guideline; Android's 48dp is close t
                 -webkit-box-orient: vertical;
                 -webkit-line-clamp: 2;
                 overflow: hidden;
-                font-size: 13px;
-                line-height: 15px;
+                font-size: hud-text(13px);
+                line-height: 1.15;
                 font-weight: 600;
                 margin: 0;
             }
@@ -603,7 +621,7 @@ $tap: 44px; // smallest tap target (Apple's guideline; Android's 48dp is close t
         }
 
         #health-bar-amount {
-            font-size: 11px;
+            font-size: hud-text(11px);
             line-height: 16px;
             top: 0;
         }
@@ -612,19 +630,20 @@ $tap: 44px; // smallest tap target (Apple's guideline; Android's 48dp is close t
         #equipment-container,
         #perk-container {
             display: flex;
-            gap: 2px;
+            gap: $hud-icon-gap;
             padding: 0;
 
             .perk-set {
                 display: flex;
-                gap: 2px;
+                gap: $hud-icon-gap;
                 margin: 0;
             }
 
+            // !important: on a narrow screen the desktop rules size these with !important as well
             .inventory-slot {
                 position: relative;
-                width: 22px;
-                height: 22px;
+                width: $hud-icon !important;
+                height: $hud-icon !important;
                 min-width: 0;
                 margin: 0;
                 padding: 1px;
@@ -632,8 +651,8 @@ $tap: 44px; // smallest tap target (Apple's guideline; Android's 48dp is close t
                 outline: none;
 
                 .item-image {
-                    width: 20px;
-                    height: 20px;
+                    width: calc(#{$hud-icon} - 2px);
+                    height: calc(#{$hud-icon} - 2px);
                     margin: 0;
                 }
             }
@@ -652,19 +671,35 @@ $tap: 44px; // smallest tap target (Apple's guideline; Android's 48dp is close t
             height: auto !important;
         }
 
-        // not in the table: messages and spectating controls placed clear of it
+        // the spectate bar (`SPECTATING_HUD` in the table): the watched player's name with the
+        // button that hides the row of spectate buttons, and that row under it
         #spectating-msg {
-            position: absolute;
-            left: 50%;
-            top: 30px;
-            transform: translateX(-50%);
+            justify-content: center;
+            gap: 4px;
             white-space: nowrap;
             font-size: 14px;
+
+            span {
+                flex: none;
+                margin: 0;
+            }
+
+            #spectating-msg-player {
+                flex: 0 1 auto;
+                min-width: 0;
+                overflow: hidden;
+                text-overflow: ellipsis;
+            }
         }
 
         #btn-spectate-options {
-            min-width: 44px;
-            min-height: 44px;
+            flex: none;
+            width: $tap;
+            height: $tap;
+            min-width: $tap;
+            min-height: $tap;
+            margin: 0;
+            padding: 0;
         }
 
         #gas-msg {
@@ -693,15 +728,11 @@ $tap: 44px; // smallest tap target (Apple's guideline; Android's 48dp is close t
             white-space: nowrap;
         }
 
-        // spectating: one row of 44 px buttons under the status chips
+        // spectating: one row of 44 px buttons
         #spectating-container,
         #spectating-container.mobile-mode {
-            position: absolute !important;
-            left: 50% !important;
-            top: 84px !important;
-            width: auto !important;
-            transform: translateX(-50%) !important;
             flex-wrap: nowrap;
+            justify-content: center;
             gap: 4px;
             padding: 4px;
 
@@ -737,6 +768,31 @@ $tap: 44px; // smallest tap target (Apple's guideline; Android's 48dp is close t
         #touch-reload,
         #interact-message {
             display: none !important;
+        }
+    }
+
+    // while spectating the controls of play step back; the spectate bar takes the bottom centre
+    html.touch-controls.touch-spectating #game-ui {
+        #scopes-container,
+        #c4-detonate-btn {
+            visibility: hidden !important;
+            pointer-events: none !important;
+
+            * {
+                visibility: hidden !important;
+                pointer-events: none !important;
+            }
+        }
+    }
+
+    // under an open emote or ping wheel the controls step back: the wheel takes every touch on it
+    html.touch-controls #game-ui .under-wheel {
+        visibility: hidden !important;
+        pointer-events: none !important;
+
+        * {
+            visibility: hidden !important;
+            pointer-events: none !important;
         }
     }
 

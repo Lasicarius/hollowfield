@@ -12,7 +12,22 @@ import { readFileSync } from "node:fs";
 import path from "node:path";
 import postcss from "postcss";
 import * as sass from "sass";
-import { distanceToShape, MIN_DESIGN_BOX, PHONE_HUD, rectsOverlap, resolveHud, THUMB_RADIUS, type HudLayout, type Insets } from "../../client/src/scripts/utils/hudLayout";
+import {
+    distanceToShape,
+    HIDDEN_WHILE_SPECTATING,
+    HUD_PARTS,
+    MIN_DESIGN_BOX,
+    PHONE_HUD,
+    rectsOverlap,
+    resolveHud,
+    SPECTATING_HUD,
+    THUMB_RADIUS,
+    toScreenRect,
+    touchItemsUnder,
+    type HudLayout,
+    type Insets
+} from "../../client/src/scripts/utils/hudLayout";
+import { restingRingDiameter, STICK_LIMITS, stickBaseSize } from "../../client/src/scripts/utils/stickMath";
 
 const clientDir = path.join(__dirname, "../../client");
 const css = sass.compile(path.join(clientDir, "src/scss/pages/client.scss"), { style: "expanded" }).css;
@@ -321,5 +336,96 @@ describe("phone HUD table", () => {
     test("insets below 12 px count as 12", () => {
         const layout = resolveHud({ width: 844, height: 390, insets: { left: 0, right: 0, top: 0, bottom: 0 } });
         expect(layout.box).toEqual({ x: 12, y: 12, w: 820, h: 366 });
+    });
+});
+
+describe("phone HUD: the spectate bar", () => {
+    const shown = PHONE_HUD.filter(item => !HIDDEN_WHILE_SPECTATING.includes(item.id));
+    for (const swap of [false, true]) {
+        test.each(PHONE_SIZES)(`%s (%i x %i)${swap ? ", sides swapped" : ""}: inside the box, 44 px, clear of everything still shown`, (_name, width, height, insets) => {
+            const layout = resolveHud({ width, height, insets, swap });
+            const problems: string[] = [];
+            const { width: W, height: H } = layout.design;
+            for (const item of SPECTATING_HUD) {
+                const r = layout.spectating[item.id];
+                if (r.x < -1e-9 || r.y < -1e-9 || r.x + r.w > W + 1e-9 || r.y + r.h > H + 1e-9) problems.push(`${item.id} leaves the HUD box`);
+                if (Math.min(r.w, r.h) < 44) problems.push(`${item.id} is smaller than 44`);
+                for (const other of shown) {
+                    if (rectsOverlap(r, layout.rects[other.id])) problems.push(`${item.id} overlaps ${other.id}`);
+                }
+            }
+            const [a, b] = SPECTATING_HUD;
+            if (rectsOverlap(layout.spectating[a.id], layout.spectating[b.id])) problems.push(`${a.id} overlaps ${b.id}`);
+            expect(problems).toEqual([]);
+        });
+    }
+
+    test("the scopes row, which the spectate name used to cover, is hidden while spectating", () => {
+        expect(HIDDEN_WHILE_SPECTATING).toContain("scopes");
+        const hide = decls.filter(d => d.prop === "visibility" && d.value === "hidden" && d.important
+            && d.selectors.includes("html.touch-controls.touch-spectating #game-ui #scopes-container"));
+        expect(hide.length).toBe(1);
+    });
+});
+
+describe("phone HUD: the resting stick rings", () => {
+    // every stick size the setting allows, at every phone size and HUD size
+    for (const hudSize of [0.8, 1, 1.2]) {
+        test.each(PHONE_SIZES)(`%s (%i x %i), HUD size ${hudSize}: the ring drawn at each rest position touches no control`, (_name, width, height, insets) => {
+            const layout = resolveHud({ width, height, insets, hudSize });
+            const problems: string[] = [];
+            for (let size = STICK_LIMITS.size.min; size <= STICK_LIMITS.size.max; size += 10) {
+                const radius = restingRingDiameter(stickBaseSize(size, height), THUMB_RADIUS * layout.scale) / 2;
+                for (const [side, rest] of Object.entries(layout.rests)) {
+                    for (const item of PHONE_HUD.filter(i => i.touch)) {
+                        const distance = distanceToShape(rest, toScreenRect(layout, layout.rects[item.id]), item.shape);
+                        if (distance < radius - 1e-6) problems.push(`size ${size}: ${side} ring reaches ${item.id}`);
+                    }
+                }
+            }
+            expect(problems).toEqual([]);
+        });
+    }
+});
+
+describe("phone HUD: the emote and ping wheels", () => {
+    // the wheel is drawn at the HUD scale (never above 1) around the screen centre
+    const WHEEL_RADIUS = 130;
+
+    test.each(PHONE_SIZES)("%s (%i x %i): the wheel fits the screen's height", (_name, width, height, insets) => {
+        const layout = resolveHud({ width, height, insets });
+        expect(WHEEL_RADIUS * Math.min(1, layout.scale)).toBeLessThanOrEqual(height / 2);
+    });
+
+    test("at 874 x 295 the wheel reaches the scopes row, which then steps back", () => {
+        const layout = resolveHud({ width: 874, height: 295, insets: { left: 62, right: 62, top: 0, bottom: 0 } });
+        const under = touchItemsUnder(layout, { x: 437, y: 147.5 }, WHEEL_RADIUS * Math.min(1, layout.scale));
+        expect(under).toEqual(["scopes"]);
+        const hide = decls.filter(d => d.prop === "pointer-events" && d.value === "none" && d.important
+            && d.selectors.includes("html.touch-controls #game-ui .under-wheel"));
+        expect(hide.length).toBe(1);
+    });
+});
+
+describe("phone HUD: what is inside the rows follows the table", () => {
+    const phones = [{ width: 667, height: 375 }, { width: 844, height: 390 }, { width: 874, height: 295 }];
+
+    test("scope buttons are the table's size, at least 44, over the desktop's !important size", () => {
+        expect(HUD_PARTS.scope).toBeGreaterThanOrEqual(44);
+        for (const vp of phones) {
+            for (const prop of ["width", "height"]) {
+                expect(computed(["#scopes-container .inventory-slot", "html.touch-controls #game-ui #scopes-container .item-slot"], prop, vp))
+                    .toBe(`var(--hud-scope, ${HUD_PARTS.scope}px)`);
+            }
+        }
+    });
+
+    test("armour and backpack icons are the table's size on every phone, also below the narrow-screen breakpoint", () => {
+        for (const vp of phones) {
+            for (const prop of ["width", "height"]) {
+                expect(computed(["#equipment-container .inventory-slot", "html.touch-controls #game-ui #equipment-container .inventory-slot"], prop, vp))
+                    .toBe(`var(--hud-icon, ${HUD_PARTS.icon}px)`);
+            }
+        }
     });
 });

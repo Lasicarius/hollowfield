@@ -88,7 +88,16 @@ const SCOPES_WIDTH = SCOPE_COUNT * SCOPE + (SCOPE_COUNT - 1) * GAP;
 const CLUSTER_TOP = 116;
 const HEALTH = { w: 220, h: 22 } as const;
 const ICON = 22;
-const ICON_ROW = 3 * ICON + 2 * 2;
+const ICON_GAP = 2;
+const ICON_ROW = 3 * ICON + 2 * ICON_GAP;
+const CHIP = 26;
+
+/**
+ * Sizes inside the rows of the table (a scope button, a small icon, a status chip). The page
+ * writes them as custom properties on #game-ui (`--hud-scope` and so on) once, and the
+ * stylesheet sizes the rows' children from them, so the children follow the table.
+ */
+export const HUD_PARTS = Object.freeze({ scope: SCOPE, scopeGap: GAP, icon: ICON, iconGap: ICON_GAP, chip: CHIP });
 
 export const STICK_REST = Object.freeze({ x: 84, y: 76 });
 
@@ -99,8 +108,8 @@ export const PHONE_HUD: readonly HudItem[] = Object.freeze([
     { id: "team", anchor: "top-left", x: 112, y: 0, w: 88, h: 4 * 22, touch: false },
 
     // top centre: gas timer, players alive, kills; scopes under them
-    { id: "status", anchor: "top-center", x: 0, y: 0, w: 200, h: 26, touch: false },
-    { id: "scopes", anchor: "top-center", x: 0, y: 32, w: SCOPES_WIDTH, h: SCOPE, touch: true },
+    { id: "status", anchor: "top-center", x: 0, y: 0, w: 200, h: CHIP, touch: false },
+    { id: "scopes", anchor: "top-center", x: 0, y: CHIP + 6, w: SCOPES_WIDTH, h: SCOPE, touch: true },
 
     // top right: ping, emote, menu (menu in the corner), the kill feed under them
     { id: "ping", anchor: "top-right", x: 2 * (ROUND + ROUND_GAP), y: 0, w: ROUND, h: ROUND, touch: true, shape: "round" },
@@ -131,6 +140,23 @@ export const PHONE_HUD: readonly HudItem[] = Object.freeze([
     { id: "armour", anchor: "bottom-center", x: -(HEALTH.w - ICON_ROW) / 2, y: HEALTH.h + 4, w: ICON_ROW, h: ICON, touch: false },
     { id: "perks", anchor: "bottom-center", x: (HEALTH.w - ICON_ROW) / 2, y: HEALTH.h + 4, w: ICON_ROW, h: ICON, touch: false }
 ] satisfies HudItem[]);
+
+/**
+ * While spectating, the controls of play step back (`HIDDEN_WHILE_SPECTATING`) and the
+ * spectate bar takes the bottom centre, above the armour row: the row of spectate buttons
+ * (5 of 44 with gaps of 4 and a padding of 4), and above it the watched player's name with
+ * the button that hides the row.
+ */
+const SPECTATE_BUTTONS = 5;
+const SPECTATE_CONTROLS = { w: SPECTATE_BUTTONS * ROUND + (SPECTATE_BUTTONS + 1) * GAP, h: ROUND + 2 * GAP } as const;
+const SPECTATE_BOTTOM = HEALTH.h + 4 + ICON + 10;
+export const SPECTATING_HUD: readonly HudItem[] = Object.freeze([
+    { id: "spectateControls", anchor: "bottom-center", x: 0, y: SPECTATE_BOTTOM, ...SPECTATE_CONTROLS, touch: true },
+    { id: "spectate", anchor: "bottom-center", x: 0, y: SPECTATE_BOTTOM + SPECTATE_CONTROLS.h + GAP, w: 240, h: ROUND, touch: true }
+] satisfies HudItem[]);
+
+/** Rows of `PHONE_HUD` not shown while spectating */
+export const HIDDEN_WHILE_SPECTATING: readonly string[] = Object.freeze(["scopes", "ping", "emote", "menu", "c4", "reload", "interact"]);
 
 /**
  * The smallest HUD box, in design pixels, that the table fits without breaking its own rules.
@@ -164,6 +190,8 @@ export interface HudLayout {
     readonly design: { readonly width: number, readonly height: number }
     /** Every element, in design pixels from the top left corner of the HUD box */
     readonly rects: Readonly<Record<string, Rect>>
+    /** The spectate bar (`SPECTATING_HUD`), in design pixels */
+    readonly spectating: Readonly<Record<string, Rect>>
     /** Stick rest positions in design pixels, by side of the screen */
     readonly restsDesign: { readonly left: Point, readonly right: Point }
     /** Stick rest positions in CSS pixels on the screen */
@@ -239,6 +267,11 @@ export function resolveHud(input: HudInput, table: readonly HudItem[] = PHONE_HU
         rects[item.id] = placeItem(item, width, height, swap);
     }
 
+    const spectating: Record<string, Rect> = {};
+    for (const item of SPECTATING_HUD) {
+        spectating[item.id] = placeItem(item, width, height, swap);
+    }
+
     const restsDesign = {
         left: { x: STICK_REST.x, y: height - STICK_REST.y },
         right: { x: width - STICK_REST.x, y: height - STICK_REST.y }
@@ -250,12 +283,37 @@ export function resolveHud(input: HudInput, table: readonly HudItem[] = PHONE_HU
         box: { x: insets.left, y: insets.top, w: boxWidth, h: boxHeight },
         design: { width, height },
         rects,
+        spectating,
         restsDesign,
         rests: { left: toScreen(restsDesign.left), right: toScreen(restsDesign.right) }
     };
 }
 
 // ---- geometry used by the checks (and by anyone placing more elements) ----
+
+/** An element's rectangle on the screen, in CSS pixels */
+export function toScreenRect(layout: HudLayout, rect: Rect): Rect {
+    const { box, scale } = layout;
+    return { x: box.x + rect.x * scale, y: box.y + rect.y * scale, w: rect.w * scale, h: rect.h * scale };
+}
+
+/** Whether a rectangle and a circle share any point */
+export function rectTouchesCircle(rect: Rect, centre: Point, radius: number): boolean {
+    return distanceToShape(centre, rect) <= radius;
+}
+
+/**
+ * The rows of the table that take touches and lie, even in part, under a circle on the
+ * screen (CSS pixels): what an open emote or ping wheel covers.
+ */
+export function touchItemsUnder(layout: HudLayout, centre: Point, radius: number, table: readonly HudItem[] = PHONE_HUD): string[] {
+    const ids: string[] = [];
+    for (const item of table) {
+        const rect = layout.rects[item.id];
+        if (item.touch && rect !== undefined && rectTouchesCircle(toScreenRect(layout, rect), centre, radius)) ids.push(item.id);
+    }
+    return ids;
+}
 
 export function rectsOverlap(a: Rect, b: Rect): boolean {
     return a.x < b.x + b.w && b.x < a.x + a.w && a.y < b.y + b.h && b.y < a.y + a.h;

@@ -35,7 +35,7 @@ import { copyText } from "./utils/clipboard";
 import { Identity } from "./utils/identity";
 import { html, requestFullscreen } from "./utils/misc";
 import { motionWithoutPermission, setUpMobile } from "./utils/mobile";
-import { bindPress, dispatchHaptic, startHold, TouchHud } from "./utils/touchHud";
+import { bindPress, bindTap, dispatchHaptic, startHold, TouchHud } from "./utils/touchHud";
 import { addressParty, addressWithParty, deferred, inviteLink, LobbyAttempts, lobbyRefusal, MATCHMAKING_RETRY_DELAYS, matchmakingRetryDelay, partyCodeFromText, refusalOutcome, rememberAddressParty, type Deferred, type PartyCodeStore } from "./utils/partyLink";
 import { spritesheetLoadPromise, spritesheetsLoaded } from "./utils/pixi";
 import { Boot } from "./utils/boot";
@@ -2546,8 +2546,8 @@ export async function setUpUI(): Promise<void> {
     /**
      * Touch controls: holding a slot drops what is in it. A ring fills around the slot for
      * 0.7 s first; lifting the finger, sliding off the slot or a cancelled touch stops it
-     * (`onTap` runs for a lift). With `condition` false there is no drop, and `onTap` runs
-     * at once.
+     * (`onTap` runs for a lift). With `condition` false there is no drop: `onTap` runs when
+     * the finger lifts on the slot, and sliding off cancels it just the same.
      */
     function mobileDropItem(
         event: PointerEvent,
@@ -2558,7 +2558,7 @@ export async function setUpUI(): Promise<void> {
     ): void {
         if (!InputManager.isMobile || event.button !== 0) return;
         if (!condition) {
-            onTap?.();
+            if (onTap !== undefined) startHold(event.currentTarget as HTMLElement, event, { onTap });
             return;
         }
         startHold(event.currentTarget as HTMLElement, event, {
@@ -2883,13 +2883,14 @@ export async function setUpUI(): Promise<void> {
             .attr("aria-label", translate("touch_reload"))
             .on("click", () => GameConsole.handleQuery("reload", "never"));
 
-        ui.menuButton.on("pointerup", () => ui.gameMenu.fadeToggle(250));
+        // each acts when the finger lifts on it; a finger that slides off first does nothing
+        bindTap(ui.menuButton[0], () => ui.gameMenu.fadeToggle(250));
 
-        ui.emoteButton.on("pointerup", () => {
+        bindTap(ui.emoteButton[0], () => {
             EmoteWheelManager.enabled = !EmoteWheelManager.enabled;
         });
 
-        ui.pingToggle.on("pointerup", () => {
+        bindTap(ui.pingToggle[0], () => {
             MapPingWheelManager.enabled = !MapPingWheelManager.enabled;
             EmoteWheelManager.syncButtons();
             UIManager.updateRequestableItems();

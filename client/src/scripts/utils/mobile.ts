@@ -63,6 +63,8 @@ function setUpAudioResume(): void {
  */
 export function setInPlay(inPlay: boolean): void {
     document.documentElement.classList.toggle("in-play", inPlay);
+    // a new match starts out of the spectate view (touchHud.ts)
+    if (inPlay) document.documentElement.classList.remove("touch-spectating");
     // the stick layer hides out of play: a finger still down must not keep walking or firing
     if (!inPlay) TouchSticks.cancelAll();
 }

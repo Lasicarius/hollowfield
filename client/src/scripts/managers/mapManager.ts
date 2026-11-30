@@ -13,7 +13,7 @@ import { GameConsole } from "../console/gameConsole";
 import { Game } from "../game";
 import { DIFF_LAYER_HITBOX_OPACITY, FOOTSTEP_HITBOX_LAYER, PIXI_SCALE, TEAMMATE_COLORS } from "../utils/constants";
 import { SuroiSprite, drawGroundGraphics, drawHitbox, toPixiCoords } from "../utils/pixi";
-import { TouchHud } from "../utils/touchHud";
+import { bindTap, TouchHud } from "../utils/touchHud";
 import { translate } from "../utils/translations/translations";
 import { CameraManager } from "./cameraManager";
 import { MapPingWheelManager } from "./emoteWheelManager";
@@ -140,12 +140,14 @@ class MapManagerClass {
         ).sortChildren();
 
         if (InputManager.isMobile) {
-            this._borderContainer.on("pointerup", e => {
-                e.stopImmediatePropagation();
+            const border = this._borderContainer[0];
+            // acts when the finger lifts on the minimap; a finger that slides off first does nothing
+            bindTap(border, e => {
                 // a ping picked on the wheel goes where the minimap was tapped
-                if (MapPingWheelManager.placePendingPing(e.clientX ?? 0, e.clientY ?? 0)) return;
+                if (MapPingWheelManager.placePendingPing(e.clientX, e.clientY)) return;
                 this.switchToBigMap();
             });
+            border.addEventListener("pointerup", e => e.stopPropagation());
         }
 
         $("#btn-close-minimap").on("pointerdown", e => {
