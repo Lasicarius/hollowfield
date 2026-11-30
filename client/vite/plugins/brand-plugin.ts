@@ -82,14 +82,21 @@ export function buildManifest(): string {
         description: Brand.description,
         theme_color: Brand.themeColor,
         background_color: Brand.backgroundColor,
+        // Relative, so the same build works wherever it is served from
+        id: "./",
         start_url: ".",
+        scope: "./",
         display: "fullscreen",
+        // Browsers without full screen for an installed app fall back to standalone
+        display_override: ["fullscreen", "standalone"],
         orientation: "landscape",
         categories: ["games"],
         icons: [
             { src: `./${ICON_DIR}/icon-192.png`, type: "image/png", sizes: "192x192" },
             { src: `./${ICON_DIR}/icon-512.png`, type: "image/png", sizes: "512x512" },
-            { src: `./${ICON_DIR}/emblem.svg`, type: "image/svg+xml", sizes: "any" }
+            { src: `./${ICON_DIR}/emblem.svg`, type: "image/svg+xml", sizes: "any" },
+            // Opaque, emblem inside the central safe zone, for Android's adaptive icon shapes
+            { src: `./${ICON_DIR}/icon-maskable-512.png`, type: "image/png", sizes: "512x512", purpose: "maskable" }
         ]
     }, null, 2);
 }
