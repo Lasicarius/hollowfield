@@ -1540,8 +1540,13 @@ async function child(): Promise<void> {
                 // 3 units at which it takes loot without a sight check: every look uses its checks.
                 // The bot stands inside a building, the guns lie outside its walls
                 const { Loots } = await import("../../common/src/definitions/loots");
-                const room = brain.places.places.find(place => place.layer === Layer.Ground && brain.places.pointInside(nav, place, 2) !== undefined);
-                const spot = room === undefined ? undefined : brain.places.pointInside(nav, room, 2);
+                // pointInside picks a random point, so the spot found while choosing the room is kept
+                let spot: ReturnType<typeof brain.places.pointInside> | undefined;
+                for (const place of brain.places.places) {
+                    if (place.layer !== Layer.Ground) continue;
+                    spot = brain.places.pointInside(nav, place, 2);
+                    if (spot !== undefined) break;
+                }
                 if (spot !== undefined) teleport(b, Vec(spot.x, spot.y));
                 const at = { x: b.position.x, y: b.position.y, layer: b.layer };
                 let guns = 0;
