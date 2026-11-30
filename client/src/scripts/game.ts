@@ -59,7 +59,7 @@ import { SyncedParticle } from "./objects/syncedParticle";
 import { autoPickup, fetchServerData, finalizeUI, resetPlayButtons, setUpUI, teamSocket, unlockPlayButtons, updateDisconnectTime } from "./ui";
 import { EMOTE_SLOTS, LAYER_TRANSITION_DELAY, PERK_MESSAGE_FADE_TIME, PIXI_SCALE, UI_DEBUG_MODE } from "./utils/constants";
 import { DebugRenderer } from "./utils/debugRenderer";
-import { FrameRecorder, formatFrameSummary } from "./utils/frameStats";
+import { FrameGate, FrameRecorder, formatFrameSummary, gateTicker } from "./utils/frameStats";
 import { setUpNetGraph } from "./utils/graph/netGraph";
 import { Identity } from "./utils/identity";
 import { loadSpritesheets, SuroiSprite } from "./utils/pixi";
@@ -765,13 +765,13 @@ export const Game = new (class Game {
             pixi.ticker.add(this.render.bind(this));
 
             // Frame-rate cap with touch controls: 90 and 120 Hz phones otherwise render every
-            // refresh, which costs battery and heat for little gain
+            // refresh, which costs battery and heat for little gain. Whole refreshes are skipped
+            // (see FrameGate); Pixi's own maxFPS stays off, as it drops refreshes on 60 Hz screens.
             if (InputManager.isMobile) {
-                const applyMaxFps = (fps: number): void => {
-                    pixi.ticker.maxFPS = Number.isFinite(fps) && fps > 0 ? Math.max(fps, 15) : 0;
-                };
-                applyMaxFps(GameConsole.getBuiltInCVar("mb_max_fps"));
-                GameConsole.variables.addChangeListener("mb_max_fps", applyMaxFps);
+                const gate = new FrameGate();
+                gate.setCap(GameConsole.getBuiltInCVar("mb_max_fps"));
+                GameConsole.variables.addChangeListener("mb_max_fps", fps => gate.setCap(fps));
+                gateTicker(pixi.ticker, gate);
             }
 
             const gameContainer = new Container({ isRenderGroup: true });

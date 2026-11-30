@@ -1,7 +1,7 @@
-// Arithmetic of the client's end-of-match frame-rate readout.
-// Run with `bun test src/frameStats.test.ts` from tests/ (also picked up by jest).
-import { describe, expect, test } from "@jest/globals";
-import { FRAME_PAUSE_MS, FrameRecorder, formatFrameSummary, summarizeFrameTimes } from "../../client/src/scripts/utils/frameStats";
+// Arithmetic of the client's end-of-match frame-rate readout, and its frame-rate cap.
+// Run with `bun test src/frameStats.test.ts` from tests/.
+import { beforeAll, describe, expect, test } from "@jest/globals";
+import { FRAME_PAUSE_MS, FrameGate, FrameRecorder, formatFrameSummary, gateTicker, refreshesPerFrame, summarizeFrameTimes } from "../../client/src/scripts/utils/frameStats";
 
 describe("summarizeFrameTimes", () => {
     test("steady 60 fps", () => {
@@ -101,5 +101,137 @@ describe("formatFrameSummary", () => {
 
     test("no frames", () => {
         expect(formatFrameSummary(undefined, context)).toBe("Frame rate: no frames recorded · DPR 3 · render res 2 · atlas low-res · canvas 1704×786");
+    });
+});
+
+// Pixi's real ticker, loaded without its types: its type declarations clash with the DOM
+// types of this project's test settings
+interface TickerLike {
+    maxFPS: number
+    readonly elapsedMS: number
+    update: (currentTime?: number) => void
+    add: (fn: (ticker: TickerLike) => void) => unknown
+}
+let Ticker: new () => TickerLike;
+const pixiModule = "pixi.js";
+
+describe("frame-rate cap", () => {
+    beforeAll(async() => {
+        ({ Ticker } = await import(pixiModule) as { Ticker: new () => TickerLike });
+    });
+
+    test("refreshes per rendered frame", () => {
+        expect(refreshesPerFrame(1000 / 60, 60)).toBe(1);
+        expect(refreshesPerFrame(1000 / 60.05, 60)).toBe(1);
+        expect(refreshesPerFrame(1000 / 120, 60)).toBe(2);
+        expect(refreshesPerFrame(1000 / 90, 60)).toBe(2);
+        expect(refreshesPerFrame(1000 / 144, 60)).toBe(3);
+        expect(refreshesPerFrame(1000 / 120, 30)).toBe(4);
+        expect(refreshesPerFrame(1000 / 120, 0)).toBe(1);
+        expect(refreshesPerFrame(1000 / 120, Number.NaN)).toBe(1);
+    });
+
+    /**
+     * Drives a real Pixi ticker the way its animation-frame loop does, one `update` per
+     * display refresh, through the gate, and returns the gaps between rendered frames.
+     */
+    function run(hz: number, cap: number, jitterMs: number, seconds = 20): { fps: number, gaps: number[], elapsed: number[] } {
+        let seed = 12345;
+        const random = (): number => (seed = (seed * 16807) % 2147483647) / 2147483647;
+        const ticker = new Ticker();
+        const gate = new FrameGate();
+        gate.setCap(cap);
+        gateTicker(ticker, gate);
+        const rendered: number[] = [];
+        const elapsed: number[] = [];
+        let now = 0;
+        ticker.add(t => { rendered.push(now); elapsed.push(t.elapsedMS); });
+        const period = 1000 / hz;
+        const refreshes = Math.round(hz * seconds);
+        for (let i = 1; i <= refreshes; i++) {
+            now = i * period + (random() - 0.5) * 2 * jitterMs;
+            ticker.update(now);
+        }
+        // leave out the first second, while the refresh rate is still being measured
+        const settled = rendered.filter(t => t >= 1000);
+        const gaps = settled.slice(1).map((t, i) => t - settled[i]);
+        return { fps: settled.length / (seconds - 1), gaps, elapsed };
+    }
+
+    test("Pixi's own maxFPS is off: the gate decides", () => {
+        expect(new Ticker().maxFPS).toBe(0);
+    });
+
+    test("60 Hz capped at 60: every refresh renders, none dropped", () => {
+        for (const jitter of [0, 0.2, 1]) {
+            const { fps, gaps } = run(60, 60, jitter);
+            expect(fps).toBeCloseTo(60, 0);
+            expect(Math.max(...gaps)).toBeLessThan(1.5 * 1000 / 60);
+        }
+        expect(Math.max(...run(60.05, 60, 0).gaps)).toBeLessThan(1.5 * 1000 / 60);
+    });
+
+    test("120 Hz capped at 60: 60 fps at an even cadence", () => {
+        const { fps, gaps } = run(120, 60, 0.3);
+        expect(fps).toBeCloseTo(60, 0);
+        for (const gap of gaps) expect(Math.abs(gap - 1000 / 60)).toBeLessThan(1.5);
+    });
+
+    test("90 Hz capped at 60: every second refresh (45 fps), even cadence", () => {
+        const { fps, gaps } = run(90, 60, 0.3);
+        expect(fps).toBeCloseTo(45, 0);
+        for (const gap of gaps) expect(Math.abs(gap - 2000 / 90)).toBeLessThan(1.5);
+    });
+
+    test("no cap, or a cap above the refresh rate: every refresh", () => {
+        expect(run(120, 0, 0.2).fps).toBeCloseTo(120, 0);
+        expect(run(60, 90, 0.2).fps).toBeCloseTo(60, 0);
+    });
+
+    test("a late refresh is rendered at once, and the next one waits a full step", () => {
+        const ticker = new Ticker();
+        const gate = new FrameGate();
+        gate.setCap(60);
+        gateTicker(ticker, gate);
+        let frames = 0;
+        ticker.add(() => frames++);
+        let t = 0;
+        for (let i = 0; i < 60; i++) ticker.update(t += 1000 / 120);
+        expect(gate.every).toBe(2);
+        frames = 0;
+        ticker.update(t += 1000 / 120);
+        ticker.update(t += 1000 / 120);
+        expect(frames).toBe(1);
+        frames = 0;
+        ticker.update(t += 3 * 1000 / 120); // three refreshes late
+        expect(frames).toBe(1);
+        ticker.update(t += 1000 / 120);
+        expect(frames).toBe(1);
+        ticker.update(t += 1000 / 120);
+        expect(frames).toBe(2);
+    });
+
+    test("the recorded frame time covers the skipped refreshes", () => {
+        const { elapsed } = run(120, 60, 0);
+        const settled = elapsed.slice(-100);
+        for (const ms of settled) expect(ms).toBeCloseTo(1000 / 60, 3);
+    });
+
+    test("follows a display that changes its rate, and a cap changed mid-match", () => {
+        const ticker = new Ticker();
+        const gate = new FrameGate();
+        gate.setCap(60);
+        gateTicker(ticker, gate);
+        let t = 0;
+        for (let i = 0; i < 120; i++) ticker.update(t += 1000 / 120);
+        expect(gate.every).toBe(2);
+        for (let i = 0; i < 120; i++) ticker.update(t += 1000 / 60);
+        expect(gate.every).toBe(1);
+        gate.setCap(30);
+        expect(gate.every).toBe(2);
+        gate.setCap(0);
+        expect(gate.every).toBe(1);
+        gate.setCap(5);
+        expect(gate.cap).toBe(15);
     });
 });

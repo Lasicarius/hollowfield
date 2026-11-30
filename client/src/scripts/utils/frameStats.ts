@@ -1,6 +1,7 @@
 /**
  * Frame-time statistics for the optional end-of-match frame-rate readout
- * (client variable `pf_frame_stats`, or `?perf=1` in the address).
+ * (client variable `pf_frame_stats`, or `?perf=1` in the address), and the frame-rate
+ * cap used with touch controls (client variable `mb_max_fps`).
  *
  * Pure arithmetic with no browser dependencies, so it can be unit-tested.
  */
@@ -110,4 +111,90 @@ export function formatFrameSummary(
 
 function round(value: number, digits: number): string {
     return String(Number(value.toFixed(digits)));
+}
+
+/**
+ * How many display refreshes go by per rendered frame so the frame rate stays at or under
+ * `capFps`: 1 (every refresh) when the display is not faster than the cap, 2 on a 120 Hz
+ * display capped at 60, 2 on 90 Hz (45 fps: an even cadence, unlike 60 on 90 Hz).
+ * A display a little faster than the cap (60.05 Hz against 60) still renders every refresh.
+ */
+export function refreshesPerFrame(refreshIntervalMs: number, capFps: number): number {
+    if (!(refreshIntervalMs > 0) || !Number.isFinite(capFps) || capFps <= 0) return 1;
+    return Math.max(1, Math.ceil(1000 / refreshIntervalMs / capFps - 0.05));
+}
+
+/**
+ * Frame-rate cap that skips whole display refreshes.
+ *
+ * Pixi's own `maxFPS` compares a truncated whole-millisecond delta with the exact frame
+ * time, so a cap equal to the refresh rate (60 on a 60 Hz phone) drops a refresh now and
+ * then, and a cap between two divisors of the refresh rate renders at an uneven cadence.
+ * This gate is asked once per animation frame instead: it measures the refresh interval
+ * from those calls (the median of the last {@link FrameGate.SAMPLES} gaps, so it follows a
+ * display that changes its rate) and lets every n-th refresh through, n from
+ * {@link refreshesPerFrame}. With no cap, or a display no faster than the cap, every
+ * refresh renders.
+ */
+export class FrameGate {
+    /** Gaps between calls used for one estimate of the refresh interval. */
+    static readonly SAMPLES = 30;
+
+    private _cap = 0;
+    private _interval: number | undefined;
+    private _every = 1;
+    private _lastCall: number | undefined;
+    private _lastRender = Number.NEGATIVE_INFINITY;
+    private readonly _gaps = new Float64Array(FrameGate.SAMPLES);
+    private _gapCount = 0;
+
+    /** The cap in frames per second (0: none). */
+    get cap(): number { return this._cap; }
+    /** The measured refresh interval in ms, once known. */
+    get refreshInterval(): number | undefined { return this._interval; }
+    /** Display refreshes per rendered frame. */
+    get every(): number { return this._every; }
+
+    /** Not finite or not above 0: no cap. Caps under 15 fps are raised to 15. */
+    setCap(fps: number): void {
+        this._cap = Number.isFinite(fps) && fps > 0 ? Math.max(fps, 15) : 0;
+        this._every = this._interval === undefined ? 1 : refreshesPerFrame(this._interval, this._cap);
+    }
+
+    /** Call on every animation frame with its timestamp (ms); true when this one is rendered. */
+    shouldRender(time: number): boolean {
+        if (this._lastCall !== undefined) {
+            const gap = time - this._lastCall;
+            // a gap outside 2 to 100 ms is a pause or a duplicate call, not a refresh
+            if (gap >= 2 && gap <= 100) {
+                this._gaps[this._gapCount++] = gap;
+                if (this._gapCount === FrameGate.SAMPLES) {
+                    this._gapCount = 0;
+                    const sorted = Float64Array.from(this._gaps).sort();
+                    this._interval = (sorted[(FrameGate.SAMPLES - 1) >> 1] + sorted[FrameGate.SAMPLES >> 1]) / 2;
+                    this._every = refreshesPerFrame(this._interval, this._cap);
+                }
+            }
+        }
+        this._lastCall = time;
+
+        // half a refresh of slack absorbs timer jitter without ever letting two neighbouring refreshes through
+        if (this._every > 1 && this._interval !== undefined && time - this._lastRender < (this._every - 0.5) * this._interval) {
+            return false;
+        }
+        this._lastRender = time;
+        return true;
+    }
+}
+
+/**
+ * Puts `gate` in front of a ticker's `update`, which its animation-frame loop calls once per
+ * refresh. A skipped call leaves the ticker untouched, so the next rendered frame's
+ * `elapsedMS` and `deltaMS` cover the skipped refreshes.
+ */
+export function gateTicker(ticker: { update: (currentTime?: number) => void }, gate: FrameGate): void {
+    const update = ticker.update.bind(ticker);
+    ticker.update = (currentTime: number = performance.now()): void => {
+        if (gate.shouldRender(currentTime)) update(currentTime);
+    };
 }
