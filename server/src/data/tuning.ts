@@ -104,7 +104,46 @@ export const DefaultTuning = {
         /** A path to a moving target is recomputed at most this often. */
         pathRefresh: 1,
         /** Paths computed per tick across all zombies and bots; the rest wait for the next tick. */
-        pathsPerTick: 2
+        pathsPerTick: 2,
+        /**
+         * Extra room, in units, kept between a player's body and anything solid when a
+         * grid cell is judged walkable. Larger keeps paths further from walls but can
+         * close narrow gaps; with 2-unit cells a doorway stays open up to about 1.
+         */
+        pathClearance: 0,
+        /** Grid cells a single path search may expand before it gives up and reports no path. */
+        pathMaxExpansions: 60000,
+        /**
+         * How greedily a search heads for its goal: 1 finds the shortest path, larger
+         * values search fewer cells for a slightly longer path (it is smoothed afterwards anyway).
+         */
+        pathHeuristicWeight: 1.3,
+        /** Seconds a "no path from here to there" answer is remembered, so the same hopeless search is not repeated each decision. */
+        unreachableMemory: 2,
+        /** A goal inside a wall or a crate is moved to the nearest walkable spot within this many units. */
+        goalSnapRadius: 8,
+        /** Extra path cost, in units of distance, of each grid cell under a closed door (it has to be opened first). */
+        doorCost: 3,
+        /** Walking one unit through water counts as this many units, so paths prefer bridges and dry land. */
+        waterCost: 1.6,
+        /** Extra path cost, in units of distance, of each grid cell under a breakable obstacle when a path may break through. */
+        breakableCost: 30,
+        /** Obstacles with at most this much health (crates, barrels, fences) may be broken through; sturdier ones are walls to the path finder. */
+        breakableMaxHealth: 200,
+        /** A walking player that moves less than `stuckDistance` units in this many seconds is considered stuck. */
+        stuckTime: 0.6,
+        /** See `stuckTime`, in units. */
+        stuckDistance: 1.2,
+        /** Seconds spent stepping sideways to get free after a re-plan did not help. */
+        sidestepTime: 0.4,
+        /** Recoveries in a row without progress before the follower gives up and reports the goal unreachable. */
+        maxRecoveries: 4,
+        /** A goal closer than this many units counts as reached. */
+        arriveDistance: 1.5,
+        /** A closed door or a breakable obstacle on the path is reported once it is closer than this many units. */
+        reportDistance: 8,
+        /** Whether intact windows let sight through. Bullets break them rather than pass, but perception treats glass as see-through. */
+        seeThroughWindows: true
     },
 
     /** The village map. Its layout is fixed in the map definition; these are the numbers around it. */
