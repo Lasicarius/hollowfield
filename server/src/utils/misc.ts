@@ -7,7 +7,7 @@ import { Vec, type Vector } from "@common/utils/vector";
 import { Config } from "../utils/config";
 import { MapName, Maps } from "../data/maps";
 import { Game } from "../game";
-import { cleanName } from "./nameFilter";
+import { cleanName, containsSlur } from "./nameFilter";
 
 export function modeFromMap(map: string): ModeName {
     const args = map.split(":");
@@ -30,11 +30,38 @@ export function modeFromMap(map: string): ModeName {
 
 const usernameFilters = Config.usernameFilters?.map(filter => new RegExp(filter, "i"));
 
+/** Symbols typed in place of a letter inside a word, as in `n*me` */
+const letterStandIns = /(?<=[a-z])[*%^~?()`#]+(?=[a-z])/gi;
+
+/**
+ * Other readings of a name that the name filter does not try by itself: a
+ * symbol inside a word read as each vowel, `ph` read as `f`, `y` as `i`, and a
+ * word of one or two letters joined to the word after it (`ab cdef`).
+ */
+function otherReadings(name: string): string[] {
+    const readings = new Set<string>();
+    const spellings = [name, name.replace(/ph/gi, "f")];
+    spellings.push(...spellings.map(text => text.replace(/y/gi, "i")));
+    for (const text of spellings) {
+        const joined = text.replace(/(?<=^|\s)([a-z0-9*%^~?()`#]{1,2})\s+(?=\S{3})/gi, "$1");
+        for (const variant of [text, joined]) {
+            readings.add(variant);
+            if (letterStandIns.test(variant)) {
+                for (const vowel of "aeiou") readings.add(variant.replace(letterStandIns, vowel));
+            }
+            letterStandIns.lastIndex = 0;
+        }
+    }
+    readings.delete(name);
+    return [...readings];
+}
+
 /**
  * The name other players see for what a player typed. Too long, non-ASCII, or
  * caught by the operator's `usernameFilters`: the default name. Then the name
  * filter, last, so that markup and slurs never reach another player, whatever
- * path the name came by (join packet, lobby, bot list).
+ * path the name came by (join packet, lobby, bot list); the filter also sees
+ * the name's other readings (`otherReadings`).
  */
 export function cleanUsername(name?: string | null): string {
     if (
@@ -45,6 +72,7 @@ export function cleanUsername(name?: string | null): string {
     ) {
         return GameConstants.player.defaultName;
     }
+    if (otherReadings(name).some(containsSlur)) return GameConstants.player.defaultName;
     return cleanName(name);
 }
 
