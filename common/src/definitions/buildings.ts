@@ -1995,7 +1995,7 @@ export const VillageStreetLayout = {
 const villageStreetColors = {
     asphalt: 0x3f3e3a,
     paving: 0x7d7a70,
-    gravel: 0x6b6a3f,
+    gravel: 0x71583d,
     paint: 0xb9a05c,
     crack: 0x2e2a24
 };
