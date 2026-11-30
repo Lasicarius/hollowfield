@@ -195,6 +195,8 @@ export function startShellBoot(source: {
     painted(): Promise<void>
     /** The page's inline loading screen already posted `painted` (it can, before any module runs) */
     readonly paintedSent?: boolean
+    /** The page's inline loading screen sends `boot` itself (what it shows, as it shows it) */
+    readonly screenPostsBoot?: boolean
     onProgress(listener: (fraction: number, label: string) => void): () => void
 }): { ready(): Promise<void> } {
     installShellApi();
@@ -225,10 +227,14 @@ export function startShellBoot(source: {
         }
     });
 
-    const unsubscribe = source.onProgress((fraction, label) => {
-        latest = { progress: Math.round(Math.min(1, Math.max(0, fraction)) * 1000) / 1000, label };
-        sendBoot(latest);
-    });
+    // The loading screen reports what it shows from its first paint on, long before this
+    // module runs: a second stream from here would only repeat or contradict it
+    const unsubscribe = source.screenPostsBoot === true
+        ? () => { /* nothing subscribed */ }
+        : source.onProgress((fraction, label) => {
+            latest = { progress: Math.round(Math.min(1, Math.max(0, fraction)) * 1000) / 1000, label };
+            sendBoot(latest);
+        });
 
     return {
         async ready() {

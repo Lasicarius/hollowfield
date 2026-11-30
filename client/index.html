@@ -94,7 +94,9 @@
         z-index: 2147483000;
         background: #000;
         color: #ece6d6;
-        font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, "Helvetica Neue", Arial, sans-serif;
+        font-size: 16px;
+        font-weight: 400;
+        line-height: 1.3;
         display: flex;
         align-items: center;
         justify-content: center;
@@ -105,6 +107,26 @@
         -webkit-user-select: none;
         user-select: none;
         -webkit-tap-highlight-color: transparent;
+      }
+
+      /* The page's stylesheet and web fonts arrive later and must not restyle the screen:
+         every element of it uses the system font and the same box model from the first frame */
+      #boot-screen,
+      #boot-screen * {
+        font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, "Helvetica Neue", Arial, sans-serif !important;
+        box-sizing: border-box !important;
+      }
+
+      #boot-screen * {
+        margin: 0;
+        padding: 0;
+        font-size: inherit;
+        font-weight: inherit;
+        font-style: normal;
+        line-height: inherit;
+        letter-spacing: normal;
+        text-transform: none;
+        color: inherit;
       }
 
       #boot-main {
@@ -145,22 +167,26 @@
         margin: 12px 0 0;
         min-height: 1.3em;
         font-size: 14px;
+        line-height: 1.3;
         color: #b9b2a1;
         font-variant-numeric: tabular-nums;
       }
 
+      /* Its line is always kept, so a note coming or going never moves the screen */
       #boot-note {
         margin: 8px 0 0;
+        min-height: 1.3em;
         font-size: 15px;
+        line-height: 1.3;
         color: #e3a869;
       }
 
       #boot-retry {
         margin-top: 12px;
         padding: 10px 28px;
-        font: inherit;
         font-size: 16px;
         font-weight: 700;
+        line-height: 1.3;
         color: #000;
         background: #ece6d6;
         border: 0;
@@ -252,7 +278,7 @@
         <h1 id="boot-title">%BRAND_NAME%</h1>
         <div id="boot-bar"><div id="boot-fill"></div></div>
         <p id="boot-label" aria-live="polite">Starting</p>
-        <p id="boot-note" role="status" hidden></p>
+        <p id="boot-note" role="status" style="visibility: hidden"></p>
         <button id="boot-retry" type="button" hidden>Retry</button>
         <p id="boot-tip"><!--boot:tip--></p>
       </div>
@@ -303,7 +329,10 @@
         };
 
         var shown = 0;
-        var history = [];
+        // When the bar last moved by a visible step (2 %), and from where
+        var movedAt = -1;
+        var movedFrom = 0;
+        var slowShownAt = -1;
         var contentAt = -1;
         var lastAlive = clock();
         var state = "loading"; // loading, failed, done
@@ -312,23 +341,62 @@
         var isPainted = false;
         var introRunning = false;
         var introEnd = null;
+        var estimate = function () { /* set below when the build wrote the file sizes */ };
 
         function showNote(kind, text, withRetry) {
           noteKind = kind;
           note.textContent = text;
-          note.hidden = !text;
+          // The note's line stays in place either way (see its rule): nothing jumps
+          note.style.visibility = text ? "visible" : "hidden";
           retry.hidden = !withRetry;
+        }
+
+        // An app shell gets what this screen shows, as it shows it, from the first paint on:
+        // at most 10 messages a second, none that repeats the last one
+        var shellBoot = { progress: -1, label: "" };
+        var shellBootAt = -1e9;
+        var shellBootTimer = null;
+        function shellHandler() {
+          try {
+            return window.webkit && window.webkit.messageHandlers && window.webkit.messageHandlers.shell;
+          } catch (error) { return undefined; }
+        }
+        function sendShellBoot() {
+          if (shellBootTimer !== null) { clearTimeout(shellBootTimer); shellBootTimer = null; }
+          var handler = shellHandler();
+          if (!handler || !isPainted) return;
+          var progress = Math.round(shown * 1000) / 1000;
+          var text = label.textContent || "";
+          if (progress === shellBoot.progress && text === shellBoot.label) return;
+          shellBoot = { progress: progress, label: text };
+          shellBootAt = clock();
+          try { handler.postMessage({ type: "boot", progress: progress, label: text }); } catch (error) { /* not in an app shell */ }
+        }
+        function queueShellBoot() {
+          if (!isPainted || shellBootTimer !== null || state === "done") return;
+          var wait = shellBootAt + 100 - clock();
+          if (wait <= 0) sendShellBoot();
+          else shellBootTimer = setTimeout(sendShellBoot, wait);
+        }
+
+        function show(fraction) {
+          shown = Math.min(1, fraction);
+          fill.style.transform = "scaleX(" + shown.toFixed(4) + ")";
+          screen.setAttribute("aria-valuenow", String(Math.round(shown * 100)));
+          if (shown - movedFrom >= 0.02) {
+            movedFrom = shown;
+            movedAt = clock();
+          }
         }
 
         function set(fraction, text) {
           if (state === "done") return;
           if (typeof fraction === "number" && fraction > shown) {
-            shown = Math.min(1, fraction);
-            fill.style.transform = "scaleX(" + shown.toFixed(4) + ")";
-            screen.setAttribute("aria-valuenow", String(Math.round(shown * 100)));
+            show(fraction);
             lastAlive = clock();
           }
           if (typeof text === "string" && text && label.textContent !== text) label.textContent = text;
+          queueShellBoot();
         }
 
         function alive() { lastAlive = clock(); }
@@ -373,20 +441,25 @@
         setInterval(function () {
           if (state !== "loading" || contentAt < 0) return;
           var at = clock();
-          history.push([at, shown]);
-          while (history.length > 0 && history[0][0] < at - 4000) history.shift();
+          if (!api.taken) estimate(at);
           if (navigator.onLine === false) {
             if (noteKind !== "offline") showNote("offline", texts.offline, true);
             return;
           }
-          if (at - lastAlive > 20000) {
+          // Nothing finished for a long while. The page's own scripts report nothing until
+          // they are complete, so while they stream in the wait is longer before saying so
+          if (at - lastAlive > (api.taken ? 20000 : 60000)) {
             if (noteKind !== "stalled") showNote("stalled", texts.stalled, true);
             return;
           }
-          var gained = history.length > 0 ? shown - history[0][1] : 1;
-          var slow = at - contentAt > 8000 && gained < 0.02 && at - history[0][0] >= 3500;
-          if (slow && noteKind !== "slow") showNote("slow", texts.slow, false);
-          if (!slow && noteKind !== "") showNote("", "", false);
+          // Slow: past 8 s, and the bar has not moved a visible step for 4 s. Once shown,
+          // the note stays at least 3 s, so it never blinks
+          var slow = at - contentAt > 8000 && at - Math.max(movedAt, contentAt) >= 4000;
+          if (slow) {
+            if (noteKind !== "slow") { showNote("slow", texts.slow, false); slowShownAt = at; }
+          } else if (noteKind !== "" && !(noteKind === "slow" && at - slowShownAt < 3000)) {
+            showNote("", "", false);
+          }
         }, 500);
 
         window.addEventListener("offline", function () {
@@ -417,18 +490,45 @@
         if (typeof manifest === "object" && manifest && window.PerformanceObserver) {
           var entry = manifest.entry || [];
           var menuTotal = 48000;
-          var lists = [entry, manifest.text || []];
+          var fonts = manifest.fonts || [];
+          var lists = [entry, manifest.text || [], fonts];
           for (var l = 0; l < lists.length; l++) for (var k = 0; k < lists[l].length; k++) menuTotal += lists[l][k].b;
+          // The page's own files: scripts, styles and the web fonts the styles ask for
+          var own = entry.concat(fonts);
           var entryTotal = 0;
-          for (var e = 0; e < entry.length; e++) entryTotal += entry[e].b;
+          for (var e = 0; e < own.length; e++) entryTotal += own[e].b;
           var seen = {};
           var arrived = 0;
           var mb = function (bytes) { return (bytes / 1000000).toFixed(1); };
+          var entryLabel = function (bytes) { return "Loading the game · " + mb(bytes) + " of " + mb(entryTotal) + " MB"; };
+          // Body bytes and transfer time of the finished responses: the connection's speed
+          var measured = { bytes: 0, ms: 0 };
+          var measure = function (timing) {
+            var bytes = timing.encodedBodySize || timing.transferSize || 0;
+            var ms = timing.responseEnd - timing.responseStart;
+            if (bytes >= 8000 && ms > 0) { measured.bytes += bytes; measured.ms += ms; }
+          };
+          try { measure(performance.getEntriesByType("navigation")[0]); } catch (error) { /* no timing */ }
+          // The entry scripts tell nothing until they are complete. Meanwhile the bar moves
+          // by the speed measured so far, never past 90 % of what is still on its way and
+          // never as "arrived" for the stall timer
+          estimate = function (at) {
+            if (measured.ms <= 0) return;
+            var start = 0;
+            try { start = performance.getEntriesByType("navigation")[0].responseEnd || 0; } catch (error) { /* no timing */ }
+            var guess = Math.min(arrived + 0.9 * (entryTotal - arrived), measured.bytes / measured.ms * 0.8 * (at - start));
+            if (guess > arrived && guess / menuTotal * 0.99 > shown) {
+              show(guess / menuTotal * 0.99);
+              label.textContent = entryLabel(guess);
+              queueShellBoot();
+            }
+          };
           var count = function (list) {
             for (var n = 0; n < list.length; n++) {
               var name = list[n].name;
-              for (var m = 0; m < entry.length; m++) {
-                var file = entry[m];
+              measure(list[n]);
+              for (var m = 0; m < own.length; m++) {
+                var file = own[m];
                 if (!seen[file.f] && name.slice(-file.f.length - 1) === "/" + file.f) {
                   seen[file.f] = true;
                   arrived += file.b;
@@ -436,7 +536,7 @@
               }
             }
             alive();
-            if (state === "loading" && !api.taken) set(arrived / menuTotal * 0.99, "Loading the game · " + mb(arrived) + " of " + mb(entryTotal) + " MB");
+            if (state === "loading" && !api.taken && arrived / menuTotal * 0.99 > shown) set(arrived / menuTotal * 0.99, entryLabel(arrived));
           };
           try {
             new PerformanceObserver(function (list) { count(list.getEntries()); }).observe({ type: "resource", buffered: true });
@@ -458,6 +558,7 @@
               var shell = window.webkit && window.webkit.messageHandlers && window.webkit.messageHandlers.shell;
               if (shell) { shell.postMessage({ type: "painted" }); api.paintedSent = true; }
             } catch (error) { /* not in an app shell */ }
+            sendShellBoot();
             for (var w = 0; w < paintedWaiters.length; w++) paintedWaiters[w]();
             paintedWaiters = [];
           });
@@ -546,6 +647,7 @@
           onRetry: null,
           taken: false,
           paintedSent: false,
+          postsBoot: true,
           texts: function (values) {
             for (var key in values) if (values[key]) texts[key] = values[key];
             retry.textContent = texts.retry;
@@ -560,18 +662,24 @@
             return new Promise(function (resolve) {
               var finish = function () {
                 if (state === "done") { resolve(); return; }
+                show(1);
                 state = "done";
-                fill.style.transform = "scaleX(1)";
-                var wait = Math.max(0, contentAt + 600 - clock());
+                if (shellBootTimer !== null) { clearTimeout(shellBootTimer); shellBootTimer = null; }
+                // On screen at least 0.6 s, the fade included (and an app shell's 10 a second kept)
+                var wait = Math.max(0, contentAt + 600 - 250 - clock(), shellHandler() ? shellBootAt + 100 - clock() : 0);
                 setTimeout(function () {
+                  // The full bar is the last thing an app shell hears before `ready`
+                  sendShellBoot();
+                  // The menu takes taps from the start of the fade
+                  screen.style.pointerEvents = "none";
                   screen.style.opacity = "0";
+                  root.classList.remove("booting");
+                  var theme = doc.querySelector('meta[name="theme-color"]');
+                  if (theme) theme.setAttribute("content", "%BRAND_THEME_COLOR%");
+                  resolve();
                   setTimeout(function () {
                     screen.hidden = true;
                     screen.style.display = "none";
-                    root.classList.remove("booting");
-                    var theme = doc.querySelector('meta[name="theme-color"]');
-                    if (theme) theme.setAttribute("content", "%BRAND_THEME_COLOR%");
-                    resolve();
                   }, 260);
                 }, wait);
               };
