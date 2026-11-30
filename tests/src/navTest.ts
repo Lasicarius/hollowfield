@@ -7,11 +7,15 @@
 
     Usage, from tests/:
 
-        bun src/navTest.ts                         everything below except the long map walk
+        bun src/navTest.ts                         the buildings and the scenario checks
         bun src/navTest.ts buildings [ids...]      each building on its own (singleBuilding:<id>)
         bun src/navTest.ts map <map> [ids...]      every building of a map (for example the village)
-        bun src/navTest.ts pairs [map] [count]     random walks across a map (default normal, 200)
-        bun src/navTest.ts checks                  doors, a crate in a doorway, two walkers, timings
+        bun src/navTest.ts pairs [map] [count] [seeds...]
+                                                   random walks across a map (default normal, 200),
+                                                   river and bridge crossings, basement to upper
+                                                   floor walks; with seeds, once per seed
+        bun src/navTest.ts checks                  the scenario checks below and the timings
+        bun src/navTest.ts all                     buildings, checks and pairs on four seeds
 
     For each building: finds a walkable point in every room (from the ceilings, the
     floors on every layer and the loot-bearing obstacles), starts a player outside,
@@ -73,9 +77,8 @@ function runUntil(until: number): void {
 }
 
 // Repeatable randomness when asked for
-const seedEnv = process.env.NAV_SEED;
-if (seedEnv !== undefined) {
-    let s = Number(seedEnv) >>> 0 || 1;
+function seed(n: number): void {
+    let s = n >>> 0 || 1;
     Math.random = () => {
         s ^= s << 13; s >>>= 0;
         s ^= s >>> 17;
@@ -83,6 +86,8 @@ if (seedEnv !== undefined) {
         return s / 4294967296;
     };
 }
+const seedEnv = process.env.NAV_SEED;
+if (seedEnv !== undefined) seed(Number(seedEnv));
 
 // ---------------------------------------------------------------- server config
 
@@ -126,6 +131,7 @@ let Platform: typeof import("../../common/src/handshake").Platform;
 let Skins: typeof import("../../common/src/definitions/items/skins").Skins;
 let Navigation: typeof NavigationClass;
 let PathFollower: typeof PathFollowerClass;
+let Tuning: typeof import("../../server/src/data/tuning").Tuning;
 
 async function load(): Promise<void> {
     ({ Game } = await import(`${root}/server/src/game`) as { Game: typeof GameClass });
@@ -140,6 +146,7 @@ async function load(): Promise<void> {
     ({ Skins } = await import(`${root}/common/src/definitions/items/skins`) as typeof import("../../common/src/definitions/items/skins"));
     ({ Navigation } = await import(`${root}/server/src/ai/nav/navigation`) as { Navigation: typeof NavigationClass });
     ({ PathFollower } = await import(`${root}/server/src/ai/nav/pathFollower`) as { PathFollower: typeof PathFollowerClass });
+    ({ Tuning } = await import(`${root}/server/src/data/tuning`) as typeof import("../../server/src/data/tuning"));
 }
 
 // ---------------------------------------------------------------- helpers
@@ -265,7 +272,7 @@ function walkMany(
                 results[i] = {
                     ok: false,
                     seconds: elapsed,
-                    reason: `${s.unreachable ? "gave up" : "timed out"} at ${where(player.position, player.layer)} next to ${nearby(game, player)}`
+                    reason: `${s.unreachable ? `gave up (${follower.lastGiveUp})` : "timed out"} at ${where(player.position, player.layer)} next to ${nearby(game, player)}`
                         + `, goal ${where(w.goal, w.goal.layer)}`,
                     doors: doors[i].size,
                     waterSeconds: water[i]
@@ -399,12 +406,12 @@ function behindLockedDoor(game: GameClass, nav: NavigationClass, from: NavPoint,
             nav.obstacleChanged(o);
         }
     }
-    const path = nav.findPath(from, to) ?? nav.findPath(from, to, { breaking: true });
+    const found = wayExists(nav, from, to) || wayExists(nav, from, to, true);
     for (const o of locked) {
         if (o.door) o.door.locked = true;
         nav.obstacleChanged(o);
     }
-    return path !== undefined && locked.length > 0;
+    return found && locked.length > 0;
 }
 
 /**
@@ -432,6 +439,22 @@ function pocketSize(nav: NavigationClass, p: NavPoint): number {
 }
 
 interface SiteReport { readonly ok: boolean, readonly line: string }
+
+/** Whether an unlimited search finds a way (doors allowed; breaking only if asked). */
+function fullSearchFinds(nav: NavigationClass, a: NavPoint, b: NavPoint, breaking = false): boolean {
+    const g = nav.grid;
+    const sa = nav.nearestWalkable(a, 4) ?? a;
+    const sb = nav.nearestWalkable(b) ?? b;
+    const la = g.gridFor(sa.layer);
+    const lb = g.gridFor(sb.layer);
+    if (la === undefined || lb === undefined) return false;
+    return nav.search.search(la.index * g.cells + g.cellOf(sa.x, sa.y), lb.index * g.cells + g.cellOf(sb.x, sb.y), { maxExpansions: 1e7, breaking }).found;
+}
+
+/** Whether there is a way: found by `findPath`, or too long for it but found by an unlimited search. */
+function wayExists(nav: NavigationClass, a: NavPoint, b: NavPoint, breaking = false): boolean {
+    return nav.findPath(a, b, { breaking }) !== undefined || (nav.lastNoPath === "tooLong" && fullSearchFinds(nav, a, b, breaking));
+}
 
 function testSite(game: GameClass, nav: NavigationClass, site: Site): SiteReport {
     const id = site.top.definition.idString;
@@ -461,8 +484,9 @@ function testSite(game: GameClass, nav: NavigationClass, site: Site): SiteReport
         const goal = remaining.shift() as NavPoint;
         const from: NavPoint = { x: player.position.x, y: player.position.y, layer: player.layer };
         let breaking = false;
-        if (nav.findPath(from, goal) === undefined) {
-            if (nav.findPath(from, goal, { breaking: true }) !== undefined) {
+        // too long for one search is fine (the follower carries the search on), unless there is no way at all
+        if (!wayExists(nav, from, goal)) {
+            if (wayExists(nav, from, goal, true)) {
                 // only through a crate, a barrel or a fence: hit it
                 breaking = true;
                 broke++;
@@ -545,13 +569,15 @@ function testMapBuildings(map: string, ids: readonly string[]): boolean {
 
 // ---------------------------------------------------------------- random walks across a map
 
-function randomFreePoint(nav: NavigationClass, layer: number): NavPoint {
+function randomFreePoint(nav: NavigationClass, layer: number, onFloor = false): NavPoint {
     const g = nav.grid;
     const lg = g.gridFor(layer as LayerEnum);
     if (lg === undefined) throw new Error("no such layer");
+    // 1 water, 4 no floor (a basement or upper-floor cell outside every building)
+    const mask = onFloor ? 5 : 1;
     for (;;) {
         const c = Math.floor(Math.random() * g.cells);
-        if (g.free(lg, c) && lg.stairTo[c] === 127 && (lg.ground[c] & 1) === 0) {
+        if (g.free(lg, c) && lg.stairTo[c] === 127 && (lg.ground[c] & mask) === 0) {
             return { x: g.centerX(c), y: g.centerY(c), layer: layer as LayerEnum };
         }
     }
@@ -575,31 +601,48 @@ function testPairs(map: string, count: number): boolean {
     realLog(`Random walks on ${map} (${game.map.width}x${game.map.height}): ${count} pairs anywhere on the ground, then 5 across a river`);
 
     const batch = 25;
-    let planned = 0, arrived = 0, noPath = 0;
+    let planned = 0, arrived = 0, noPath = 0, falseNoPath = 0, longOnes = 0, onlyFullSearch = 0;
     let gameSeconds = 0;
     const failures: string[] = [];
     const lengths: number[] = [];
 
-    const runBatch = (pairs: [NavPoint, NavPoint][], label: string): WalkResult[] => {
-        const walkers: Array<{ player: Player, follower: PathFollowerClass, goal: NavPoint, limit: number, path: NavPath }> = [];
+    const runBatch = (pairs: [NavPoint, NavPoint][], label: string): Array<WalkResult & { start: NavPoint, goal: NavPoint }> => {
+        const walkers: Array<{ player: Player, follower: PathFollowerClass, start: NavPoint, goal: NavPoint, limit: number }> = [];
         for (const [a, b] of pairs) {
             const path = nav.findPath(a, b);
-            if (path === undefined) {
+            const g = nav.grid;
+            const sa = (g.gridFor(a.layer)?.index ?? 0) * g.cells + g.cellOf(a.x, a.y);
+            const sb = (g.gridFor(b.layer)?.index ?? 0) * g.cells + g.cellOf(b.x, b.y);
+            // too long for one search: the follower carries the search on; walk it too,
+            // unless an unlimited search shows there is no way at all
+            let tooLong = path === undefined && nav.lastNoPath === "tooLong";
+            if (tooLong && !nav.search.search(sa, sb, { maxExpansions: 1e7 }).found) {
+                tooLong = false;
+                onlyFullSearch++;
+            }
+            if (path === undefined && !tooLong) {
                 noPath++;
+                // a "no path" must be true: an unlimited search finds none either
+                if (nav.search.search(sa, sb, { maxExpansions: 1e7 }).found) {
+                    falseNoPath++;
+                    failures.push(`${where(a, a.layer)} -> ${where(b, b.layer)}: no path (${nav.lastNoPath}), although an unlimited search finds one`);
+                }
                 continue;
             }
             planned++;
-            lengths.push(path.length);
+            if (tooLong) longOnes++;
+            const length = path?.length ?? 3 * Math.hypot(b.x - a.x, b.y - a.y);
+            if (path !== undefined) lengths.push(length);
             const player = makePlayer(game, label);
             place(player, a);
-            walkers.push({ player, follower: new PathFollower(nav, player), goal: b, limit: 30 + path.length / 10, path });
+            walkers.push({ player, follower: new PathFollower(nav, player), start: a, goal: b, limit: 30 + length / 10 });
         }
         runUntil(clock + 50);
-        const results = walkMany(game, walkers);
+        const results = walkMany(game, walkers).map((r, i) => ({ ...r, start: walkers[i].start, goal: walkers[i].goal }));
         results.forEach((r, i) => {
             gameSeconds += r.seconds;
             if (r.ok) arrived++;
-            else failures.push(`${where(pairs[i][0], 0)} -> ${where(walkers[i].goal, 0)}: ${r.reason}`);
+            else failures.push(`${where(walkers[i].start, walkers[i].start.layer)} -> ${where(walkers[i].goal, walkers[i].goal.layer)}: ${r.reason}`);
             game.removePlayer(walkers[i].player);
         });
         return results;
@@ -614,7 +657,7 @@ function testPairs(map: string, count: number): boolean {
     }
 
     const sorted = [...lengths].sort((a, b) => a - b);
-    realLog(`  planned ${planned}, no path ${noPath}, arrived ${arrived}/${planned}, path length median ${fmt(sorted[sorted.length >> 1] ?? 0, 0)} max ${fmt(sorted[sorted.length - 1] ?? 0, 0)}, game time ${fmt(gameSeconds, 0)} s`);
+    realLog(`  planned ${planned} (${longOnes} too long for one search), no path ${noPath} (${falseNoPath} of them wrong, ${onlyFullSearch} known only from a full search), arrived ${arrived}/${planned}, planned path length median ${fmt(sorted[sorted.length >> 1] ?? 0, 0)} max ${fmt(sorted[sorted.length - 1] ?? 0, 0)}, game time ${fmt(gameSeconds, 0)} s`);
     for (const f of failures) realLog(`  FAIL ${f}`);
     const pairsOk = failures.length === 0;
 
@@ -636,8 +679,8 @@ function testPairs(map: string, count: number): boolean {
         }
         const before = { arrived, failures: failures.length };
         const results = runBatch(riverPairs, "river");
-        results.forEach((r, i) => {
-            const [a, b] = riverPairs[i];
+        results.forEach(r => {
+            const { start: a, goal: b } = r;
             realLog(`  river ${where(a, 0)} -> ${where(b, 0)}: ${r.ok ? "arrived" : "FAILED"} in ${fmt(r.seconds)} s, ${fmt(r.waterSeconds)} s of it in water (straight line ${waterCellsOnLine(nav, a, b)} water cells)`);
         });
         // over a bridge: from one end to the other along its long side
@@ -653,14 +696,34 @@ function testPairs(map: string, count: number): boolean {
             if (a && c) bridgePairs.push([a, c]);
         }
         const bridgeResults = runBatch(bridgePairs, "bridge");
-        bridgeResults.forEach((r, i) => {
-            const [a, b] = bridgePairs[i];
+        bridgeResults.forEach(r => {
+            const { start: a, goal: b } = r;
             realLog(`  bridge ${where(a, 0)} -> ${where(b, 0)}: ${r.ok ? "arrived" : "FAILED"} in ${fmt(r.seconds)} s, ${fmt(r.waterSeconds)} s of it in water (straight line ${waterCellsOnLine(nav, a, b)} water cells)`);
         });
         riverOk = failures.length === before.failures;
         void before.arrived;
     }
-    return pairsOk && riverOk;
+
+    // between floors: from a basement to an upper floor and back, through the ground
+    let layersOk = true;
+    const lower = nav.grid.gridFor(Layer.Basement);
+    const upper = nav.grid.gridFor(Layer.Upstairs);
+    if (lower !== undefined && upper !== undefined) {
+        const floorPairs: [NavPoint, NavPoint][] = [];
+        for (let k = 0; k < 400 && floorPairs.length < 12; k++) {
+            const [la, lb] = k % 2 ? [Layer.Basement, Layer.Upstairs] : [Layer.Upstairs, Layer.Basement];
+            const a = randomFreePoint(nav, la, true);
+            const b = randomFreePoint(nav, lb, true);
+            if (nav.findPath(a, b) || nav.lastNoPath === "tooLong") floorPairs.push([a, b]);
+        }
+        const before = failures.length;
+        const results = runBatch(floorPairs, "floors");
+        const ok = results.filter(r => r.ok).length;
+        realLog(`  basement <-> upper floor: ${ok}/${results.length} arrived`);
+        for (const f of failures.slice(before)) realLog(`  FAIL ${f}`);
+        layersOk = failures.length === before;
+    }
+    return pairsOk && riverOk && layersOk;
 }
 
 // ---------------------------------------------------------------- scenario checks and timings
@@ -770,27 +833,31 @@ function checkTwoWalkers(): boolean {
     const center = nav.nearestWalkable({ x: out.x, y: out.y + 30, layer: Layer.Ground }, 8) as NavPoint;
     const results: string[] = [];
     let ok = true;
+    // players do not push each other: two bodies one unit apart stay so while standing
+    const p1 = makePlayer(game, "one");
+    const p2 = makePlayer(game, "two");
+    place(p1, center);
+    place(p2, { ...center, x: center.x + 1 });
+    runUntil(clock + 200);
+    const apart = Math.hypot(p1.position.x - p2.position.x, p1.position.y - p2.position.y);
     for (const [dx, dy] of [[25, 0], [0, 25]]) {
         const a = nav.nearestWalkable({ x: center.x - dx, y: center.y - dy, layer: Layer.Ground }, 8) as NavPoint;
         const b = nav.nearestWalkable({ x: center.x + dx, y: center.y + dy, layer: Layer.Ground }, 8) as NavPoint;
-        if (process.env.NAV_DEBUG) realLog("two walkers", JSON.stringify({ center, a, b, pa: nav.findPath(a, center)?.length, pb: nav.findPath(b, center)?.length }));
-        const p1 = makePlayer(game, "one");
-        const p2 = makePlayer(game, "two");
         place(p1, a);
         place(p2, b);
-        const t0 = clock;
         const [r1, r2] = walkMany(game, [
             { player: p1, follower: new PathFollower(nav, p1), goal: center, limit: 20 },
             { player: p2, follower: new PathFollower(nav, p2), goal: center, limit: 20 }
         ]);
-        const both = (clock - t0) / 1000;
-        const settled = (r1.ok || r1.reason.startsWith("gave up")) && (r2.ok || r2.reason.startsWith("gave up"));
-        ok &&= settled && (r1.ok || r2.ok) && both < 15;
-        results.push(`${r1.ok ? "arrived" : "gave up"} ${fmt(r1.seconds)} s / ${r2.ok ? "arrived" : "gave up"} ${fmt(r2.seconds)} s`);
-        game.removePlayer(p1);
-        game.removePlayer(p2);
+        const d1 = Math.hypot(p1.position.x - center.x, p1.position.y - center.y);
+        const d2 = Math.hypot(p2.position.x - center.x, p2.position.y - center.y);
+        ok &&= r1.ok && r2.ok && d1 <= Tuning.ai.arriveDistance + 0.5 && d2 <= Tuning.ai.arriveDistance + 0.5;
+        results.push(`${r1.ok ? "arrived" : r1.reason} ${fmt(r1.seconds)} s at ${fmt(d1, 2)} / ${r2.ok ? "arrived" : r2.reason} ${fmt(r2.seconds)} s at ${fmt(d2, 2)}`);
     }
-    return check("two walkers, same point, opposite sides", ok, results.join("; "));
+    game.removePlayer(p1);
+    game.removePlayer(p2);
+    return check("two walkers, same point, opposite sides", ok,
+        `${results.join("; ")} units from it (players do not collide with each other: two bodies placed 1 unit apart are ${fmt(apart, 2)} apart after 0.2 s, so this only shows both get there)`);
 }
 
 function checkMovingGoal(): boolean {
@@ -865,13 +932,13 @@ function timings(): boolean {
             local.push(performance.now() - t);
             if (local[local.length - 1] > slowest) {
                 slowest = local[local.length - 1];
-                slowLocal = `${fmt(slowest, 2)} ms, ${lp ? `found, length ${fmt(lp.length, 0)}` : "no path"}, ${nav.search.lastExpanded} cells expanded`;
+                slowLocal = `${fmt(slowest, 2)} ms, ${lp ? `found, length ${fmt(lp.length, 0)}` : "no path"}, ${nav.lastExpanded} cells expanded`;
             }
             const b = randomFreePoint(nav, Layer.Ground);
             t = performance.now();
             if (nav.findPath(a, b) === undefined) failedWide++;
             wide.push(performance.now() - t);
-            expandedWide.push(nav.search.lastExpanded);
+            expandedWide.push(nav.lastExpanded);
         }
         realLog(`  ${label}: 1000 paths within 80 units: ${stats(local)} (${failedLocal} without a path; slowest: ${slowLocal})`);
         realLog(`  ${label}: 1000 paths between random points anywhere: ${stats(wide)} (${failedWide} without a path, median ${[...expandedWide].sort((a, b) => a - b)[500]} cells expanded)`);
@@ -917,11 +984,318 @@ function checkSight(): boolean {
         `ground over the bunker sees the basement room: ${throughFloor} (should be false); across the basement room: ${sameRoom} (should be true)`);
 }
 
+// ---------------------------------------------------------------- checks against past failures
+
+/** A new follower, or one that was not stepped for a while, heads for the first corner it can walk straight to, not past the corners. */
+function checkFirstStep(): boolean {
+    const { game, nav } = newGame("normal");
+    let bad = 0, tried = 0;
+    const details: string[] = [];
+    const player = makePlayer(game, "first");
+    for (let i = 0; i < 60; i++) {
+        const a = randomFreePoint(nav, Layer.Ground);
+        const b = randomFreePoint(nav, Layer.Ground);
+        const path = nav.findPath(a, b);
+        if (path === undefined || path.points.length < 4) continue;
+        tried++;
+        place(player, a);
+        runUntil(clock + 50);
+        const f = new PathFollower(nav, player);
+        f.setGoal(b);
+        f.step(game.now);
+        const at = f.path?.points[f.index];
+        // skipped corners must be ones already reached (within a cell of the start) or cut by a straight walk
+        const skipped = f.path?.points.slice(1, f.index) ?? [];
+        const fine = at !== undefined && (
+            skipped.every(p => Math.hypot(p.x - a.x, p.y - a.y) <= nav.grid.cellSize)
+            || nav.canWalkStraight({ x: player.position.x, y: player.position.y, layer: player.layer }, at)
+        );
+        // and once more after a jump to another place, as after a respawn: a new path from there
+        let c = randomFreePoint(nav, Layer.Ground);
+        while (Math.hypot(c.x - a.x, c.y - a.y) < 50) c = randomFreePoint(nav, Layer.Ground);
+        place(player, c);
+        runUntil(clock + DECISION_MS);
+        const s2 = f.step(game.now);
+        const at2 = f.path?.points[f.index];
+        const skipped2 = f.path?.points.slice(1, f.index) ?? [];
+        // (waiting is fine too: the path search was too long for one go and carries on;
+        // so is "unreachable": there is no way from the new place)
+        const fine2 = ((s2.waiting || s2.unreachable) && f.path === undefined) || at2 !== undefined && f.path !== undefined && Math.hypot(f.path.points[0].x - c.x, f.path.points[0].y - c.y) < 1 && (
+            skipped2.every(p => Math.hypot(p.x - c.x, p.y - c.y) <= nav.grid.cellSize)
+            || nav.canWalkStraight({ x: c.x, y: c.y, layer: Layer.Ground }, at2)
+        );
+        if (!fine || !fine2) {
+            if (process.env.NAV_DEBUG) realLog(JSON.stringify({ a, b, c, s2, p0: f.path?.points[0], p1: f.path?.points[1], pos: player.position, layer: player.layer, idx: f.index, len: f.path?.points.length }));
+            bad++;
+            if (details.length < 3) details.push(`${where(a, 0)} -> ${where(b, 0)}: ${fine ? "after the jump" : "at the start"} heading for corner ${f.index} of ${f.path?.points.length}`);
+        }
+    }
+    return check("first step heads for a corner in reach", bad === 0 && tried > 20,
+        `${tried - bad}/${tried} fresh followers walk to their first corner (or one in straight reach), and after a jump plan again from where they are${details.length ? `; ${details.join("; ")}` : ""}`);
+}
+
+/**
+ * Every step the search may take onto a stair really changes the layer in the
+ * engine: a player put on the step's first cell and walked towards the second ends
+ * up on the stair's layer. The normal map has a cargo ship whose hull stands between
+ * the ground and its stair.
+ */
+function checkStairSteps(): boolean {
+    let tested = 0, bad = 0, refused = 0, refusedButWorks = 0;
+    const details: string[] = [];
+    const maps = ["normal", ...["blue_house_special", "small_bunker", "barn", "headquarters"].map(id => `singleBuilding:${id}`)];
+    for (const map of maps) {
+    if (map === "normal") seed(99);
+    const { game, nav } = newGame(map);
+    const g = nav.grid;
+    const { width, cells } = g;
+    const player = makePlayer(game, "stairs");
+    const search = nav.search as unknown as { stairEntry?: (li: number, a: number, b: number) => boolean };
+    for (const lg of g.layers) {
+        if (lg.layer % 2 !== 0) continue;
+        for (let c = 0; c < cells; c++) {
+            const to = lg.stairTo[c];
+            if (to === 127 || to === lg.layer) continue;
+            const target = g.gridFor(to as LayerEnum);
+            if (target === undefined || !g.passable(target, c, false, false)) continue;
+            for (const d of [1, -1, width, -width]) {
+                const a = c - d;
+                if (a < 0 || a >= cells || !g.free(lg, a) || lg.stairTo[a] !== 127) continue;
+                // the same rule as the search, doors and crates aside
+                const allowed = g.passable(lg, c, false, false) || (search.stairEntry?.(lg.index, a, c) ?? false);
+                if (allowed) tested++;
+                else refused++;
+                const from = { x: g.centerX(a), y: g.centerY(a), layer: lg.layer };
+                place(player, from);
+                runUntil(clock + 50);
+                const angle = Math.atan2(g.centerY(c) - from.y, g.centerX(c) - from.x);
+                let changed = false;
+                for (let k = 0; k < 6 && !changed; k++) {
+                    sendStep(player, { angle, arrived: false, unreachable: false, waiting: false, doorInReach: false, blockerInReach: false });
+                    runUntil(clock + 50);
+                    if (player.layer !== lg.layer) changed = true;
+                }
+                if (!allowed) {
+                    if (changed) {
+                        refusedButWorks++;
+                        if (details.length < 4) details.push(`${map}: refused ${where(from, from.layer)} towards ${where({ x: g.centerX(c), y: g.centerY(c) }, to)}, which works`);
+                    }
+                } else if (!changed) {
+                    bad++;
+                    if (details.length < 4) details.push(`${map}: ${where(from, from.layer)} towards ${where({ x: g.centerX(c), y: g.centerY(c) }, to)} stayed on ${player.layer} at ${where(player.position, player.layer)} next to ${nearby(game, player)}`);
+                }
+            }
+        }
+    }
+    game.removePlayer(player);
+    }
+    return check("steps onto stairs change the layer", bad === 0 && tested > 20,
+        `${tested - bad}/${tested} stair steps the search may take change the layer in the engine; of ${refused} it refuses, ${refusedButWorks} would have worked${details.length ? `; ${details.join("; ")}` : ""}`);
+}
+
+/** The reachability labels never call two nodes apart that one step joins (in either direction), around every stair. */
+function checkLabels(): boolean {
+    let checked = 0, bad = 0;
+    const details: string[] = [];
+    for (const map of ["normal", "singleBuilding:blue_house_special", "singleBuilding:headquarters", "singleBuilding:barn"]) {
+        const { nav } = newGame(map);
+        const g = nav.grid;
+        const { width, height, cells } = g;
+        for (const lg of g.layers) {
+            for (let c = 0; c < cells; c++) {
+                if (lg.stairTo[c] === 127) continue;
+                const x = c % width;
+                const y = (c - x) / width;
+                for (const [nx, ny] of [[x, y], [x + 1, y], [x - 1, y], [x, y + 1], [x, y - 1]]) {
+                    if (nx < 0 || ny < 0 || nx >= width || ny >= height) continue;
+                    const nc = ny * width + nx;
+                    for (const from of g.layers) {
+                        if (!g.passable(from, nc, true, false)) continue;
+                        const node = from.index * cells + nc;
+                        for (const [mx, my] of [[nx + 1, ny], [nx - 1, ny], [nx, ny + 1], [nx, ny - 1]]) {
+                            if (mx < 0 || my < 0 || mx >= width || my >= height) continue;
+                            const mc = my * width + mx;
+                            const st = from.stairTo[mc];
+                            const toGrid = st === 127 || st === from.layer ? from : g.gridFor(st as LayerEnum);
+                            if (toGrid === undefined || !g.passable(toGrid, mc, true, false)) continue;
+                            const next = toGrid.index * cells + mc;
+                            checked++;
+                            if (!nav.components.connected(node, next) || !nav.components.connected(next, node)) {
+                                bad++;
+                                if (details.length < 3) details.push(`${map} (${g.centerX(nc)}, ${g.centerY(nc)}) layer ${from.layer} -> layer ${toGrid.layer}`);
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+    return check("reachability labels around stairs", bad === 0 && checked > 1000,
+        `${checked - bad}/${checked} single steps around stairs labelled connected both ways${details.length ? `; ${details.join("; ")}` : ""}`);
+}
+
+/** A goal too far for one search: findPath says "too long" (and does not remember it); a follower's search carries on over its next decisions and it gets there. */
+function checkTooLong(): boolean {
+    seed(23);
+    const { game, nav } = newGame("normal");
+    const saved = Tuning.ai.pathMaxExpansions;
+    (Tuning.ai as { pathMaxExpansions: number }).pathMaxExpansions = 1500;
+    try {
+        let a: NavPoint | undefined, b: NavPoint | undefined;
+        for (let k = 0; k < 200; k++) {
+            const p = randomFreePoint(nav, Layer.Ground);
+            const q = randomFreePoint(nav, Layer.Ground);
+            const d = Math.hypot(p.x - q.x, p.y - q.y);
+            if (d < 250 || d > 400) continue;
+            if (nav.findPath(p, q) === undefined && nav.lastNoPath === "tooLong") {
+                a = p;
+                b = q;
+                break;
+            }
+        }
+        if (a === undefined || b === undefined) return check("goal too far for one search", false, "found no pair to try");
+        nav.findPath(a, b);
+        const again = nav.lastExpanded;
+        const reason = nav.lastNoPath;
+        const player = makePlayer(game, "far");
+        place(player, a);
+        runUntil(clock + 50);
+        const res = walk(game, player, new PathFollower(nav, player), b, 120);
+        return check("goal too far for one search", reason === "tooLong" && again > 0 && res.ok,
+            `with a limit of 1500 cells ${where(a, 0)} -> ${where(b, 0)} is "${reason}", asked again it searched again (${again} cells); a follower carried the search on: ${res.ok ? `arrived in ${fmt(res.seconds)} s` : res.reason}`);
+    } finally {
+        (Tuning.ai as { pathMaxExpansions: number }).pathMaxExpansions = saved;
+    }
+}
+
+/** 75 followers given fresh goals and all stepped in the same tick: the planning budget serves them in turn. */
+function checkCrowd(): boolean {
+    seed(5);
+    const { game, nav } = newGame("normal");
+    const ws: Array<{ player: Player, f: PathFollowerClass, firstMove: number }> = [];
+    for (let i = 0; i < 75; i++) {
+        const player = makePlayer(game, "crowd");
+        place(player, randomFreePoint(nav, Layer.Ground));
+        ws.push({ player, f: new PathFollower(nav, player), firstMove: -1 });
+    }
+    runUntil(clock + 50);
+    for (const w of ws) w.f.setGoal(randomFreePoint(nav, Layer.Ground));
+    let worst = 0;
+    for (let round = 0; round < 60; round++) {
+        runUntil(clock + DECISION_MS);
+        const t = performance.now();
+        for (const w of ws) {
+            const s = w.f.step(game.now);
+            // moving, or answered without moving (no way there, or already there)
+            if (w.firstMove < 0 && (s.angle !== undefined || s.unreachable || s.arrived)) w.firstMove = round;
+            sendStep(w.player, s);
+        }
+        worst = Math.max(worst, performance.now() - t);
+    }
+    const fm = ws.map(w => w.firstMove).sort((a, b) => a - b);
+    const never = fm.filter(x => x < 0).length;
+    const max = fm[fm.length - 1];
+    // two slots a tick, a few short searches per slot: the whole crowd within about a second
+    return check("a crowd plans in turn", never === 0 && max <= 12,
+        `75 fresh followers stepped in one tick each decision: decisions until moving (or told there is no way) median ${fm[37]}, last ${max} (${never} never answered); slowest decision round ${fmt(worst, 1)} ms`);
+}
+
+/** A door the brain never opens: the follower stops trying within a few seconds instead of standing there. */
+function checkDoorNeverOpened(): boolean {
+    const { game, nav } = newGame("singleBuilding:shed_1");
+    const site = sites(game, ["shed_1"])[0];
+    const start = outsidePoint(nav, site) as NavPoint;
+    const inside = nav.nearestWalkable({ ...site.top.position, layer: Layer.Ground }, 6) as NavPoint;
+    const player = makePlayer(game, "nodoor");
+    place(player, start);
+    runUntil(clock + 50);
+    const follower = new PathFollower(nav, player);
+    follower.setGoal(inside);
+    const t0 = clock;
+    let result = "timed out";
+    for (let i = 0; i < 200; i++) {
+        runUntil(clock + DECISION_MS);
+        const s = follower.step(game.now);
+        if (s.arrived) { result = "arrived"; break; }
+        if (s.unreachable) { result = `gave up (${follower.lastGiveUp})`; break; }
+        // never interact
+        sendStep(player, { ...s, doorInReach: false });
+    }
+    const seconds = (clock - t0) / 1000;
+    return check("a door that never opens", result.startsWith("gave up") && seconds < Tuning.ai.doorWaitTime + 4,
+        `${result} after ${fmt(seconds)} s`);
+}
+
+/** Smoothed legs keep the body clear of walls, solid obstacles and (when not breaking) crates, checked against the real hitboxes every 0.25 units. */
+function checkLegs(): boolean {
+    let legs = 0, bad = 0, worst = 0;
+    const details: string[] = [];
+    for (const map of ["normal", "singleBuilding:headquarters", "singleBuilding:port_main_office", "singleBuilding:blue_house_special"]) {
+        const { game, nav } = newGame(map);
+        const g = nav.grid;
+        const player = makePlayer(game, "legs");
+        const probe = player.hitbox.clone() as { radius: number, position: { x: number, y: number } } & Hitbox;
+        const overlap = (x: number, y: number, layer: number, r: number): string | undefined => {
+            probe.radius = r;
+            probe.position.x = x;
+            probe.position.y = y;
+            for (const o of game.grid.intersectsHitbox(probe, layer as LayerEnum)) {
+                if (!(o.isObstacle || o.isBuilding) || !o.collidable || !o.hitbox) continue;
+                if (o.isObstacle && (o.definition.isStair || o.door !== undefined)) continue;
+                if (o.hitbox.collidesWith(probe)) return o.definition.idString;
+            }
+            return undefined;
+        };
+        const evenLayers = g.layers.filter(l => l.layer % 2 === 0);
+        for (let i = 0; i < (map === "normal" ? 200 : 120); i++) {
+            const la = evenLayers[Math.floor(Math.random() * evenLayers.length)].layer;
+            const lb = evenLayers[Math.floor(Math.random() * evenLayers.length)].layer;
+            const p = nav.findPath(randomFreePoint(nav, la, true), randomFreePoint(nav, lb, true));
+            if (!p) continue;
+            for (let k = 1; k < p.points.length; k++) {
+                const u = p.points[k - 1], v = p.points[k];
+                if (u.layer !== v.layer) continue;
+                legs++;
+                const n = Math.max(2, Math.ceil(Math.hypot(v.x - u.x, v.y - u.y) / 0.25));
+                let legWorst = 0, what = "";
+                for (let st = 1; st < n; st++) {
+                    const x = u.x + (v.x - u.x) * st / n, y = u.y + (v.y - u.y) * st / n;
+                    const hit = overlap(x, y, u.layer, g.playerRadius - 0.25);
+                    if (hit === undefined) continue;
+                    // how deep
+                    let lo = 0, hi = g.playerRadius - 0.25;
+                    for (let it = 0; it < 12; it++) {
+                        const m = (lo + hi) / 2;
+                        if (overlap(x, y, u.layer, m) !== undefined) hi = m; else lo = m;
+                    }
+                    const depth = g.playerRadius - hi;
+                    if (depth > legWorst) { legWorst = depth; what = `${hit} at ${where({ x, y }, u.layer)}`; }
+                }
+                worst = Math.max(worst, legWorst);
+                if (legWorst > 0.25) {
+                    bad++;
+                    if (details.length < 3) details.push(`${map}: ${fmt(legWorst, 2)} into ${what}`);
+                }
+            }
+        }
+        game.removePlayer(player);
+    }
+    return check("smoothed legs keep clear", bad === 0 && legs > 500,
+        `${legs - bad}/${legs} legs never bring the body more than 0.25 units into a wall, a solid obstacle or a crate (worst ${fmt(worst, 2)})${details.length ? `; ${details.join("; ")}` : ""}`);
+}
+
 // ---------------------------------------------------------------- main
+
+function scenarioChecks(): boolean[] {
+    return [
+        checkDoor(), checkCrate(), checkBreakThrough(), checkTwoWalkers(), checkMovingGoal(), checkSight(),
+        checkFirstStep(), checkStairSteps(), checkLabels(), checkTooLong(), checkCrowd(), checkDoorNeverOpened(), checkLegs()
+    ];
+}
 
 async function main(): Promise<void> {
     await load();
-    const [mode = "all", ...rest] = process.argv.slice(2);
+    const [mode = "default", ...rest] = process.argv.slice(2);
     const t0 = realNow();
     let ok = true;
 
@@ -932,15 +1306,34 @@ async function main(): Promise<void> {
         case "map":
             ok = testMapBuildings(rest[0] ?? "normal", rest.slice(1));
             break;
-        case "pairs":
-            ok = testPairs(rest[0] ?? "normal", Number(rest[1] ?? 200));
+        case "pairs": {
+            const seeds = rest.slice(2).map(Number);
+            if (seeds.length === 0) {
+                ok = testPairs(rest[0] ?? "normal", Number(rest[1] ?? 200));
+            } else {
+                for (const n of seeds) {
+                    realLog(`Seed ${n}`);
+                    seed(n);
+                    ok = testPairs(rest[0] ?? "normal", Number(rest[1] ?? 200)) && ok;
+                }
+            }
             break;
+        }
         case "checks":
-            ok = [checkDoor(), checkCrate(), checkBreakThrough(), checkTwoWalkers(), checkMovingGoal(), checkSight(), timings()].every(Boolean);
+            ok = [...scenarioChecks(), timings()].every(Boolean);
+            break;
+        case "default":
+            ok = testBuildings(DEFAULT_BUILDINGS);
+            ok = scenarioChecks().every(Boolean) && ok;
             break;
         case "all":
             ok = testBuildings(DEFAULT_BUILDINGS);
-            ok = [checkDoor(), checkCrate(), checkBreakThrough(), checkTwoWalkers(), checkMovingGoal(), checkSight()].every(Boolean) && ok;
+            ok = scenarioChecks().every(Boolean) && ok;
+            for (const n of [11, 23, 99, 31337]) {
+                realLog(`Seed ${n}`);
+                seed(n);
+                ok = testPairs("normal", 200) && ok;
+            }
             break;
         default:
             realLog(`Unknown mode ${mode}`);
