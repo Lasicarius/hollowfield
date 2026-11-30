@@ -1531,6 +1531,49 @@ export const Game = new (class Game {
         marker.visible = true;
     }
 
+    /** How far each object's drawing reaches from its position, measured now and then. */
+    private readonly _cullRadii = new WeakMap<Container, { radius: number, at: number }>();
+
+    /**
+     * Objects outside the view are not drawn. The server sends a square around the player
+     * but a phone held sideways shows well under half of it from top to bottom. Each of an
+     * object's containers is compared with the view by its position and how far its drawing
+     * reaches (its bounds, measured again every two seconds, with a margin); the player's
+     * own character is always drawn.
+     */
+    private _cullOffScreen(): void {
+        const camera = CameraManager.container;
+        const scale = camera.scale.x;
+        if (!(scale > 0)) return;
+        const left = -camera.position.x / scale;
+        const top = -camera.position.y / scale;
+        const right = left + CameraManager.width / scale;
+        const bottom = top + CameraManager.height / scale;
+        const now = performance.now();
+        const active = this.activePlayer;
+
+        for (const object of this.objects) {
+            for (const container of object.containers) {
+                if (object === active || container.destroyed) {
+                    container.culled = false;
+                    continue;
+                }
+                let measured = this._cullRadii.get(container);
+                if (measured === undefined || now - measured.at > 2000) {
+                    const bounds = container.getLocalBounds();
+                    const reach = Math.max(Math.abs(bounds.minX), Math.abs(bounds.maxX), Math.abs(bounds.minY), Math.abs(bounds.maxY))
+                        * Math.SQRT2 * Math.max(Math.abs(container.scale.x), Math.abs(container.scale.y));
+                    // nothing measurable (empty, or not ready): always drawn
+                    const radius = Number.isFinite(reach) ? reach * 1.25 + 2 * PIXI_SCALE : Number.POSITIVE_INFINITY;
+                    this._cullRadii.set(container, measured = { radius, at: now });
+                }
+                const { x, y } = container.position;
+                const r = measured.radius;
+                container.culled = x + r < left || x - r > right || y + r < top || y - r > bottom;
+            }
+        }
+    }
+
     render(): void {
         if (!this.gameStarted) return;
         const delta = this.pixi.ticker.deltaMS;
@@ -1587,6 +1630,7 @@ export const Game = new (class Game {
         for (const plane of this.planes) plane.update();
 
         CameraManager.update();
+        this._cullOffScreen();
         this._updateThrowMarker();
 
         EmoteWheelManager.update();
