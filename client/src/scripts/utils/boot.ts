@@ -327,6 +327,9 @@ const now = (): number => (typeof performance === "undefined" ? Date.now() : per
 
 const BYTE_STEPS = new Set<BootStep>(["page", "styles", "text", "map", "sounds"]);
 
+/** Background downloads (sprite sheets, sounds) that run at the same time. */
+export const BACKGROUND_DOWNLOADS = 2;
+
 /** How long to wait between attempts of a failed download, by attempt number. */
 export function retryDelay(attempt: number): number {
     return Math.min(1000 * 2 ** attempt, 15_000);
@@ -519,15 +522,21 @@ class BootClass {
         this.publish();
 
         const abort = new AbortController();
+        const priority = options.priority ?? "auto";
         const promise = (async(): Promise<ArrayBuffer> => {
             for (let attempt = 0; ; attempt++) {
+                // Background downloads take turns, so the menu's own small requests are not
+                // left with a sliver of a slow connection
+                const release = priority === "low" ? await this.slot(abort.signal) : () => { /* not queued */ };
                 try {
-                    const buffer = await this.fetchOnce(path, id, abort.signal, options.priority ?? "auto");
+                    const buffer = await this.fetchOnce(path, id, abort.signal, priority);
+                    release();
                     this.progress.finish(id);
                     this.bytesFor(step, buffer.byteLength);
                     this.publish();
                     return buffer;
                 } catch (error) {
+                    release();
                     if (abort.signal.aborted) throw error;
                     console.warn(`Download of ${path} failed (attempt ${attempt + 1}), trying again.`, error);
                     this.progress.received(id, 0);
@@ -539,6 +548,35 @@ class BootClass {
         promise.catch(() => { /* aborted */ });
         this.downloads.set(path, { promise, abort });
         return promise;
+    }
+
+    private activeBackground = 0;
+    private readonly backgroundQueue: Array<() => void> = [];
+
+    /** Waits for one of the `BACKGROUND_DOWNLOADS` places; the result frees it. */
+    private async slot(signal: AbortSignal): Promise<() => void> {
+        if (this.activeBackground < BACKGROUND_DOWNLOADS) {
+            this.activeBackground++;
+        } else {
+            // A freed place is handed straight to the next in line (the count stays the same)
+            await new Promise<void>((resolve, reject) => {
+                const waiter = (): void => resolve();
+                this.backgroundQueue.push(waiter);
+                signal.addEventListener("abort", () => {
+                    const index = this.backgroundQueue.indexOf(waiter);
+                    if (index !== -1) this.backgroundQueue.splice(index, 1);
+                    reject(new Error("aborted"));
+                });
+            });
+        }
+        let released = false;
+        return () => {
+            if (released) return;
+            released = true;
+            const next = this.backgroundQueue.shift();
+            if (next !== undefined) next();
+            else this.activeBackground--;
+        };
     }
 
     /** Stops a download that is no longer needed and takes it out of the bar. */

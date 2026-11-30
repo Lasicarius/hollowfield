@@ -676,7 +676,12 @@ export const Game = new (class Game {
     readonly frameStatsFromUrl = new URLSearchParams(window.location.search).get("perf") === "1";
     private _recordFrames = false;
 
-    readonly fontObserver = new FontFaceObserver("Inter", { weight: 600 }).load();
+    /**
+     * Resolves when the UI font is in, or after 30 s with the fallback font (the stylesheet,
+     * and with it the font, may arrive after the scripts on a slow connection).
+     */
+    readonly fontObserver: Promise<void> = new FontFaceObserver("Inter", { weight: 600 }).load(null, 30000)
+        .catch(() => console.warn("The UI font did not load in time; the fallback font is used."));
 
     music!: MenuMusic;
 
