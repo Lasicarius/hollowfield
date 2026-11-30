@@ -1,32 +1,61 @@
 import Cluster from "node:cluster";
 import { URLSearchParams } from "node:url";
 import { Brand } from "@common/brand";
-import { GameConstants, TeamMode } from "@common/constants";
+import { GameConstants } from "@common/constants";
 import { Badges } from "@common/definitions/badges";
 import { checkVersion, platformFromTag } from "@common/handshake";
 import { Skins } from "@common/definitions/items/skins";
-import { CustomTeamMessage, PunishmentMessage } from "@common/typings";
+import { PunishmentMessage } from "@common/typings";
 import os from "os";
 import { version } from "../../package.json";
 import { GameManager } from "./gameManager";
-import { CustomTeam, CustomTeamPlayer, CustomTeamPlayerContainer } from "./team";
-import { Config } from "./utils/config";
+import { callPartyHook, CustomTeam, CustomTeamPlayer, CustomTeamPlayerContainer, type LobbyRequest } from "./team";
+import { Config, Parties } from "./utils/config";
 import { cleanUsername } from "./utils/misc";
 import { TuningOverrides, TuningProblems } from "./data/tuning";
 import * as Net from "./utils/net";
 import { getIP, getPunishment, getSearchParams, parseRole, RateLimiter, serverError, serverLog, serverWarn } from "./utils/serverHelpers";
 
+/** Open party lobbies by code (primary process) */
 let customTeams: Map<string, CustomTeam> | undefined;
-let teamsCreated: RateLimiter | undefined;
+/** Open lobbies per creating address, for `maxCustomTeams`. Kept in memory only, never logged. */
+const lobbiesByAddress = new Map<string, number>();
+
+/** Largest lobby frame accepted, in bytes; a client's lobby messages are a few dozen bytes */
+const lobbyMaxPayload = 1024;
+/** Lobby messages one socket may send in one second before it is closed */
+const lobbyMessagesPerSecond = 10;
+
+function lobbyClosed(team: CustomTeam): void {
+    team.dispose();
+    if (customTeams?.get(team.id) !== team) return; // already dropped by resetTeams
+    customTeams.delete(team.id);
+
+    const count = (lobbiesByAddress.get(team.creatorIp) ?? 1) - 1;
+    if (count > 0) lobbiesByAddress.set(team.creatorIp, count);
+    else lobbiesByAddress.delete(team.creatorIp);
+}
 
 export function resetTeams(): void {
     if (!customTeams) return;
 
     for (const team of customTeams.values()) {
+        team.dispose();
         for (const player of team.players) player.socket?.close();
     }
     customTeams.clear();
-    teamsCreated?.reset();
+    lobbiesByAddress.clear();
+}
+
+/** A lobby member's name, cleaned the way the game cleans the name in a join packet. */
+function lobbyName(raw: string | null): string {
+    const cut = (raw ?? "").slice(0, GameConstants.player.nameMaxLength);
+    return cleanUsername(cut.split(/<[^>]+>/g).join("").trim());
+}
+
+/** A plain-text refusal of a lobby request, with a real HTTP status. */
+function refuseLobby(status: number, reason: string): Response {
+    return new Response(reason, { status, headers: { "Content-Type": "text/plain; charset=utf-8" } });
 }
 
 declare global {
@@ -113,10 +142,7 @@ if (Cluster.isPrimary && require.main === module) {
     globalThis.initialSetupComplete = true;
 
     customTeams = new Map<string, CustomTeam>();
-
-    teamsCreated = Config.maxCustomTeams
-        ? new RateLimiter(Config.maxCustomTeams)
-        : undefined;
+    const lobbies = customTeams;
 
     // New anonymous identities one address may request per minute. Generous,
     // because a whole household or office can sit behind one address.
@@ -179,6 +205,8 @@ if (Cluster.isPrimary && require.main === module) {
                     mode,
                     nextMode,
                     modeSwitchTime: map.nextSwitch ? map.nextSwitch - Date.now() : undefined,
+                    // Present only when party lobbies are on
+                    parties: Parties ? { maxSize: Parties.maxSize } : undefined,
                     punishment
                 };
             }),
@@ -206,12 +234,15 @@ if (Cluster.isPrimary && require.main === module) {
                     }
                 }
 
+                // A party member gets the party's game, whatever the matchmaking mode,
+                // and never a matchmaking game in its place; plain Play only ever
+                // gets a game of the matchmaking mode
                 let gameID: number | undefined;
-                const teamID = gameManager.teamMode.current !== TeamMode.Solo && searchParams.get("teamID");
+                const teamID = searchParams.get("teamID");
                 if (teamID) {
-                    gameID = customTeams?.get(teamID)?.gameID;
+                    gameID = lobbies.get(teamID)?.gameID;
                 } else {
-                    gameID = await gameManager.findGame();
+                    gameID = await gameManager.findGame(gameManager.teamMode.current);
                 }
 
                 return gameID !== undefined
@@ -240,38 +271,33 @@ if (Cluster.isPrimary && require.main === module) {
             }),
             "/team": async(req, res) => {
                 if (!Net.isOriginAllowed(req.headers.get("origin"))) {
-                    return new Response("403 Forbidden", { status: 403 });
+                    return refuseLobby(403, "Origin not allowed");
+                }
+                if (!Parties) {
+                    return refuseLobby(404, "Party lobbies are off on this server");
                 }
 
                 const ip = getIP(req, res);
                 const searchParams = getSearchParams(req);
-                let punishmentMessage: string | undefined;
 
-                // Prevent connection if it's solos + check rate limits & punishments
-                if (
-                    gameManager.teamMode.current === TeamMode.Solo
-                    || teamsCreated?.isLimited(ip)
-                    || (punishmentMessage = (await getPunishment(ip))?.message) && punishmentMessage !== "noname"
-                ) {
-                    return new Response("403 Forbidden");
+                const punishmentMessage = (await getPunishment(ip))?.message;
+                if (punishmentMessage !== undefined && punishmentMessage !== "noname") {
+                    return refuseLobby(403, "Forbidden");
                 }
 
-                // Get team
-                const teamID = searchParams.get("teamID");
-                let team: CustomTeam;
-                if (teamID !== null) {
-                    const givenTeam = customTeams?.get(teamID);
-                    if (!givenTeam || givenTeam.locked || givenTeam.players.length >= (gameManager.teamMode.current as number)) {
-                        return new Response("403 Forbidden"); // TODO "Team is locked" and "Team is full" messages
-                    }
-                    team = givenTeam;
-                } else {
-                    team = new CustomTeam(gameManager);
-                    customTeams?.set(team.id, team);
+                // Join a lobby by its code, or open a new one
+                const teamID = searchParams.get("teamID") ?? undefined;
+                if (teamID !== undefined) {
+                    const team = lobbies.get(teamID);
+                    if (!team) return refuseLobby(404, "No such lobby");
+                    if (team.locked) return refuseLobby(403, "Lobby is locked");
+                    if (team.players.length >= Parties.maxSize) return refuseLobby(409, "Lobby is full");
+                } else if (Config.maxCustomTeams && (lobbiesByAddress.get(ip) ?? 0) >= Config.maxCustomTeams) {
+                    return refuseLobby(429, "Too many lobbies open");
                 }
 
                 // Get name, skin, badge, & role
-                const name = punishmentMessage === "noname" ? GameConstants.player.defaultName : cleanUsername(searchParams.get("name"));
+                const name = punishmentMessage === "noname" ? GameConstants.player.defaultName : lobbyName(searchParams.get("name"));
                 let skin = searchParams.get("skin") ?? GameConstants.player.defaultSkin;
                 let badge = searchParams.get("badge") ?? undefined;
                 const { role = "", nameColor } = parseRole(searchParams);
@@ -289,37 +315,88 @@ if (Cluster.isPrimary && require.main === module) {
                     badge = undefined;
                 }
 
-                // Upgrade the connection
-                res.upgrade(req, {
-                    data: { player: new CustomTeamPlayer(ip, team, name, skin, badge, nameColor) }
+                // The anonymous player id, verified the way a game join verifies it.
+                // A missing or bad token is no reason to refuse: the member has no id.
+                const playerId = Net.verifyPlayerToken(searchParams.get("token") ?? undefined);
+
+                const request: LobbyRequest = { ip, teamID, name, skin, badge, nameColor, playerId };
+                const upgraded = res.upgrade(req, {
+                    data: { request, messageCount: 0, messageWindowStart: 0 } satisfies CustomTeamPlayerContainer
                 });
+                return upgraded ? undefined : refuseLobby(426, "Expected a WebSocket upgrade");
             }
         },
         websocket: {
             idleTimeout: 960,
+            // A larger frame closes the socket: the lobby runs in the process that
+            // does matchmaking for everyone
+            maxPayloadLength: lobbyMaxPayload,
             open(socket: Bun.ServerWebSocket<CustomTeamPlayerContainer>) {
-                const { player } = socket.data;
+                const { request } = socket.data;
+
+                // The lobby is found or made only now, so a failed upgrade leaves
+                // nothing behind. It may have filled or closed since the request.
+                let team: CustomTeam;
+                const created = request.teamID === undefined;
+                if (request.teamID !== undefined) {
+                    const existing = lobbies.get(request.teamID);
+                    if (!existing || existing.locked || existing.players.length >= (Parties?.maxSize ?? 0)) {
+                        socket.close(1008, "Lobby is full or closed");
+                        return;
+                    }
+                    team = existing;
+                } else if (Parties) {
+                    team = new CustomTeam(gameManager, CustomTeam.newCode(code => lobbies.has(code)), Parties.teamMode, request.ip);
+                    lobbies.set(team.id, team);
+                    lobbiesByAddress.set(request.ip, (lobbiesByAddress.get(request.ip) ?? 0) + 1);
+                } else {
+                    socket.close(1008, "Party lobbies are off");
+                    return;
+                }
+
+                const player = new CustomTeamPlayer(
+                    request.ip, team, request.name, request.skin, request.badge, request.nameColor, request.playerId
+                );
+                socket.data.player = player;
                 player.socket = socket;
-                player.team.addPlayer(player);
+                team.addPlayer(player);
+
+                callPartyHook(created ? "created" : "joined", request.playerId, team.id);
             },
 
-            message(socket: Bun.ServerWebSocket<CustomTeamPlayerContainer>, message: Buffer) {
-                try {
-                    const { player } = socket.data;
-                    void player.team.onMessage(player, JSON.parse(String(message)) as CustomTeamMessage);
-                } catch (e) {
-                    serverError("Error parsing team socket message. Details:", e);
+            message(socket: Bun.ServerWebSocket<CustomTeamPlayerContainer>, message: string | Buffer) {
+                const data = socket.data;
+
+                // A small budget per second: a flood would stall matchmaking
+                const now = Date.now();
+                if (now - data.messageWindowStart >= 1000) {
+                    data.messageWindowStart = now;
+                    data.messageCount = 0;
                 }
+                if (++data.messageCount > lobbyMessagesPerSecond) {
+                    socket.close(1008, "Too many messages");
+                    return;
+                }
+
+                const { player } = data;
+                if (!player || typeof message !== "string") return;
+
+                let parsed: unknown;
+                try {
+                    parsed = JSON.parse(message);
+                } catch {
+                    return; // not JSON: ignored
+                }
+                player.team.handleMessage(player, parsed);
             },
 
             close(socket: Bun.ServerWebSocket<CustomTeamPlayerContainer>) {
                 const { player } = socket.data;
+                if (!player) return;
+
                 const team = player.team;
                 team.removePlayer(player);
-                if (!team.players.length) {
-                    customTeams?.delete(team.id);
-                }
-                teamsCreated?.decrement(player.ip);
+                if (!team.players.length) lobbyClosed(team);
             }
         }
     });
@@ -341,5 +418,7 @@ if (Cluster.isPrimary && require.main === module) {
     for (const problem of TuningProblems) serverWarn(`Tuning override ignored (${problem})`);
     serverLog("Press Ctrl+C to exit.");
 
-    void gameManager.newGame(0);
+    gameManager.newGame(gameManager.teamMode.current, 0).catch((e: unknown) => {
+        serverError("Could not create the first game. Details:", e);
+    });
 }

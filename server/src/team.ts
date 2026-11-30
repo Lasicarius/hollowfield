@@ -1,8 +1,10 @@
-import { CustomTeamMessages, CustomTeamPlayerInfo, type CustomTeamMessage } from "@common/typings";
+import { type TeamMode } from "@common/constants";
+import { CustomTeamMessages, type CustomTeamMessage, type CustomTeamPlayerInfo } from "@common/typings";
 import { removeFrom } from "@common/utils/misc";
 import { random } from "@common/utils/random";
-import { GameManager } from "./gameManager";
+import type { GameContainer, GameManager } from "./gameManager";
 import { type Player } from "./objects/player";
+import { serverError } from "./utils/serverHelpers";
 
 export class Team {
     readonly id: number;
@@ -130,29 +132,123 @@ export class Team {
     }
 }
 
-export interface CustomTeamPlayerContainer { player: CustomTeamPlayer }
+/**
+ * Called when a party lobby is created and when a player joins an existing
+ * lobby by its code. `playerId` is the anonymous player id from the token the
+ * client sent with the lobby request, or undefined when it sent none or a bad
+ * one. Empty by default; whatever records these events assigns them. They are
+ * called from the primary process: they must return quickly, and anything they
+ * throw or reject with is logged, never passed on.
+ */
+export const PartyHooks: {
+    created: (playerId: string | undefined, teamCode: string) => void
+    joined: (playerId: string | undefined, teamCode: string) => void
+} = {
+    created() { /* assigned by the analytics module */ },
+    joined() { /* assigned by the analytics module */ }
+};
 
+/** Calls a party hook without letting an error in it reach the caller. */
+export function callPartyHook(hook: keyof typeof PartyHooks, playerId: string | undefined, teamCode: string): void {
+    try {
+        const result = PartyHooks[hook](playerId, teamCode) as unknown;
+        if (result instanceof Promise) {
+            result.catch((e: unknown) => serverError(`Party hook "${hook}" failed:`, e));
+        }
+    } catch (e) {
+        serverError(`Party hook "${hook}" failed:`, e);
+    }
+}
+
+/** What a lobby socket carries from the upgrade request to the moment it opens. */
+export interface LobbyRequest {
+    readonly ip: string
+    /** Code of the lobby to join; undefined to create a new one */
+    readonly teamID?: string
+    readonly name: string
+    readonly skin: string
+    readonly badge?: string
+    readonly nameColor?: number
+    /** Anonymous player id from a verified token */
+    readonly playerId?: string
+}
+
+export interface CustomTeamPlayerContainer {
+    readonly request: LobbyRequest
+    /** Set once the socket is open and the player is in a lobby */
+    player?: CustomTeamPlayer
+    /** Messages received in the current one-second window */
+    messageCount: number
+    messageWindowStart: number
+}
+
+/**
+ * A party lobby in the primary process. When its leader starts, the party is
+ * sent to a game of its own team mode (`teamMode`), where it plays as one team:
+ * an unstarted game of that mode with room for everyone, or a new one.
+ */
 export class CustomTeam {
+    /** Length of a lobby code; codes use `a-z` and `0-9` */
+    static readonly codeLength = 6;
     private static readonly _idChars = "abcdefghijklmnopqrstuvwxyz0123456789";
     private static readonly _idCharMax = this._idChars.length - 1;
 
-    readonly id: string;
+    /** Makes a code that `taken` does not reject. */
+    static newCode(taken: (code: string) => boolean): string {
+        let code: string;
+        do {
+            code = Array.from(
+                { length: CustomTeam.codeLength },
+                () => CustomTeam._idChars.charAt(random(0, CustomTeam._idCharMax))
+            ).join("");
+        } while (taken(code));
+        return code;
+    }
 
     readonly players: CustomTeamPlayer[] = [];
 
     autoFill = false;
     locked = false;
-    forceStart = false;
+    /** On by default: the leader's Start starts the game without waiting for everyone to be ready */
+    forceStart = true;
 
-    gameID?: number;
-    resetTimeout?: NodeJS.Timeout;
-    keepAliveInterval?: NodeJS.Timeout;
+    /** The party's game, remembered while it takes joins */
+    private _game?: { readonly container: GameContainer, readonly generation: number };
+    private _starting = false;
+    private readonly _keepAliveInterval: ReturnType<typeof setInterval>;
 
-    constructor(readonly gameManager: GameManager) {
-        this.id = Array.from({ length: 4 }, () => CustomTeam._idChars.charAt(random(0, CustomTeam._idCharMax))).join("");
+    /**
+     * Id of the party's game while that same game still takes joins, so a member
+     * who is slow to follow still gets in; undefined otherwise.
+     */
+    get gameID(): number | undefined {
+        const game = this._game;
+        if (game === undefined) return undefined;
 
+        const { container, generation } = game;
+        if (
+            this.gameManager.games[container.id] !== container
+            || container.generation !== generation
+            || container.creating
+            || !container.allowJoin
+            || container.teamMode !== this.teamMode
+        ) {
+            this._game = undefined;
+            return undefined;
+        }
+        return container.id;
+    }
+
+    constructor(
+        readonly gameManager: GameManager,
+        readonly id: string,
+        /** Team mode of the games this party is sent to */
+        readonly teamMode: TeamMode,
+        /** Address that opened the lobby, for the per-address lobby limit */
+        readonly creatorIp: string
+    ) {
         // Send a keep alive message every minute so the WebSocket connection isn't terminated
-        this.keepAliveInterval = setInterval(() => {
+        this._keepAliveInterval = setInterval(() => {
             this._publishMessage({ type: CustomTeamMessages.KeepAlive });
         }, 60000);
     }
@@ -171,28 +267,50 @@ export class CustomTeam {
     }
 
     removePlayer(player: CustomTeamPlayer): void {
+        if (!this.players.includes(player)) return;
         removeFrom(this.players, player);
 
         if (!this.players.length) {
-            clearTimeout(this.resetTimeout);
-            clearInterval(this.keepAliveInterval);
+            this.dispose();
             return;
         }
 
         this._publishPlayerUpdate();
     }
 
-    async onMessage(player: CustomTeamPlayer, message: CustomTeamMessage): Promise<void> {
-        if (!message) return;
+    /** Stops the lobby's timers. */
+    dispose(): void {
+        clearInterval(this._keepAliveInterval);
+        this._game = undefined;
+    }
 
-        switch (message.type) {
+    /**
+     * Handles a parsed message from a member's socket. Nothing in it is trusted:
+     * a message of the wrong shape is ignored. Never throws or rejects.
+     */
+    handleMessage(player: CustomTeamPlayer, message: unknown): void {
+        this._onMessage(player, message).catch((e: unknown) => {
+            serverError("Error handling a party lobby message. Details:", e);
+        });
+    }
+
+    private async _onMessage(player: CustomTeamPlayer, message: unknown): Promise<void> {
+        if (typeof message !== "object" || message === null) return;
+        const data = message as Record<string, unknown>;
+
+        switch (data.type) {
             case CustomTeamMessages.Settings: {
                 if (!player.isLeader) break; // Only leader can change settings
 
-                if (message.autoFill !== undefined) this.autoFill = message.autoFill;
-                if (message.locked !== undefined) this.locked = message.locked;
-                if (message.forceStart !== undefined) {
-                    this.forceStart = player.ready = message.forceStart;
+                const { autoFill, locked, forceStart } = data;
+                for (const value of [autoFill, locked, forceStart]) {
+                    if (value !== undefined && typeof value !== "boolean") return;
+                }
+
+                if (typeof autoFill === "boolean") this.autoFill = autoFill;
+                if (typeof locked === "boolean") this.locked = locked;
+                if (typeof forceStart === "boolean") {
+                    this.forceStart = player.ready = forceStart;
                     this._publishPlayerUpdate();
                 }
 
@@ -207,13 +325,13 @@ export class CustomTeam {
             case CustomTeamMessages.KickPlayer: {
                 if (!player.isLeader) break;
 
-                const id = message.playerId;
+                const id = data.playerId;
+                if (typeof id !== "number" || !Number.isInteger(id)) break;
                 const toRemove = this.players[id];
                 if (!toRemove || toRemove.isLeader) break;
 
+                this.removePlayer(toRemove);
                 toRemove.socket?.close(1000, "kicked");
-                this.players.splice(id, 1);
-                this._publishPlayerUpdate();
                 break;
             }
             case CustomTeamMessages.Start: {
@@ -232,17 +350,31 @@ export class CustomTeam {
     }
 
     private async _startGame(): Promise<void> {
-        const result = await this.gameManager.findGame();
-        if (result === undefined) return;
+        // A second Start while a game is being found would ask for two games
+        if (this._starting) return;
+        this._starting = true;
 
-        this.gameID = result;
-        clearTimeout(this.resetTimeout);
-        this.resetTimeout = setTimeout(() => this.gameID = undefined, 10000);
+        let gameID: number | undefined;
+        try {
+            gameID = await this.gameManager.findGame(this.teamMode, { unstarted: true, room: this.players.length });
+        } finally {
+            this._starting = false;
+        }
+        if (!this.players.length) return; // everyone left while the game was being found
 
         for (const player of this.players) {
             player.ready = false;
         }
 
+        const container = gameID === undefined ? undefined : this.gameManager.games[gameID];
+        if (container === undefined || container.teamMode !== this.teamMode) {
+            // Every slot is busy: say so, and keep the lobby so the leader can try again
+            this._game = undefined;
+            this._publishMessage({ type: CustomTeamMessages.NoGame, reason: "no_game_available" });
+            return;
+        }
+
+        this._game = { container, generation: container.generation };
         this._publishMessage({ type: CustomTeamMessages.Started });
     }
 
@@ -291,7 +423,9 @@ export class CustomTeamPlayer {
         readonly name: string,
         readonly skin: string,
         readonly badge?: string,
-        readonly nameColor?: number
+        readonly nameColor?: number,
+        /** Anonymous player id from a verified token, if the client sent one */
+        readonly playerId?: string
     ) {}
 
     sendMessage(message: CustomTeamMessage): void {
