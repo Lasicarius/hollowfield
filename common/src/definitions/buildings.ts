@@ -394,12 +394,17 @@ export const ContainerTints = {
     nsd: 0x2a2d24
 };
 
+/**
+ * Tent canvas colours, multiplied over the grey tent pictures. The keys are upstream's names, kept
+ * because particle and wall ids are built from them; the colours are from the art palette
+ * (docs/ART.md): faded rust, olive canvas, grey-brown, khaki and moss.
+ */
 export const TentTints = {
-    red: 0xb24c4c,
-    green: 0x90b24c,
-    blue: 0x4c7fb2,
-    orange: 0xc67438,
-    purple: 0x994cb2
+    red: 0x8a4b3a,
+    green: 0x6b6a3f,
+    blue: 0x7d7a70,
+    orange: 0xb9a05c,
+    purple: 0x5f6b3a
 };
 
 const blueHouseVaultLayout = (
@@ -1992,6 +1997,34 @@ export const VillageStreetLayout = {
     eastLane: RectangleHitbox.fromRect(16, 764, Vec(168, 0))
 };
 
+/** A straight track between two points given in map coordinates, as a rectangle relative to the map's centre. */
+const villageTrack = (x0: number, y0: number, x1: number, y1: number, width: number): RectangleHitbox => {
+    const half = width / 2;
+    return new RectangleHitbox(
+        Vec(Math.min(x0, x1) - 512 - (y0 === y1 ? 0 : half), Math.min(y0, y1) - 512 - (y0 === y1 ? half : 0)),
+        Vec(Math.max(x0, x1) - 512 + (y0 === y1 ? 0 : half), Math.max(y0, y1) - 512 + (y0 === y1 ? half : 0))
+    );
+};
+
+/**
+ * Dirt tracks through the land around the village, narrower than the lanes: one north and one
+ * south of the core, and short spurs off them. Every number is here, in map coordinates
+ * (x from the west edge, y from the north edge of the 1024-unit map); like the streets, the
+ * rectangles are kept relative to the map's centre.
+ */
+export const VillageTrackLayout = {
+    /** From the creek in the north-west across both lanes to the north-east. */
+    north: villageTrack(292, 278, 800, 278, 10),
+    /** From the creek in the south-west across both lanes to the south-east. */
+    south: villageTrack(300, 758, 800, 758, 10),
+    /** North off the north track, into the wood. */
+    spurNorth: villageTrack(440, 230, 440, 278, 8),
+    /** South off the south track, near its east end. */
+    spurSouthEast: villageTrack(780, 758, 780, 790, 8),
+    /** South off the south track, in the middle. */
+    spurSouth: villageTrack(620, 758, 620, 785, 8)
+};
+
 const villageStreetColors = {
     asphalt: 0x3f3e3a,
     paving: 0x7d7a70,
@@ -2027,7 +2060,7 @@ const villageFieldGraphics = (): Array<{ color: number, hitbox: RectangleHitbox 
         return out;
     });
 
-export const Buildings = new ObjectDefinitions<BuildingDefinition>([
+const buildingList: readonly BuildingDefinition[] = [
     pallet(1, [
         { idString: "box", position: Vec(-2.3, -1.5) },
         { idString: "box", position: Vec(2.3, 1.5) }
@@ -3561,9 +3594,10 @@ export const Buildings = new ObjectDefinitions<BuildingDefinition>([
         }]
     },
 
-    shed(1, 0x257636),
-    shed(2, 0xb96114),
-    shed(3, 0x39626b),
+    // Roof colours from the art palette: moss, faded rust, grey-brown
+    shed(1, 0x5f6b3a),
+    shed(2, 0xa5512b),
+    shed(3, 0x7d7a70),
 
     container("red", "closed"),
     container("yellow", "closed"),
@@ -17270,9 +17304,12 @@ export const Buildings = new ObjectDefinitions<BuildingDefinition>([
             VillageStreetLayout.farmTrack,
             VillageStreetLayout.square,
             VillageStreetLayout.westLane,
-            VillageStreetLayout.eastLane
+            VillageStreetLayout.eastLane,
+            ...Object.values(VillageTrackLayout)
         ),
         groundGraphics: [
+            // The dirt tracks first, so the lanes and the main street draw over their ends
+            ...Object.values(VillageTrackLayout).map(hitbox => ({ color: villageStreetColors.gravel, hitbox })),
             { color: villageStreetColors.gravel, hitbox: VillageStreetLayout.farmTrack },
             { color: villageStreetColors.gravel, hitbox: VillageStreetLayout.westLane },
             { color: villageStreetColors.gravel, hitbox: VillageStreetLayout.eastLane },
@@ -17291,7 +17328,8 @@ export const Buildings = new ObjectDefinitions<BuildingDefinition>([
                 VillageStreetLayout.farmTrack,
                 VillageStreetLayout.square,
                 VillageStreetLayout.westLane,
-                VillageStreetLayout.eastLane
+                VillageStreetLayout.eastLane,
+                ...Object.values(VillageTrackLayout)
             )
         }]
     },
@@ -17303,5 +17341,56 @@ export const Buildings = new ObjectDefinitions<BuildingDefinition>([
         defType: DefinitionType.Building,
         spawnHitbox: new GroupHitbox(...VillageFields.map(({ center, width, height }) => RectangleHitbox.fromRect(width, height, center))),
         groundGraphics: villageFieldGraphics()
+    }
+];
+
+/**
+ * A village house that is one of the existing houses under another roof: same walls, rooms,
+ * furniture and hitboxes, only the roof picture differs.
+ */
+const villageHouse = (base: string, idString: string, name: string, roof: string): BuildingDefinition => {
+    const def = buildingList.find(d => d.idString === base);
+    if (def === undefined) throw new Error(`No building '${base}' to make '${idString}' from`);
+    return {
+        ...def,
+        idString,
+        name,
+        ceilingImages: def.ceilingImages?.map(image => ({ ...image, key: roof }))
+    };
+};
+
+/**
+ * Scorched ground where the helicopter came down: ground colour only, an irregular burnt patch
+ * about 45 units across made of overlapping shapes, relative to where it is placed.
+ */
+const villageScorchGraphics = (): Array<{ color: number, hitbox: Hitbox }> => {
+    const blob = (radii: readonly number[], center: Vector): PolygonHitbox => new PolygonHitbox(
+        radii.map((r, i) => Vec.add(center, Vec.fromPolar(i * 2 * Math.PI / radii.length, r)))
+    );
+    return [
+        // Singed grass at the edge, then burnt earth, then ash and soot at the heart
+        { color: 0x4a3823, hitbox: blob([22, 19, 23, 17, 21, 24, 18, 22, 20, 23, 16, 21], Vec(0, 0)) },
+        { color: 0x3f3e3a, hitbox: blob([15, 12, 16, 13, 17, 11, 14, 16, 12, 15], Vec(1, -1)) },
+        { color: 0x2e2a24, hitbox: blob([9, 7, 10, 8, 9, 6, 10, 8], Vec(-2, 1)) },
+        { color: 0x2e2a24, hitbox: new CircleHitbox(4, Vec(13, 9)) },
+        { color: 0x2e2a24, hitbox: new CircleHitbox(3, Vec(-14, -8)) },
+        { color: 0x7d7a70, hitbox: new CircleHitbox(2.2, Vec(4, -6)) },
+        { color: 0x7d7a70, hitbox: new CircleHitbox(1.6, Vec(-6, 6)) },
+        { color: 0x1c1a17, hitbox: new CircleHitbox(3, Vec(0, 2)) }
+    ];
+};
+
+export const Buildings = new ObjectDefinitions<BuildingDefinition>([
+    ...buildingList,
+
+    // The village's newer pieces, appended so no existing id moves.
+    villageHouse("red_house", "village_house_slate", "Slate House", "village_house_slate_ceiling"),
+    villageHouse("red_house_v2", "village_house_ochre", "Ochre House", "village_house_ochre_ceiling"),
+    {
+        idString: "village_scorch",
+        name: "Scorched Ground",
+        defType: DefinitionType.Building,
+        spawnHitbox: new CircleHitbox(23),
+        groundGraphics: villageScorchGraphics()
     }
 ]);

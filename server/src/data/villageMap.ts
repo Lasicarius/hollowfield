@@ -1,5 +1,5 @@
 import { Layer, ObjectCategory } from "@common/constants";
-import { VillageFields, VillageStreetLayout } from "@common/definitions/buildings";
+import { VillageFields, VillageStreetLayout, VillageTrackLayout } from "@common/definitions/buildings";
 import { Obstacles } from "@common/definitions/obstacles";
 import { type Orientation } from "@common/typings";
 import { CircleHitbox, RectangleHitbox, type Hitbox } from "@common/utils/hitbox";
@@ -45,8 +45,14 @@ const CREEK = {
     ]
 };
 
-/** What a building is for. It decides the loot table its containers and floor spots roll. */
-export type VillageRole = "police" | "clinic" | "garage" | "store" | "church" | "school" | "farm" | "house" | "bunker";
+/**
+ * What a building is for. It decides the loot table its containers and floor spots roll. The last
+ * five are for the places outside the core: a cabin or lookout, a camp, a checkpoint or crash
+ * site, a storage yard, and a fishing hut or shack.
+ */
+export type VillageRole =
+    | "police" | "clinic" | "garage" | "store" | "church" | "school" | "farm" | "house" | "bunker"
+    | "cabin" | "camp" | "military" | "yard" | "shack";
 
 export interface VillageBuildingPlacement {
     readonly idString: string
@@ -74,7 +80,12 @@ export const VillageRoleTables: Record<VillageRole, string> = {
     school: "village_school",
     farm: "village_farm",
     house: "village_house",
-    bunker: "village_bunker"
+    bunker: "village_bunker",
+    cabin: "village_cabin",
+    camp: "village_camp",
+    military: "village_military",
+    yard: "village_yard",
+    shack: "village_shack"
 };
 
 /** Floor spots of some roles roll their own table instead: the bunker's floor holds its gun cache. */
@@ -124,6 +135,15 @@ export const VillageLayout = {
         westLane: streetOffset(VillageStreetLayout.westLane),
         eastLane: streetOffset(VillageStreetLayout.eastLane)
     },
+
+    /**
+     * The dirt tracks through the land around the core, in map coordinates. They are drawn with
+     * the streets but kept apart from them here, so what reads `streets` (filler margins, where
+     * the first zombies stand) is unchanged.
+     */
+    tracks: Object.fromEntries(
+        Object.entries(VillageTrackLayout).map(([name, hitbox]) => [name, streetOffset(hitbox)])
+    ) as Record<keyof typeof VillageTrackLayout, RectangleHitbox>,
 
     /** Ploughed fields north and south of the farm, in map coordinates. */
     fields: VillageFields.map(({ center, width, height }) => RectangleHitbox.fromRect(width, height, Vec.add(CENTER, center))),
