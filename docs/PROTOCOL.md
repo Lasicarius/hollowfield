@@ -6,7 +6,7 @@ Paths are relative to the repository root. "u8", "u16", "u24", "u32" are unsigne
 
 ## Scope and versioning
 
-This document describes **`GameConstants.protocolVersion` = 1002** (`common/src/constants.ts`).
+This document describes **`GameConstants.protocolVersion` = 1003** (`common/src/constants.ts`).
 
 This fork numbers its protocol from 1001. Upstream Suroi was at 77 when we forked and counts upward one at a time, so the two ranges cannot meet: an upstream client and one of ours can never look compatible by coincidence. Our versions differ from upstream 77 in the Join packet (see "Join"), in the Update packet's player data (the `zombieKills` field) and in the `Skins`, `Melees`, `Loots` (built from them), `Emotes`, `Obstacles` and `Buildings` lists (see "Changes by version"). Every other packet is byte-for-byte upstream's.
 
@@ -30,6 +30,7 @@ The version travels as the first two bytes of the Join packet and in the JSON of
 | --- | --- |
 | 1001 | The Join packet starts with the frozen prefix (version, platform, build id) and carries the anonymous player token. `survivor` and `zombie` appended to `Skins`. |
 | 1002 | `zombie_claws` appended to `Melees` (index 26). `Loots` concatenates the item lists with Melees third, so `zombie_claws` is `Loots` index 118 and every `Loots` entry from 118 up (all throwables, healing items, armours, backpacks, scopes, skins and perks) moved up by one. `Loots` has 290 entries. `Emotes` contains one emote per gun, melee and throwable (`common/src/definitions/emotes.ts`), so it gained `zombie_claws` at index 230 and the nine throwable emotes moved up by one (240 entries). Five wrecked vehicles appended at the end of `Obstacles` (indices 491 to 495) and `village_church`, `village_streets` and `village_fields` at the end of `Buildings` (228 to 230). No existing index in those two lists moved. Player data gained the optional `zombieKills` field (see "Player data"). The `zombie` skin gained `noDrop`, `noSwap`, `hideEquipment` and a new `SkinDefinition` field `zombie`. No serializer reads these, so they change behaviour, not layout. |
+| 1003 | The Kill packet encoder no longer writes the `kills` byte for credit state `01` (the credited player is the victim) without an attacker: before, it wrote a byte the decoder never read, and every packet after it in that message was misread (Hazard 1, as it was). The layout the decoder reads did not change, so a decoder written to this document reads both versions' streams; a 1002 server sent the stray byte to it. No definition list changed. |
 
 **What may never change, in any version.** A client that is years out of date must still be told to update, so these are frozen: the wire byte of the Join packet (3), the Join prefix (see "Join"), the meaning of the `DisconnectCode` close codes, and the `protocolVersion` and `clientBuildId` fields of the HTTP API.
 
@@ -56,7 +57,7 @@ The version travels as the first two bytes of the Join packet and in the JSON of
 A byte of 11 or more makes `Packets[type]` undefined and the decoder throws a `TypeError`.
 
 - **Who handles what.** `Game.onMessage` acts on Join, Input, Spectate and Debug (Debug only when `NODE_ENV === "development"`); it decodes and drops any other type. The client's `onPacket` acts on Joined, Map, Update, GameOver, Kill, Report and Pickup and drops the rest.
-- **What a decoder must do, because there are no lengths.** It must know the exact size of every field of every packet, including fields whose presence depends on flags, on definition properties (see "Hazards") and on list lengths. A packet type it does not understand cannot be skipped: the rest of the message is lost. One wrong size misaligns every later packet in the same message, and the next misread type byte usually throws (worked example "Kill hazard"). The server wraps `onMessage` in try/catch (the `message` handler in `server/src/gameManager.ts`), so a bad client message is logged and dropped; packets decoded before the error have already been applied. The client's `onmessage` has no try/catch.
+- **What a decoder must do, because there are no lengths.** It must know the exact size of every field of every packet, including fields whose presence depends on flags, on definition properties (see "Hazards") and on list lengths. A packet type it does not understand cannot be skipped: the rest of the message is lost. One wrong size misaligns every later packet in the same message, and the next misread type byte usually throws (see Hazard 1 and its worked example). The server wraps `onMessage` in try/catch (the `message` handler in `server/src/gameManager.ts`), so a bad client message is logged and dropped; packets decoded before the error have already been applied. The client's `onmessage` has no try/catch.
 - **Buffer limits.** The server serializes each player's message into a fixed 65,536-byte buffer (`Player._packetStream`), and the map packet into another 65,536-byte buffer (`GameMap` constructor, `server/src/map.ts`); `DataView` throws `RangeError` past the end. The client serializes outgoing packets into a 1,024-byte buffer (`Game._packetStream`).
 - **Message composition.** See "Cadence".
 
@@ -83,18 +84,21 @@ Optional query: `checkPunishments=true`.
 | `nextTeamMode`, `teamModeSwitchTime` | number, optional | Next team size and milliseconds until the switch. Present only when the server's `teamMode` setting is a rotation with a cron schedule, absent when it is a fixed value. |
 | `mode` | string | Current game mode. Always present. |
 | `nextMode`, `modeSwitchTime` | string, number, optional | Next game mode and milliseconds until the switch. Present only when the server's `map` setting is a rotation with a cron schedule, absent when it is a fixed map. |
+| `parties` | object, optional | `{ maxSize }`: present only when party lobbies are on (the server config's `parties`), with the most players one lobby takes. See `GET /team`. |
 | `punishment` | object, optional | Present only when asked for and a moderation API is configured. |
 
 The client calls this for its configured API on page load, then once per other region.
 
 ### `GET /api/getGame`
 
-Query: `protocol` (the client's `protocolVersion`), `build` (its build id), `platform` (a platform tag), and `teamID` in team modes. A client should always send the first three.
+Query: `protocol` (the client's `protocolVersion`), `build` (its build id), `platform` (a platform tag), and `teamID`, the code of a party lobby whose game the client wants. A client should always send the first three.
+
+Without `teamID` the answer is a game of the server's matchmaking mode (`teamMode`), never a party's game. With `teamID` it is the game that party's leader started, in whatever mode the server runs, for as long as that game takes joins; before the start, after it stops taking joins, or once an unstarted game nobody connected to has been idle for 15 seconds, the answer is `no_game_available` and the leader must start again. Asking for an unknown code counts against the address: after 20 unknown codes in a minute (and, while 600 unknown codes over all addresses have been spent, after one), any request with a `teamID` from that address gets `429 {"success": false, "reason": "rate_limited"}` until the minute is over. A code that exists never counts.
 
 Success:
 
 ```json
-{ "success": true, "gameID": 0, "mode": "normal", "address": "wss://play.example.com/game/8001", "region": "eu", "protocolVersion": 1002, "clientBuildId": "a1b2c3d4-xyz", "enforceClientBuild": true }
+{ "success": true, "gameID": 0, "mode": "normal", "address": "wss://play.example.com/game/8001", "region": "eu", "protocolVersion": 1003, "clientBuildId": "a1b2c3d4-xyz", "enforceClientBuild": true }
 ```
 
 `clientBuildId` is absent when the server knows no client build, as in `/api/serverInfo`, and `enforceClientBuild` is then false. Both come from `versionInfo` (`server/src/utils/net.ts`).
@@ -106,27 +110,77 @@ Refusal:
 | `reason` | Meaning |
 | --- | --- |
 | `update_required` | The stated `protocol` or `build` is not acceptable. `mismatch` is `"protocol"` or `"build"`, and `protocolVersion` and `clientBuildId` say what the server accepts. The client must show its update screen and must not open a socket. |
-| `no_game_available` | Every game slot is busy. Try again later. |
+| `no_game_available` | Every game slot is busy, or the party with that `teamID` has no game that takes joins. Try again later. |
+| `rate_limited` | HTTP 429: too many unknown lobby codes from this address (only with `teamID`). Try again in a minute. |
 
 Both sides decide with the same function, `checkVersion` in `common/src/handshake.ts`: the protocol versions must be equal, and if `enforceClientBuild` is true the build ids must be equal.
 
 ### `POST /api/identity`
 
-No body. Returns `{ "success": true, "playerToken": "v1.<id>.<signature>" }`: 48 characters from `A-Z a-z 0-9 . _ -`. Limited to 30 requests a minute per address (`429` beyond that); any other method gets `405`.
+No body. Returns `{ "success": true, "playerToken": "v1.<id>.<signature>" }`: 48 characters from `A-Z a-z 0-9 . _ -`. Limited to 30 requests a minute per address, and over all addresses to a burst of 600 then one a second (`429 {"success": false, "reason": "rate_limited"}` beyond either); any other method gets `405`.
 
 The token is an anonymous identity, not an account. `id` is 16 random bytes in base64url (22 characters). `signature` is the first 16 bytes of HMAC-SHA256 over `v1.<id>` with the server's identity secret, in base64url. Any game server holding the secret can verify a token without a lookup (`verifyPlayerToken`, `server/src/utils/net.ts`). A client asks for a token once, keeps it in persistent storage, and sends it in every Join packet. The server writes match results against the `id` (see "Match log"). A missing or invalid token is never an error: the player is anonymous for that match.
 
 This exists so progression and cross-device linking can be added without another wire change: a later account system can map accounts to these ids.
 
+### `POST /api/session`
+
+One per page load, for first-party analytics (`server/src/server.ts`, `server/src/analytics.ts`). Body, JSON, at most 1,024 bytes: `{ "token"?: string, "platform": string, "build"?: string, "invited"?: boolean }`. `platform` is a platform tag (see "Platform tags"); `build` the client's build id (printable ASCII, at most 64 characters); `invited` true when the page was opened from an invite link; `token` the anonymous player token, if the client has one. A missing, forged or malformed token is no reason to refuse: the session is counted without an id.
+
+| Status | Body | When |
+| --- | --- | --- |
+| 200 | `{ "success": true }` | Counted (or nothing recorded, when the server has analytics off). |
+| 400 | `{ "success": false, "reason": "not_json" \| "not_an_object" \| "bad_token" \| "bad_platform" \| "bad_build" \| "bad_invited" }` | A field of the wrong type or form. |
+| 405 | `method_not_allowed` | Anything but POST. |
+| 413 | `too_large` | A body over 1,024 bytes. |
+| 429 | `rate_limited` | Over 30 a minute from one address, or over the limit of all addresses together (a burst of 1,200, then 20 a second). |
+
+Nothing about the request other than the body is stored: no address, no header.
+
+### `GET /api/health`
+
+Liveness for a watchdog or an uptime check. 200 while matchmaking can hand out or create a game, 503 when it cannot. Any origin, `Cache-Control: no-store`. Body: `{ "ok", "reason"?, "build", "protocol", "uptime", "games": { "max", "running", "joinable", "creating" }, "unhandledRejections" }`, where `reason` is `full` (every slot holds a live game nobody can join) or `stalled` (a game process is silent, being killed or overdue), `build` the client build the server expects (or `null`), `protocol` its `protocolVersion` and `uptime` seconds since the main server started. Counts only, never player data. See `docs/DEPLOY.md`.
+
+### `GET /api/stats`, `GET /api/stats.json`
+
+The operator's analytics report, as an HTML page or as JSON, behind HTTP Basic authentication with the server's stats password (any user name). The route exists only when the server has a stats password of at least 20 characters; otherwise it answers 404. Query: `days`, a whole number from 1 to 90 (default 14). Answers carry `Cache-Control: no-store`, `X-Robots-Tag: noindex`, a `Content-Security-Policy` of `default-src 'none'` and no CORS header. A wrong password gets 401 with `WWW-Authenticate: Basic`; ten wrong ones a minute from one address, or a hundred an hour over all addresses, get 429 from then on, but a right password is always answered. Only GET and HEAD (405 with `Allow` otherwise). Not meant for clients.
+
 ### `GET /team` (WebSocket)
 
-The custom team lobby for duo and squad modes. JSON text messages, types in `CustomTeamMessage` (`common/src/typings.ts`). Refused in solo mode. Subject to the origin allow-list. Not otherwise changed from upstream and not documented here.
+The party lobby: friends gather in it, and its leader starts a game of the party's own, in which the party plays as one team. Present when the server config has `parties: { teamMode, maxSize }`; `serverInfo.parties` says so. It does not depend on the matchmaking mode, which stays as it is (solo on the shipped server).
+
+Query, all optional: `teamID` (the code of a lobby to join; without it a new lobby is opened), `name`, `skin`, `badge`, `token` (the anonymous player token; a missing or bad one is accepted and the member has no id), `role`, `password` and `nameColor` (as on `/play`). Codes are 6 characters from `a-z0-9`, never two open at once; clients accept 4 to 8 characters in a link.
+
+Before the upgrade the request can be refused with a real HTTP status and a plain-text reason. A browser's WebSocket cannot read it; a client can send a plain GET to the same address to read it. Every refusal to an allowed origin carries that origin's CORS headers, so a page served from another allowed origin can read it too.
+
+| Status | Reason |
+| --- | --- |
+| 403 | The `Origin` is not on the allow-list (no CORS headers), the address is barred by the moderation API, or the lobby is locked. |
+| 404 | Party lobbies are off, or there is no lobby with that code. |
+| 409 | The lobby is full (`maxSize` members). |
+| 426 | Not a WebSocket upgrade. |
+| 429 | Too many lobbies open from this address (`maxCustomTeams`), too many lobby sockets opened from it in the window (`maxLobbyRequests`), or too many unknown codes asked for (the same limit as on `/api/getGame` with a `teamID`). Addresses count as for every per-address limit: IPv4 whole, IPv6 by its /64. |
+
+After the upgrade, messages are JSON text frames of at most 1,024 bytes; a socket that sends more than 10 in a second is closed with 1008, and one whose lobby filled or closed between the request and the upgrade with 1008 "Lobby is full or closed". The message types are `CustomTeamMessages` (`common/src/typings.ts`), appended to and never renumbered:
+
+| Type | Name | Direction | Body |
+| --- | --- | --- | --- |
+| 0 | Join | server | `teamID` (the code), `isLeader`, `autoFill`, `locked`, `forceStart`: sent once, to the member who just joined |
+| 1 | Update | server | `players` (`id`, `isLeader`, `ready`, `name`, `skin`, `badge?`, `nameColor?`), `isLeader`, `ready`, `forceStart` |
+| 2 | Settings | both | `autoFill?`, `locked?`, `forceStart?`; only the leader's are applied, then sent to everyone |
+| 3 | KickPlayer | client | `playerId` (the member's index); leader only |
+| 4 | Start | client | The leader starts (with force start on, the default), or a member toggles ready |
+| 5 | Started | server | The party has a game: each member asks `/api/getGame?teamID=<code>` for it and connects to `/play?teamID=<code>` |
+| 6 | KeepAlive | server | Every 60 s |
+| 7 | NoGame | server | `reason: "no_game_available"`: no game could be had; the lobby stays open and the leader may start again |
+
+Member names are cleaned as in a Join packet and lose `< > & " '` and the backtick. A party's game takes only as many players with its code as the party had members when it started; any other socket with the code is refused with HTTP 403 on `/play`.
 
 ### Match log
 
-Not an endpoint, but part of the contract with whatever reads results later. For every real player the game writes one JSON object per line to the file named by `matchLog` (default `server/logs/matches.jsonl`), from `server/src/plugins/matchLogPlugin.ts`:
+Not an endpoint, but part of the contract with whatever reads results later. For every real player the game writes one JSON object per line, from `server/src/plugins/matchLogPlugin.ts` through `server/src/utils/datedLog.ts`, to one file per UTC day next to the path named by `matchLog` (default `server/logs/matches.jsonl`): `matches.jsonl` means `matches-2026-11-30.jsonl` and so on. Files older than the retention period (`LOG_RETENTION_DAYS`, 90 days by default) are deleted at start and once a day, and so is the undated file at the configured path itself, written before logs were dated, once it was last written to before that period.
 
-`time` (ISO 8601), `region`, `game`, `map`, `teamMode`, `playerId` (the anonymous id, or `null`), `name`, `platform` (tag), `input` (`"touch"` or `"keyboard+mouse"`), `build`, `outcome` (`"won"`, `"died"` or `"left"`), `rank` (1 for a win, else `aliveCount + 1` when the player died or left. Unlike the GameOver packet it is not raised to 2, so a player who dies or leaves when no other participant is alive, for example one killed by a zombie before the match starts, is logged with rank 1 and the outcome `died` or `left`), `kills`, `zombieKills`, `realPlayers`, `bots`, `damageDone`, `damageTaken`, `timeAlive` (seconds), `cause` and, when another identified real player got the kill, `killerId`. No IP address is written.
+`time` (ISO 8601), `region`, `game`, `matchId` (the match's own id, the same in every line of that match and in its analytics events), `party` (true when the player came with a party), `map`, `teamMode`, `playerId` (the anonymous id, or `null`), `name`, `platform` (tag), `input` (`"touch"` or `"keyboard+mouse"`), `build`, `outcome` (`"won"`, `"died"` or `"left"`), `rank` (1 for a win, else `aliveCount + 1` when the player died or left. Unlike the GameOver packet it is not raised to 2, so a player who dies or leaves when no other participant is alive, for example one killed by a zombie before the match starts, is logged with rank 1 and the outcome `died` or `left`), `kills`, `zombieKills`, `realPlayers`, `bots`, `damageDone`, `damageTaken`, `timeAlive` (seconds), `cause` and, when another identified real player got the kill, `killerId`. No IP address is written.
 
 - `kills` counts participants only: real players and bots. Zombies killed are in `zombieKills` and never in `kills`.
 - `realPlayers` and `bots` are how many real players (this one included) and bots had joined the match when the line was written (`Game.realPlayersJoined`, `Game.botsJoined`), counting those who had already left. Zombies are not counted.
@@ -167,7 +221,7 @@ client                                              servers
   | Input packet, on change or about every 100 ms --> |
 ```
 
-The WebSocket URL may carry these query parameters, all optional: `teamID`, `autoFill`, `role`, `password`, `nameColor`, `lobbyClearing`, `weaponPreset`. The upgrade is refused with HTTP 403 when the `Origin` is not allowed, when the game no longer accepts joins, or when an address exceeds the connection or join-attempt limits.
+The WebSocket URL may carry these query parameters, all optional: `teamID`, `autoFill`, `role`, `password`, `nameColor`, `lobbyClearing`, `weaponPreset`. The upgrade is refused with HTTP 403 when the `Origin` is not allowed, when the game no longer accepts joins, or, in a team game, when `teamID` is a code the game was not given or whose places are all taken; and with HTTP 429 when an address exceeds the connection or join-attempt limits (IPv4 addresses count whole, IPv6 by their /64). In a solo game `teamID` is ignored.
 
 The server checks versions in `Game.activatePlayer` (`server/src/game.ts`) before anything else, including plugins. If the client is not acceptable the socket is closed with code 4001 or 4002 and nothing else is sent: an outdated client never receives a Map, Joined or Update packet.
 
@@ -307,7 +361,7 @@ World coordinates: x grows to the right and y grows downwards, so the Input flag
 
 ### Definition references
 
-`ObjectDefinitions.writeToStream` / `readFromStream` (`common/src/utils/objectDefinitions.ts`) write a definition as its index in its list: **u8 when the list has at most 255 entries, u16 when it has 256 or more** (`overLength = count > 255`). The decoder throws `RangeError` for an index past the end. Sizes at protocol version 1002, measured with the real lists:
+`ObjectDefinitions.writeToStream` / `readFromStream` (`common/src/utils/objectDefinitions.ts`) write a definition as its index in its list: **u8 when the list has at most 255 entries, u16 when it has 256 or more** (`overLength = count > 255`). The decoder throws `RangeError` for an index past the end. Sizes at protocol versions 1002 and 1003 (1003 changed no list), measured with the real lists:
 
 | List | Entries | Index width | Used in |
 | --- | --- | --- | --- |
@@ -418,7 +472,7 @@ Server to client. `common/src/packets/killPacket.ts`. Built in `Player.die` and 
 | victimId | u16 | 2 | | |
 | attackerId | u16 | 2 | bit 9 | |
 | creditedId | u16 | 2 | credit state `10` | |
-| kills | u8 | 1 | decoder: bit 9 or credit state `10`. Encoder: attacker present or `creditedId` defined (differs, see Hazards) | kill count of the credited player |
+| kills | u8 | 1 | bit 9 or credit state `10` (the encoder follows the same rule since 1003; see Hazard 1) | kill count of the credited player |
 | weaponUsed | index | 1 or 2 | by damageSource | Gun: `Guns` (1), Melee: `Melees` (1), Throwable: `Throwables` (1), Explosion: `Explosions` (1), Obstacle: `Obstacles` (2); Gas, BleedOut, FinallyKilled, Disconnect: nothing |
 | killstreak | u8 | 1 | weapon definition has `killstreak: true` | killer's streak with that weapon |
 
@@ -569,7 +623,7 @@ Always present in practice: `Player.secondUpdate` always sets `pingSeq` and `blo
 
 | Field | Encoding | Bytes | Cond. | Meaning |
 | --- | --- | --- | --- | --- |
-| presence bits | `ceil(itemKeysLength / 8)` u8 groups | 5 at version 1002 | | `itemKeysLength` = 33. Bit `k mod 8` of byte `k div 8` is set when item key `k` has a count above 0. Key order is `itemKeys` (`common/src/defaultInventory.ts`): HealingItems, Ammos, Scopes, Throwables, each in list order. At version 1002 that is keys 0 to 4 HealingItems (`Loots` indices 128 to 132), 5 to 18 Ammos (78 to 91), 19 to 23 Scopes (148 to 152) and 24 to 32 Throwables (119 to 127). The lists are the full `HealingItems`, `Ammos`, `Scopes` and `Throwables` definition lists, with nothing filtered out. Bits past the last key are 0. |
+| presence bits | `ceil(itemKeysLength / 8)` u8 groups | 5 at versions 1002 and 1003 | | `itemKeysLength` = 33. Bit `k mod 8` of byte `k div 8` is set when item key `k` has a count above 0. Key order is `itemKeys` (`common/src/defaultInventory.ts`): HealingItems, Ammos, Scopes, Throwables, each in list order. At versions 1002 and 1003 that is keys 0 to 4 HealingItems (`Loots` indices 128 to 132), 5 to 18 Ammos (78 to 91), 19 to 23 Scopes (148 to 152) and 24 to 32 Throwables (119 to 127). The lists are the full `HealingItems`, `Ammos`, `Scopes` and `Throwables` definition lists, with nothing filtered out. Bits past the last key are 0. |
 | counts | u16 each | 2 per set bit | | in key order |
 | scope | `Scopes` index | 1 | | active scope |
 
@@ -840,6 +894,7 @@ The game server ends a connection by closing the WebSocket with one of these cod
 | 4004 | `Rejected` | A server plugin refused the join. | Shows the reason. |
 | 4010 | `GameEnded` | The match finished; sent to everyone still connected one second after the winner is decided. | Normal end of match. |
 | 4011 | `GameKilled` | The server shut the match down (map switch, restart). | Shows the reason; back to the menu. |
+| 4020 | `TooMuchTraffic` | The socket sent more than the limits allow: a frame too large, a text frame, too many frames a second, or frames the server keeps failing to read. | Shows the reason; back to the menu. |
 | 1000 with no reason, or 1006 | | The transport closed: the network dropped, the tab was suspended, or the server process died. | "Connection lost". |
 
 There is no in-band disconnect packet: `PacketType.Disconnect` is never serialized.
@@ -1025,17 +1080,18 @@ offset  bytes                    field
      7  00                       actions length = 0
 decoded: distanceToMouse 43.9967650873579 (sent 300)
 
-### Hazard: Kill packet with creditedId = victimId and no attackerId, followed by a Spectate packet
-8 bytes: 04 00 e6 00 2a 00 08 02
+### Kill packet with creditedId = victimId and no attackerId, followed by a Spectate packet
+7 bytes: 04 00 e6 00 2a 08 02
 
 offset  bytes                    field
      0  04                       packet type: PacketType.Kill (5) - 1 = 4
      1  00 e6                    kfData (uint16): source BleedOut (6) | killed << 5 | downed << 6 | credited bits 01 << 7
-     3  00 2a                    victimId = 42
-     5  00                       kills = 0, written because creditedId is defined; NOT read by deserialize
-     6  08                       packet type: Spectate - 1 = 8
-     7  02                       spectateAction = SpectateNext (2)
-decoded: the Kill packet is 6 bytes but the decoder stops at offset 5; the stray byte 0x00 is taken as a GameOver packet and decoding throws RangeError: Out of bounds access
+     3  00 2a                    victimId = 42 (no kills byte: no attacker and no other credited player)
+     5  08                       packet type: Spectate - 1 = 8
+     6  02                       spectateAction = SpectateNext (2)
+decoded: the Kill packet is 5 bytes and the Spectate packet after it decodes intact
+
+Up to protocol 1002 the encoder wrote a kills byte 00 after the victim id here, which the decoder did not read: it took the stray byte as a GameOver packet and threw RangeError (Hazard 1).
 
 All examples round-tripped through the real deserializers.
 ```
@@ -1044,7 +1100,7 @@ All examples round-tripped through the real deserializers.
 
 ### Encoder and decoder disagree
 
-1. **Kill packet: self-credited death without an attacker desynchronises the stream.** `KillPacket.serialize` writes the `kills` byte when `attackerId !== undefined || creditedId !== undefined`. `deserialize` reads it only when the attacker bit is set or the credit state is `10`; for credit state `01` (credited player = victim) with no attacker it does not. `Player.die` (`server/src/objects/player.ts`) produces exactly this when a player who downed themselves (`downedBy.player === this`) then dies from gas, bleed-out, obstacle, "finally killed" or disconnect: `creditedId = downedBy.id`, no `attackerId`. Kill packets go to every player, so every client misreads the rest of that tick's message. Demonstrated in the last worked example. Reachable only in team modes, where downing exists.
+1. **Kill packet: self-credited death without an attacker (fixed in 1003).** Up to 1002, `KillPacket.serialize` wrote the `kills` byte when `attackerId !== undefined || creditedId !== undefined`, while `deserialize` reads it only when the attacker bit is set or the credit state is `10`; for credit state `01` (credited player = victim) with no attacker it does not. `Player.die` (`server/src/objects/player.ts`) produces exactly this when a player who downed themselves (`downedBy.player === this`) then dies from gas, bleed-out, obstacle, "finally killed" or disconnect, and every client misread the rest of that tick's message. Since 1003 the encoder writes the byte only when the decoder reads it; the last worked example shows the fixed stream. A decoder must still follow the decoder's rule, which is the layout.
 2. **Kill packet: killstreak byte depends on different things.** The encoder writes it when `data.weaponUsed` is set, is not an explosion, and has `killstreak`, whatever `damageSource` is. The decoder reads it only when it decoded a weapon, which happens only for damage sources Gun, Melee, Throwable, Explosion and Obstacle. `Player.die` sets `weaponUsed` from the item before it overrides `damageSource` for gas, bleed-out and so on, so a death with one of those sources and a killstreak weapon in `weaponUsed` would add an unread byte. No current code path sets both; treat it as latent.
 3. **Player partial: action item.** The encoder writes the `Loots` index when `action.item !== undefined`; the decoder reads it when the action type is UseItem. A UseItem action without an item, or another action with an item, desynchronises.
 4. **SyncedParticle partial.** For `scale`, `alpha`, `variant` and `creatorID`, the encoder tests the data and the decoder tests the definition (`typeof definition.scale === "object"`, `definition.variations !== undefined`, `definition.hasCreatorID`). They agree only while the server always fills those fields exactly when the definition has them.
@@ -1058,7 +1114,7 @@ All examples round-tripped through the real deserializers.
 
 10. **Definition lists, exactly as the server has them.** Every definition reference is an index (see "Definition references"). A client needs the same lists in the same order, and must know each list's length to pick the 1- or 2-byte width. `Emotes` has 240 entries: 16 more and every emote field becomes 2 bytes. `Emotes` also grows with every gun, melee weapon and throwable added, because each has an emote. `Buildings` has 231.
 11. **Definition properties that change the layout.** The decoder reads these from its own copy of the definition: `killstreak` (inventory weapons, Kill), `rotationMode`, `isDoor`, `isActivatable` (obstacles in Update and Map), `rotationMode` (decals), `allowRangeOverride` and `range` (bullets), `c4` (projectiles), `lifetime`, `angularVelocity`, `scale`, `alpha`, `variations`, `hasCreatorID` (synced particles), `isPlayerPing` (map pings), `scale.spawnMax` (Map obstacle scale). Changing any of these changes the wire format without touching a list, and the comment on `protocolVersion` does not ask for a bump in that case.
-12. **Inventory item keys.** The items block assumes both sides build `itemKeys` the same way (`common/src/defaultInventory.ts`: HealingItems, Ammos, Scopes, Throwables in that order). The bitfield is `ceil(33 / 8)` = 5 bytes at version 1002; at 41 keys it becomes 6.
+12. **Inventory item keys.** The items block assumes both sides build `itemKeys` the same way (`common/src/defaultInventory.ts`: HealingItems, Ammos, Scopes, Throwables in that order). The bitfield is `ceil(33 / 8)` = 5 bytes at versions 1002 and 1003; at 41 keys it becomes 6.
 13. **Partial blocks need a prior full block.** Obstacle, Loot, Building, Parachute and Projectile partial blocks carry no definition. A client that missed the full block (for example, it ignored a FullObjects entry it could not decode) cannot use the partial ones.
 
 ### Widths, ranges and lossy values

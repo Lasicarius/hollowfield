@@ -6,7 +6,7 @@ Related documents: `docs/PROTOCOL.md` (wire protocol, HTTP API, handshake), `doc
 
 ## What an audit of upstream found
 
-Checked against the code at the fork point. These common assumptions about upstream held: top-level layout (`client/`, `common/`, `server/`, `tests/`), Bun tooling, `protocolVersion` 77 (upstream, this fork is at 1002, `GameConstants.protocolVersion` in `common/src/constants.ts`), `tps` 40, the `Layer` enum with `Basement` and `Upstairs`, one input packet for desktop and touch, and the `maps` object with `onGenerate`, `places`, `spawn: { mode: "fixed" }`, the `infection` and `hunted` entries and the bot-creating plugin in `gunsTest`.
+Checked against the code at the fork point. These common assumptions about upstream held: top-level layout (`client/`, `common/`, `server/`, `tests/`), Bun tooling, `protocolVersion` 77 (upstream, this fork is at 1003, `GameConstants.protocolVersion` in `common/src/constants.ts`), `tps` 40, the `Layer` enum with `Basement` and `Upstairs`, one input packet for desktop and touch, and the `maps` object with `onGenerate`, `places`, `spawn: { mode: "fixed" }`, the `infection` and `hunted` entries and the bot-creating plugin in `gunsTest`.
 
 These did not hold, or need a qualifier:
 
@@ -47,18 +47,23 @@ The tests this fork added, and how to run each, are listed under "Tests added by
 
 - The **primary process** is the HTTP API (the "main server") on `Config.port` (8000). It owns the `GameManager` (`server/src/gameManager.ts`), which forks one worker per game slot, up to `Config.maxGames`.
 - Each **worker process** is one game. The bottom of `gameManager.ts` (`if (!Cluster.isPrimary)`) creates a `Game` and a second `Bun.serve` on `Config.port + gameID + 1` (8001, 8002, ...) with a single route, `/play`, that upgrades to a WebSocket.
-- Workers report `{ aliveCount, realPlayerCount, allowJoin, over, startedTime }` (`GameData` in `gameManager.ts`) to the primary with `process.send` (`Game.updateGameData`). The primary sends `WorkerMessages` (new game, map change, team mode change, map scale) back.
+- Workers report `{ aliveCount, realPlayerCount, allowJoin, over, startedTime }` (`GameData` in `gameManager.ts`) to the primary with `process.send` (`Game.updateGameData`), plus the team mode of each game they build (`{ teamMode }`), a heartbeat, analytics events (`{ type: "analytics", event, at }`, `sendWorkerEvent` in `server/src/utils/serverHelpers.ts`) and, when asked to shut down, a "stopped" answer. The primary tells these apart by their shape before it merges a status report. It sends `WorkerMessages` (new game with its team mode, map change, map scale, the places of a party, shut down) back.
 
-A finished game's worker is reused: `GameManager.newGame(id)` sends `WorkerMessages.NewGame` and the worker builds a fresh `Game`.
+A finished game's worker is reused: `GameManager.newGame(teamMode, id)` sends `WorkerMessages.NewGame` and the worker builds a fresh `Game` in that mode. Each slot has its own team mode (`GameContainer.teamMode`): plain Play only ever gets a game of the matchmaking mode, a party only one of the party mode. An unstarted game nobody has connected to or been handed in the last 15 seconds (`idleSlotReuseMs`) is idle and its slot may be rebuilt in the other mode; hand-outs to parties count only within 30 seconds of a game's first one (`partyHoldMs`), and asking for a party's game does not count, so nobody can hold an empty game.
+
+**Supervision** (`GameManager.supervise`, `GameContainer` in `gameManager.ts`; limits in `Supervision`, `server/src/utils/config.ts`). Every game process sends a heartbeat from a timer of its own. One silent for 30 seconds, or whose game is not joinable within 30 seconds of being asked for, is killed with `SIGKILL`; a process that exits for any reason frees its slot (`GameManager.workerExited`) and answers anyone waiting for its game with "no game". `GameManager.health` says whether matchmaking can hand out a game, for `GET /api/health`. On `SIGTERM` or `SIGINT` the primary asks every game to end its match (`GameContainer.stop`, `WorkerMessages.Shutdown`), so every player gets a result, waits at most 1.5 seconds (`shutdownGraceMs`), then stops the workers and closes the analytics database. A game process that gets the signal itself (systemd stopping a unit, Ctrl+C in a terminal) waits for that, for at most 5 seconds. In the container, `deploy/watchdog.ts` polls `/api/health` and ends a main server that stops answering, and `deploy/entrypoint.sh` exits when the server or NGINX does, so the platform restarts it (see `docs/DEPLOY.md`, "When something fails").
 
 ### HTTP API (primary process)
 
 | Route | Returns |
 | --- | --- |
-| `GET /api/serverInfo` | The protocol version and client build the server accepts, its region and the region list, plus `playerCount` (real players only, `GameManager.playerCount`), team mode and game mode with their switch times. |
-| `GET /api/getGame` | A joinable game: `gameID`, `mode`, the game's WebSocket `address`, `region`. `GameManager.findGame` (`server/src/gameManager.ts`) picks a random game with `allowJoin` true and an alive count (participants: real players and bots, never zombies) below `Config.maxPlayersPerGame`, otherwise it creates a new one. Refuses a client that states an incompatible protocol or build with `reason: "update_required"`. |
+| `GET /api/serverInfo` | The protocol version and client build the server accepts, its region and the region list, plus `playerCount` (real players only, `GameManager.playerCount`), team mode and game mode with their switch times, and `parties: { maxSize }` when party lobbies are on. |
+| `GET /api/getGame` | A joinable game: `gameID`, `mode`, the game's WebSocket `address`, `region`. `GameManager.findGame` (`server/src/gameManager.ts`) picks a random game of the matchmaking mode with `allowJoin` true and an alive count (participants: real players and bots, never zombies) below `Config.maxPlayersPerGame`, otherwise it creates a new one. With `teamID`, the game that party's leader started (`CustomTeam.gameID`). Refuses a client that states an incompatible protocol or build with `reason: "update_required"`. |
 | `POST /api/identity` | A signed anonymous player token. |
-| `GET /team` (WebSocket) | Custom team lobby for duos and squads. JSON messages (`CustomTeamMessage` in `common/src/typings.ts`), handled by `CustomTeam` in `server/src/team.ts`. Refused in solo mode. |
+| `POST /api/session` | Counts a page load for analytics (see "Analytics"). |
+| `GET /api/health` | Whether matchmaking can hand out a game (200 or 503), with counts only. |
+| `GET /api/stats`, `/api/stats.json` | The analytics report, behind the stats password (`STATS_SECRET`). |
+| `GET /team` (WebSocket) | The party lobby, when the server config has `parties`. JSON messages (`CustomTeamMessage` in `common/src/typings.ts`), handled by `CustomTeam` in `server/src/team.ts` (see "Party lobbies"). |
 
 Fields and semantics are specified in `docs/PROTOCOL.md`. Every route goes through one wrapper (`api` in `server.ts`) that applies the origin allow-list and CORS headers. Upstream answered every origin with `Access-Control-Allow-Origin: *` and checked no `Origin` header anywhere; this fork checks it on the API and on both WebSocket upgrades when `allowedOrigins` is set.
 
@@ -74,7 +79,9 @@ Fields and semantics are specified in `docs/PROTOCOL.md`. Every route goes throu
 | Allowed origins | `ALLOWED_ORIGINS` | `allowedOrigins` | Allow-list with `*` wildcards; may hold native-shell origins. |
 | Expected client build | `CLIENT_BUILD_ID`, `ENFORCE_CLIENT_BUILD` | `clientBuild` | Normally read from `client/dist/build.json`, re-read when it changes. |
 | Identity secret | `IDENTITY_SECRET` | `identitySecret` | Signs player tokens; auto-generated into `server/identity.secret` if unset. |
-| Match log | `MATCH_LOG` | `matchLog` | JSON-lines file of results. |
+| Match log | `MATCH_LOG` | `matchLog` | JSON-lines results, one file per UTC day next to this path (`server/src/utils/datedLog.ts`), deleted after `LOG_RETENTION_DAYS`. |
+| Analytics | `ANALYTICS_DB`, `STATS_SECRET`, `LOG_RETENTION_DAYS` | | The analytics database (unset: off), the stats page's password (unset or under 20 characters: no page), and the days kept. Read in `server.ts` and `datedLog.ts`. |
+| Party lobbies | | `parties`, `maxCustomTeams`, `maxLobbyRequests` | The lobbies' team mode and size; lobbies open at once and lobby sockets in a window per address. |
 | Listen address | `SERVER_HOSTNAME`, `SERVER_PORT` | `hostname`, `port` | Where the processes bind. Read in `config.ts`. |
 | Config file | `SERVER_CONFIG` | | Load another file instead of `server/config.json`. Read in `config.ts`. |
 | Map | `SERVER_MAP` | `map` | Which map runs, for example `normal` or `singleBuilding:barn` (see "Modes and maps"). Read in `config.ts`. |
@@ -120,8 +127,9 @@ client                                   game worker
 
 - `Player`'s constructor arms a 5 second timer that disconnects a socket that has not joined.
 - The join packet (`common/src/packets/joinPacket.ts`) starts with a frozen prefix: `protocolVersion`, platform tag, build id. Then `isMobile`, the anonymous player token, `name`, `skin`, optional `badge` and up to eight emotes. If the version differs, only the prefix is decoded.
-- A refused or finished connection is closed with a code from `DisconnectCode` (`common/src/handshake.ts`): 4001 protocol mismatch, 4002 outdated build, 4003 join timeout, 4004 rejected by a plugin, 4010 game ended, 4011 game killed. The client acts on the code; the text is for people.
-- The server logs each join with the platform tag, input type, build id and anonymous id, and `MatchLogPlugin` (`server/src/plugins/matchLogPlugin.ts`, always loaded) appends each real player's result to the match log.
+- A refused or finished connection is closed with a code from `DisconnectCode` (`common/src/handshake.ts`): 4001 protocol mismatch, 4002 outdated build, 4003 join timeout, 4004 rejected by a plugin, 4010 game ended, 4011 game killed, 4020 too much traffic (a socket over the frame limits). The client acts on the code; the text is for people.
+- The server logs each join with the platform tag, input type, build id and anonymous id, and `MatchLogPlugin` (`server/src/plugins/matchLogPlugin.ts`, always loaded) appends each real player's result to the match log and sends `match_start` and `match_end` analytics events to the primary.
+- The name in a Join packet, a lobby name and a bot's name go through `cleanUsername` (`server/src/utils/misc.ts`), which gives the default name to a name that is empty, longer than 16 characters, not printable ASCII, caught by the config's `usernameFilters`, or that contains a slur (`containsSlur` in `server/src/utils/nameFilter.ts`, also on the name's other readings), and otherwise passes it through `cleanName` there, which strips markup characters and blank-looking characters. Nothing else a player types reaches another player.
 - New players are invulnerable for 5 seconds.
 
 The compatibility rule is `checkVersion` in `common/src/handshake.ts`. It is called from `Game.activatePlayer` (join), from the `/api/getGame` handler in `server/src/server.ts` and from the client's update screen. The server's own versions come from `versionInfo` in `server/src/utils/net.ts`.
@@ -652,6 +660,16 @@ Each child writes a server config of its own to a temporary folder and points `S
 - On the wire a touch player sets `isMobile` and sends `mobile.moving` and `mobile.angle` instead of the four direction flags. The server reads whichever is present (`Player.update`), so both produce the same movement code path apart from the direction being analogue.
 - The manifest asks for landscape. In portrait the splash shows a "rotate your device" notice.
 
+## Party lobbies
+
+A player opens a lobby on `GET /team` (a WebSocket on the main server, `server/src/server.ts`) and gets a 6-character code (`CustomTeam.newCode`, `server/src/team.ts`); friends join with the code from an invite link. When the leader starts, `CustomTeam` asks `GameManager.findGame(parties.teamMode, { unstarted: true, room })` for an unstarted game of the party mode with room for everyone (or a new one), tells the game how many players with the party's code it may let in (`GameContainer.admitParty`, `WorkerMessages.PartyPlaces`), and sends `Started`; each member then asks `/api/getGame?teamID=<code>` and connects to `/play?teamID=<code>`, and the game puts everyone with that code on one team. Every bot is a team of one and zombies have no team. Without a free slot the lobby gets `NoGame` and stays open. `PartyHooks` (`team.ts`) are called when a lobby is created and when a member joins by code; the primary turns them into analytics events.
+
+The route's limits, all per address (IPv4 whole, IPv6 by its /64, `addressKey` in `server/src/utils/serverHelpers.ts`): lobbies open at once (`maxCustomTeams`), lobby sockets in a window (`maxLobbyRequests`), and unknown codes asked for (20 a minute, with a cap over all addresses), so codes cannot be guessed. The full contract is in `docs/PROTOCOL.md`.
+
+## Analytics
+
+First-party and anonymous: `server/src/analytics.ts`, SQLite through `bun:sqlite`, written only by the primary. Events are `session_start` (from `POST /api/session`, one per page load), `match_start` and `match_end` (sent by each game process, `MatchLogPlugin`), and `invite_created` and `invite_joined` (from `PartyHooks`). They carry the anonymous player id, the platform tag and numbers, never an address or anything a player typed. Other code only calls `Analytics.record`; the queue is written about once a second. Players, new players and day-1 returns are kept as daily counters as events are written, so the stats page (`/api/stats`, rendered by `Analytics.renderStatsPage`) reads counters only. What one day can add is bounded (`defaultAnalyticsLimits`, the session, identity and invite budgets in `server.ts`), and `Analytics.prune` deletes rows older than `LOG_RETENTION_DAYS` at start and once a day. `ANALYTICS_DB` unset means nothing is recorded.
+
 ## Client settings and the console
 
 All settings are console variables (`client/src/scripts/console/`), saved as one JSON blob. Persistent storage goes through one wrapper, `client/src/scripts/utils/storage.ts`: keys are namespaced with the brand slug, a failed write falls back to memory, and a shell can swap the backend. Nothing else in the client touches `localStorage`. Keys in use are listed in `StoreKeys`: the settings blob and the anonymous player token.
@@ -660,7 +678,7 @@ The in-game console can also drive the player: `+up`, `-up`, `+attack`, `-attack
 
 ## Branding
 
-`common/src/brand.ts` is the only place the game's name, description, repository URL, colours and community links are defined. `client/vite/plugins/brand-plugin.ts` substitutes `%BRAND_…%` placeholders in every HTML entry and generates `manifest.json`; TypeScript imports `Brand` directly; `translations-plugin.ts` replaces the upstream name in translation strings as they are loaded, so the 27 language files stay mergeable with upstream. To rename the game, edit `brand.ts`.
+`common/src/brand.ts` is the only place the game's name, description, repository URL, colours and community links are defined. Settings not decided yet are empty there, each with a comment naming it (`POSITIONING_LINE`, `DOMAIN`, `DISCORD_URL`, `CONTACT`), and the code falls back sensibly (the Discord button hides; metadata uses the tagline and description). `DISCORD_URL` can also be set at deploy time through `config.js` (`discordUrl`). Every built page carries a noindex robots tag, and only the released site drops it at start (`deploy/prepare-client.sh`). `client/vite/plugins/brand-plugin.ts` substitutes `%BRAND_…%` placeholders in every HTML entry and generates `manifest.json`; TypeScript imports `Brand` directly; `translations-plugin.ts` replaces the upstream name in translation strings as they are loaded, so the 27 language files stay mergeable with upstream. To rename the game, edit `brand.ts`.
 
 ## Upstream infrastructure
 
