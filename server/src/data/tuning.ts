@@ -163,6 +163,8 @@ export const DefaultTuning = {
         spawnsPerTick: 3,
         /** Zombies or bots removed in one tick at most when an empty lobby is cleared. */
         removalsPerTick: 10,
+        /** Line of sight checks one look for a participant or for loot may make at most, nearest candidates first. */
+        sightChecks: 4,
         /** Size of one cell of the walkability grid used for path finding. */
         pathCellSize: 2,
         /**

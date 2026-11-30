@@ -145,6 +145,12 @@ export abstract class Agent {
         return s;
     }
 
+    /** A neutral input: stand still, no attack, nothing queued. Used when a decision failed. */
+    standStill(): void {
+        this._input.actions.length = 0;
+        this.send(undefined, false);
+    }
+
     /** Actions to send with the next `send`; emptied after each one. */
     protected get actions(): InputAction[] { return this._input.actions; }
 

@@ -54,6 +54,8 @@ export interface AiStats {
     time: number
     ticks: number
     worstTick: number
+    /** Exceptions caught inside the controller; each one cost a single agent a single decision, or one tick's population work. */
+    errors: number
 }
 
 export class AiPlugin extends GamePlugin {
@@ -95,7 +97,11 @@ export class AiPlugin extends GamePlugin {
     private _emptySince?: number;
     private _clearing = false;
 
-    readonly stats: AiStats = { decisions: 0, time: 0, ticks: 0, worstTick: 0 };
+    readonly stats: AiStats = { decisions: 0, time: 0, ticks: 0, worstTick: 0, errors: 0 };
+
+    /** Points handed to the line of sight check, filled in place. */
+    private readonly _seeA: MutablePoint = { x: 0, y: 0, layer: Layer.Ground };
+    private readonly _seeB: MutablePoint = { x: 0, y: 0, layer: Layer.Ground };
 
     constructor(game: Game) {
         super(game);
@@ -221,31 +227,47 @@ export class AiPlugin extends GamePlugin {
 
     /** Whether `b` is in `a`'s line of sight (walls, closed doors and the ground between layers block it). */
     canSee(a: Player, b: Player): boolean {
-        return this.navigation.hasLineOfSight(
-            { x: a.position.x, y: a.position.y, layer: a.layer },
-            { x: b.position.x, y: b.position.y, layer: b.layer }
-        );
+        const pa = this._seeA;
+        const pb = this._seeB;
+        pa.x = a.position.x;
+        pa.y = a.position.y;
+        pa.layer = a.layer;
+        pb.x = b.position.x;
+        pb.y = b.position.y;
+        pb.layer = b.layer;
+        return this.navigation.hasLineOfSight(pa, pb);
     }
 
     /**
      * The nearest participant (a real player or a bot, never a zombie) within `range` that
      * `viewer` can see. `current` is kept unless another visible one is closer than `ratio`
-     * times its distance.
+     * times its distance. `notice`, when given, can rule out a candidate before its line of
+     * sight is checked (it gets the squared distance). At most `ai.sightChecks` line of sight
+     * checks are made besides the one for `current`.
      */
-    nearestVisibleParticipant(viewer: Player, range: number, current?: Player, ratio = 1): Player | undefined {
+    nearestVisibleParticipant(
+        viewer: Player,
+        range: number,
+        current?: Player,
+        ratio = 1,
+        notice?: (other: Player, distanceSq: number) => boolean
+    ): Player | undefined {
         const vx = viewer.position.x;
         const vy = viewer.position.y;
         const range2 = range * range;
         let currentD = Infinity;
         if (current !== undefined && !current.dead && !current.disconnected) {
             const d = (current.position.x - vx) ** 2 + (current.position.y - vy) ** 2;
-            if (d <= range2 && this.canSee(viewer, current)) currentD = d;
+            if (d <= range2 && (notice === undefined || notice(current, d)) && this.canSee(viewer, current)) currentD = d;
         }
         // Closest first: try candidates in order of distance, one line of sight check each
         const best: Player | undefined = currentD < Infinity ? current : undefined;
         const bound = currentD < Infinity ? currentD * ratio * ratio : range2;
         let floor = -1;
-        for (;;) {
+        let checks = Tuning.ai.sightChecks;
+        // Ruled out without a sight check: cheaper, but still bounded
+        let skips = checks * 2;
+        while (checks > 0) {
             let next: Player | undefined;
             let nextD = bound;
             for (const p of this.game.livingPlayers) {
@@ -257,9 +279,15 @@ export class AiPlugin extends GamePlugin {
                 }
             }
             if (next === undefined) return best;
-            if (this.canSee(viewer, next)) return next;
             floor = nextD;
+            if (notice !== undefined && !notice(next, nextD)) {
+                if (--skips <= 0) return best;
+                continue;
+            }
+            checks--;
+            if (this.canSee(viewer, next)) return next;
         }
+        return best;
     }
 
     /**
@@ -286,11 +314,21 @@ export class AiPlugin extends GamePlugin {
         const game = this.game;
         const now = game.now;
 
-        this._updateHumans();
-        this._population(now);
+        // A mistake in here must not end the match: the game schedules its next tick only
+        // after this event returns, and an uncaught exception takes the game down
+        try {
+            this._updateHumans();
+            this._population(now);
+        } catch (error) {
+            this._fault(error, "population");
+        }
 
         if (this._agents.length > 0) {
-            this._hearShots(now);
+            try {
+                this._hearShots(now);
+            } catch (error) {
+                this._fault(error, "hearing");
+            }
             this._think(now);
         }
         this._shotCount = 0;
@@ -330,8 +368,26 @@ export class AiPlugin extends GamePlugin {
             // Keep the stagger: step from the planned time, unless it fell far behind
             const interval = near ? fast : slow;
             agent.nextDecision = Math.max(agent.nextDecision + interval, now + interval * 0.5);
-            agent.decide(now);
+            try {
+                agent.decide(now);
+            } catch (error) {
+                // That agent stands still until its next decision; the others carry on
+                this._fault(error, p.isZombie ? "a zombie's decision" : "a bot's decision");
+                try {
+                    agent.standStill();
+                } catch { /* nothing more to do for it this time */ }
+            }
             this.stats.decisions++;
+        }
+    }
+
+    /** Counts an exception caught in the controller; logs the first in full, then one line per hundred. */
+    private _fault(error: unknown, where: string): void {
+        const n = ++this.stats.errors;
+        if (n === 1) {
+            this.game.error(`AI controller: an exception in ${where} was caught; the match goes on.`, error instanceof Error ? error.stack ?? error.message : error);
+        } else if (n % 100 === 0) {
+            this.game.error(`AI controller: ${n} exceptions caught so far (the latest in ${where}: ${error instanceof Error ? error.message : String(error)})`);
         }
     }
 
@@ -347,11 +403,12 @@ export class AiPlugin extends GamePlugin {
             let repeat = false;
             for (let k = s + 1; k < n; k++) if (this._shots[k].shooter === shot.shooter) { repeat = true; break; }
             if (repeat) continue;
-            const below = shot.layer <= Layer.Basement;
+            // Everything under the ground (the bunker and its stairs) is "below"
+            const below = shot.layer < Layer.Ground;
             for (const zombie of this.zombies.values()) {
                 if (zombie.state !== ZombieState.Idle && zombie.state !== ZombieState.Investigate) continue;
                 const z = zombie.player;
-                if (!acrossBunker && (z.layer <= Layer.Basement) !== below) continue;
+                if (!acrossBunker && (z.layer < Layer.Ground) !== below) continue;
                 if ((z.position.x - shot.x) ** 2 + (z.position.y - shot.y) ** 2 > range2) continue;
                 zombie.hear(shot.x, shot.y, shot.layer, now);
             }
@@ -418,8 +475,11 @@ export class AiPlugin extends GamePlugin {
         if (this.populate.bots && game.allowJoin && game.realPlayerCount > 0 && now >= this._nextFill && spawns > 0) {
             if (game.realPlayerCount + this._botsAdded < Tuning.match.targetParticipants) {
                 const bot = spawnBot(game, this._botName());
-                this._botsAdded++;
-                if (bot !== undefined) this.adoptBot(bot);
+                // A bot the game refused does not count: the next try fills its place
+                if (bot !== undefined) {
+                    this._botsAdded++;
+                    this.adoptBot(bot);
+                }
                 spawns--;
             }
             this._nextFill = now + Tuning.match.botFillInterval * 1000;
