@@ -103,16 +103,29 @@ export const DefaultTuning = {
         pathCellSize: 2,
         /** A path to a moving target is recomputed at most this often. */
         pathRefresh: 1,
-        /** Paths computed per tick across all zombies and bots; the rest wait for the next tick. */
+        /**
+         * Path search slots per tick across all zombies and bots; the rest wait for a
+         * later tick, oldest request first. A search that expands `pathMaxExpansions`
+         * cells uses a whole slot, a shorter one a share (see `pathMinSlot`).
+         */
         pathsPerTick: 2,
+        /** Share of a slot that even the shortest path search uses, so at most `pathsPerTick / pathMinSlot` searches run in one tick. */
+        pathMinSlot: 0.25,
         /**
          * Extra room, in units, kept between a player's body and anything solid when a
          * grid cell is judged walkable. Larger keeps paths further from walls but can
          * close narrow gaps; with 2-unit cells a doorway stays open up to about 1.
          */
         pathClearance: 0,
-        /** Grid cells a single path search may expand before it gives up and reports no path. */
-        pathMaxExpansions: 25000,
+        /**
+         * Grid cells a single path search may expand before it stops (about 0.3
+         * microseconds each on the development machine). A stopped search is "too
+         * long", not "unreachable": a follower's search carries on over its next
+         * decisions, this many cells each time.
+         */
+        pathMaxExpansions: 8000,
+        /** Grid cells a follower's long search may expand in all, over several decisions, before the goal counts as too far. */
+        pathLongMaxExpansions: 200000,
         /**
          * How greedily a search heads for its goal: 1 finds the shortest path, larger
          * values search fewer cells for a slightly longer path (it is smoothed afterwards anyway).
@@ -123,6 +136,7 @@ export const DefaultTuning = {
          * rivers and town blocks get much cheaper for a path a few percent longer.
          */
         pathHeuristicWeightFar: 2,
+        /** Goals farther than this many units use `pathHeuristicWeightFar` instead of `pathHeuristicWeight`. */
         pathFarDistance: 150,
         /** Seconds a "no path from here to there" answer is remembered, so the same hopeless search is not repeated each decision. */
         unreachableMemory: 2,
@@ -142,8 +156,18 @@ export const DefaultTuning = {
         stuckDistance: 1.2,
         /** Seconds spent stepping sideways to get free after a re-plan did not help. */
         sidestepTime: 0.4,
-        /** Recoveries in a row without progress before the follower gives up and reports the goal unreachable. */
+        /**
+         * Recoveries without progress before the follower gives up and reports the goal
+         * unreachable. Progress means getting closer to the goal along the path; a fresh
+         * plan alone does not count.
+         */
         maxRecoveries: 4,
+        /** Seconds a follower may stand at the same door, waiting for it to be opened, before it plans around that door. */
+        doorWaitTime: 2,
+        /** Seconds a follower may stand at the same breakable obstacle without its health going down before it counts as stuck. */
+        breakWaitTime: 3,
+        /** Seconds without getting any closer to a goal that is not moving before the follower gives up on it, whatever else it tries. */
+        noProgressTime: 10,
         /** A goal closer than this many units counts as reached. */
         arriveDistance: 1.5,
         /** A closed door or a breakable obstacle on the path is reported once it is closer than this many units. */
