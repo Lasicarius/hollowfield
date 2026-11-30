@@ -6,7 +6,7 @@ Related documents: `docs/PROTOCOL.md` (wire protocol, HTTP API, handshake), `doc
 
 ## What an audit of upstream found
 
-Checked against the code at the fork point. These common assumptions about upstream held: top-level layout (`client/`, `common/`, `server/`, `tests/`), Bun tooling, `protocolVersion` 77, `tps` 40, the `Layer` enum with `Basement` and `Upstairs`, one input packet for desktop and touch, and the `maps` object with `onGenerate`, `places`, `spawn: { mode: "fixed" }`, the `infection` and `hunted` entries and the bot-creating plugin in `gunsTest`.
+Checked against the code at the fork point. These common assumptions about upstream held: top-level layout (`client/`, `common/`, `server/`, `tests/`), Bun tooling, `protocolVersion` 77 (upstream, this fork is at 1001, `GameConstants.protocolVersion` in `common/src/constants.ts`), `tps` 40, the `Layer` enum with `Basement` and `Upstairs`, one input packet for desktop and touch, and the `maps` object with `onGenerate`, `places`, `spawn: { mode: "fixed" }`, the `infection` and `hunted` entries and the bot-creating plugin in `gunsTest`.
 
 These did not hold, or need a qualifier:
 
@@ -54,7 +54,7 @@ A finished game's worker is reused: `GameManager.newGame(id)` sends `WorkerMessa
 | Route | Returns |
 | --- | --- |
 | `GET /api/serverInfo` | The protocol version and client build the server accepts, its region and the region list, plus `playerCount`, team mode and game mode with their switch times. |
-| `GET /api/getGame` | A joinable game: `gameID`, `mode`, the game's WebSocket `address`, `region`. Refuses a client that states an incompatible protocol or build with `reason: "update_required"`. |
+| `GET /api/getGame` | A joinable game: `gameID`, `mode`, the game's WebSocket `address`, `region`. `GameManager.findGame` (`server/src/gameManager.ts`) picks a random game with `allowJoin` true and an alive count below `Config.maxPlayersPerGame`, otherwise it creates a new one. Refuses a client that states an incompatible protocol or build with `reason: "update_required"`. |
 | `POST /api/identity` | A signed anonymous player token. |
 | `GET /team` (WebSocket) | Custom team lobby for duos and squads. JSON messages (`CustomTeamMessage` in `common/src/typings.ts`), handled by `CustomTeam` in `server/src/team.ts`. Refused in solo mode. |
 
@@ -62,7 +62,7 @@ Fields and semantics are specified in `docs/PROTOCOL.md`. Every route goes throu
 
 ### Network settings
 
-`server/src/utils/net.ts` resolves everything about how clients reach the server. Each value comes from an environment variable, then `config.json`, then a local default.
+`Config` itself is built in `server/src/utils/config.ts` (from `config.json`, `SERVER_CONFIG`, `SERVER_HOSTNAME` and `SERVER_PORT`), and its keys are typed in `server/src/utils/config.d.ts`. `server/src/utils/net.ts` resolves the rest of how clients reach the server. Each value comes from an environment variable, then `config.json`, then a local default.
 
 | Setting | Environment | Config key | Purpose |
 | --- | --- | --- | --- |
@@ -73,15 +73,17 @@ Fields and semantics are specified in `docs/PROTOCOL.md`. Every route goes throu
 | Expected client build | `CLIENT_BUILD_ID`, `ENFORCE_CLIENT_BUILD` | `clientBuild` | Normally read from `client/dist/build.json`, re-read when it changes. |
 | Identity secret | `IDENTITY_SECRET` | `identitySecret` | Signs player tokens; auto-generated into `server/identity.secret` if unset. |
 | Match log | `MATCH_LOG` | `matchLog` | JSON-lines file of results. |
-| Listen address | `SERVER_HOSTNAME`, `SERVER_PORT` | `hostname`, `port` | Where the processes bind. |
-| Config file | `SERVER_CONFIG` | | Load another file instead of `server/config.json`. |
+| Listen address | `SERVER_HOSTNAME`, `SERVER_PORT` | `hostname`, `port` | Where the processes bind. Read in `config.ts`. |
+| Config file | `SERVER_CONFIG` | | Load another file instead of `server/config.json`. Read in `config.ts`. |
+
+The origin check is `isOriginAllowed` in `net.ts`. It is called by the `api` wrapper and the `/team` route in `server/src/server.ts` and by the `/play` upgrade in `server/src/gameManager.ts`. Player tokens are issued by `issuePlayerToken` (served by `POST /api/identity`) and checked by `verifyPlayerToken` (called in `Game.activatePlayer`), both in `net.ts`.
 
 ## How a match starts
 
 1. The primary creates game 0 at boot (`gameManager.newGame(0)`); its worker sets `allowJoin: true`.
 2. A player connects and sends a join packet (next section). `Game.activatePlayer` adds them to `livingPlayers`.
-3. When the number of players (teams, in team modes) reaches `Config.minTeamsToStart` (default 2), a 3 second timer starts the game: `_started = true`, `startedTime` is set, and the gas leaves its inactive stage (`Gas.advanceGasStage`, stages in `server/src/data/gasStages.ts`).
-4. Joining closes `spawnWindow` seconds later (84 by default, `GAME_SPAWN_WINDOW`, minus 3). `findGame` then routes new players to another slot.
+3. When the number of players (teams, in team modes) reaches `Config.minTeamsToStart` (default 2), a 3 second timer starts the game: `_started = true`, `startedTime` is set, and the gas leaves its inactive stage (`Gas.advanceGasStage` in `server/src/gas.ts`, stages in `server/src/data/gasStages.ts`).
+4. Joining closes `spawnWindow` seconds after the game starts, minus 3. `spawnWindow` is 84 by default (the constant `GAME_SPAWN_WINDOW` in `server/src/data/gasStages.ts`), and a map's `gameSpawnWindow` overrides it. `GameManager.findGame` then routes new players to another slot.
 5. Each tick checks the win condition: one player (or one team) left and at least 5 seconds since the start. Winners get a `GameOver` packet, the game reports `over: true`, and one second later every socket is closed with "Game ended".
 
 A full gas schedule is 6 minutes 30 seconds.
@@ -93,7 +95,7 @@ The client is built once and runs in several shells (browser, Telegram webview, 
 1. On load, `fetchServerData` (`client/src/scripts/ui.ts`) calls `GET {apiUrl}/api/serverInfo`. The answer carries the versions the server accepts and the region list. If the client's protocol or build is not acceptable, the update screen is shown and nothing else happens.
 2. It then asks each other region's API for its player count and mode.
 3. Pressing Play runs `joinGame`: `GET {region.apiUrl}/api/getGame` with the client's protocol, build and platform. The answer contains the game's WebSocket address, or `update_required`.
-4. `Game.connect("{address}/play?{params}")`. Query parameters are `teamID`, `autoFill`, `role`, `password`, `nameColor`, `lobbyClearing`, `weaponPreset`.
+4. `Game.connect("{address}/play?{params}")` (`client/src/scripts/game.ts`) opens the WebSocket and sends the `JoinPacket` from its open handler in the same file. Close codes are handled in its close handler. Query parameters are `teamID`, `autoFill`, `role`, `password`, `nameColor`, `lobbyClearing`, `weaponPreset`.
 5. If the mode in the reply differs from the mode the page loaded with, the client alerts and reloads, because sprites are loaded per mode.
 
 Upstream compiled the region table, each region's API address and a WebSocket address pattern into the client.
@@ -117,11 +119,13 @@ client                                   game worker
 - The server logs each join with the platform tag, input type, build id and anonymous id, and `MatchLogPlugin` (`server/src/plugins/matchLogPlugin.ts`, always loaded) appends each player's result to the match log.
 - New players are invulnerable for 5 seconds.
 
+The compatibility rule is `checkVersion` in `common/src/handshake.ts`. It is called from `Game.activatePlayer` (join), from the `/api/getGame` handler in `server/src/server.ts` and from the client's update screen. The server's own versions come from `versionInfo` in `server/src/utils/net.ts`.
+
 Client-side pieces: `utils/updateScreen.ts` (what an outdated client does), `utils/identity.ts` (fetches and keeps the player token), `vite/plugins/build-info-plugin.ts` (build id, `build.json`, loading `config.js`). The full sequence and every field are in `docs/PROTOCOL.md`.
 
 ## Update loop
 
-`Game.tick` (`server/src/game.ts`) runs every `1000 / tps` ms, 25 ms at the default 40 TPS, rescheduling itself with `setTimeout` and subtracting the time the tick took. Order within a tick: timeouts, airdrops, loot, parachutes, projectiles, synced particles, bullets, deferred bullet damage, explosions, gas, `player.update()` for every living player, serialization of dirty objects, `player.secondUpdate()` for every connected player (visibility plus the update packet), cleanup, win check.
+`Game.tick` (`server/src/game.ts`) runs every `1000 / tps` ms, 25 ms at the default 40 TPS, rescheduling itself with `setTimeout` and subtracting the time the tick took. Order within a tick: timeouts, airdrops, loot, parachutes, projectiles, synced particles, bullets, deferred bullet damage, explosions, gas, `player.update()` for every living player, serialization of dirty objects, `player.secondUpdate()` for every connected player (visibility plus the update packet), cleanup, win check. The tick rate is `GameConstants.tps` in `common/src/constants.ts` (40), and the `tps` key in `config.json` overrides it (`Game.idealDt` in `game.ts`).
 
 - **Dirty tracking.** Objects mark themselves fully or partially dirty. Each dirty object is serialized once per tick and the bytes are reused for every player that can see it.
 - **Visibility.** Each player has a square "screen" hitbox sized by scope zoom. The set of visible objects is recomputed every ninth tick, or sooner when something is created or destroyed (`ticksSinceLastUpdate > 8`, `game.updateObjects`, `player.updateObjects`).
@@ -133,6 +137,15 @@ Client side, `Game.render` (`client/src/scripts/game.ts`) runs on the Pixi ticke
 ### Disconnects
 
 `Game.removePlayer` handles every socket close. On a map without a fixed spawn, a living player who disconnects dies at once. If another player damaged them within `combatLogTimeoutMs` (12 seconds), that player gets the kill; otherwise the death is attributed to "Disconnect". There is no grace period and no way back into the match.
+
+## Server objects and where common things happen
+
+`server/src/objects/` holds one class per world object: `player`, `obstacle`, `building`, `loot`, `bullet`, `projectile`, `explosion`, `parachute`, `decal`, `deathMarker`, `emote`, `mapIndicator` and `syncedParticle`, all extending `GameObject` in `gameObject.ts`.
+
+- **Serialization.** Per-object serialization, partial and full, lives in `common/src/utils/objectsSerializations.ts` (`ObjectSerializations`). The `Player` entry there defines what is sent about a player. `Player.secondUpdate` in `server/src/objects/player.ts` assembles each player's `UpdatePacket` (`common/src/packets/updatePacket.ts`).
+- **Loot rolls.** `getLootFromTable` (`server/src/utils/lootHelpers.ts`) rolls a table from `server/src/data/lootTables.ts`. An `Obstacle` with `definition.hasLoot` rolls its drops in its constructor, using `definition.lootTable ?? definition.idString`, and spawns them with `Game.addLoot` when it dies. One with `spawnWithLoot` spawns a roll immediately (`server/src/objects/obstacle.ts`).
+- **Kill leader.** `Game.updateKillLeader` (`server/src/game.ts`) tracks the leader once a player reaches `GameConstants.player.killLeaderMinKills`. `Game.findNewKillLeader` recomputes it when the leader leaves. `Player.secondUpdate` sends it in a player's first update packet and in any tick where `killLeaderDirty` is set.
+- **Doors.** A door is an `Obstacle` whose definition has `isDoor`. `Obstacle.interact` calls `Obstacle.toggleDoor`. Doors with `automatic` set are opened from `Player.update`, which scans the doors within 10 units of the player.
 
 ## Definitions
 
@@ -149,7 +162,7 @@ What this fork changed in the definitions so far: two skins (`survivor`, the def
 ## Sprites
 
 - **Source.** One SVG per frame under `client/public/img/game/<category>/...`. The frame name is the file name without extension, so names must be unique across folders.
-- **Manifests.** `client/public/img/game/manifests/<sheet>.txt` lists the folders and files of each sheet. `shared.txt` is included by every mode manifest. Frame names must be unique within a sheet: nothing overrides anything by position. The `winter`, `nye` and `birthday` manifests are empty upstream, so those modes load no sprites.
+- **Manifests.** `client/public/img/game/manifests/<sheet>.txt` lists the folders and files of each sheet. `shared.txt` is included by every mode manifest. The `normal` mode's sheet is `manifests/normal.txt` plus `shared.txt`. Frame names must be unique within a sheet: nothing overrides anything by position. The `winter`, `nye` and `birthday` manifests are empty upstream, so those modes load no sprites.
 - **Packing.** `client/vite/plugins/image-spritesheet-plugin.ts` resolves each mode's manifest into an explicit file list (`art-overlay.ts`), applies the art overlay, and calls `spritesheetc` at 0.5x and 1x. The result is exposed as virtual modules (`virtual:image-spritesheets-{low,high}-res-<mode>`). The dev server packs lazily into `client/.spritesheet-cache` and repacks when a file under `public/img/game` or the overlay changes. The build packs into `client/dist/img/atlases`. `SPRITESHEET_MODES=normal` limits a build to the modes named.
 - **Art overlay.** A private directory (`ART_OVERLAY_DIR`, or `art-overlay/` at the repository root, git-ignored) whose SVGs replace repository sprites with the same frame name before packing, or add new frames. The public repository builds and runs without it. This is how purchased art is kept out of the public repository. See `docs/ART.md`.
 - **Loading.** `loadSpritesheets` (`client/src/scripts/utils/pixi.ts`) imports the sheet for the server's current mode, low-res when the GPU's max texture size is under 4096. `SuroiSprite.getTexture` falls back to `_missing_texture` and logs a warning.
@@ -174,6 +187,8 @@ What this fork changed in the definitions so far: two skins (`survivor`, the def
 
 Events cover the player life cycle (`player_will_connect`, `player_did_connect`, `player_will_join`, `player_did_join`, `player_disconnect`, `player_update`, `player_input`, `player_damage`, `player_will_die`, `player_did_die`, `player_did_win`, attack and emote events), inventory, obstacles, loot, buildings, airdrops, and the game itself (`game_created`, `game_tick`, `game_end`). Events named `will` can be cancelled. Handlers get full access to the `Game`, so a plugin can spawn objects, move players and change inventories.
 
+The full event list is the `Events` object at the top of `server/src/pluginManager.ts`, with a comment per event. `PluginManager.loadPlugins` imports the names in `Config.plugins`.
+
 Shipped plugins: `juggernautPlugin`, `placeObjectPlugin`, `speedTogglePlugin`, `teleportPlugin`, `weaponSwapPlugin`, loaded when named in `Config.plugins`, and this fork's `matchLogPlugin`, which every game loads.
 
 ## Bots
@@ -185,7 +200,7 @@ Shipped plugins: `juggernautPlugin`, `placeObjectPlugin`, `speedTogglePlugin`, `
 
 - `InputManager.isMobile` (`client/src/scripts/managers/inputManager.ts`) is true when Pixi's `isMobile.any` detects a touch device and the `mb_controls_enabled` setting is on. `FORCE_MOBILE` in `utils/constants.ts` forces it for testing.
 - Two `nipplejs` joysticks: movement and aim. Pushing the aim stick past a third of its radius attacks. Options exist for swapped sticks, locked position, size, colour, transparency, gyro aiming and shake to reload (`mb_*` settings in `console/variables.ts`).
-- The HUD has touch buttons for interact, reload, weapon slots, healing items, scope, emotes and the map. Pointer events on the canvas are ignored in mobile mode.
+- The HUD has touch buttons for interact, reload, weapon slots, healing items, scope, emotes and the map. They are HTML in `client/index.html`, with their listeners in `client/src/scripts/ui.ts`. The two joysticks are created in `InputManager` (`inputManager.ts`) from the `#left-joystick-container` and `#right-joystick-container` elements. Pointer events on the canvas are ignored in mobile mode.
 - On the wire a touch player sets `isMobile` and sends `mobile.moving` and `mobile.angle` instead of the four direction flags. The server reads whichever is present (`Player.update`), so both produce the same movement code path apart from the direction being analogue.
 - The manifest asks for landscape. In portrait the splash shows a "rotate your device" notice.
 

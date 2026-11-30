@@ -72,8 +72,10 @@ Optional query: `checkPunishments=true`.
 | `region` | string | Id of the region this server belongs to. |
 | `regions` | array | Every region a player may choose, this server's first: `{ id, name, flag?, apiUrl }`. `apiUrl` is that region's main server base URL. |
 | `playerCount` | number | Players alive across this server's games. |
-| `teamMode`, `nextTeamMode`, `teamModeSwitchTime` | number | Current and next team size (1, 2, 4) and milliseconds until the switch. |
-| `mode`, `nextMode`, `modeSwitchTime` | string, number | Current and next game mode and milliseconds until the switch. |
+| `teamMode` | number | Current team size (1, 2, 4). Always present. |
+| `nextTeamMode`, `teamModeSwitchTime` | number, optional | Next team size and milliseconds until the switch. Present only when the server's `teamMode` setting is a rotation with a cron schedule, absent when it is a fixed value. |
+| `mode` | string | Current game mode. Always present. |
+| `nextMode`, `modeSwitchTime` | string, number, optional | Next game mode and milliseconds until the switch. Present only when the server's `map` setting is a rotation with a cron schedule, absent when it is a fixed map. |
 | `punishment` | object, optional | Present only when asked for and a moderation API is configured. |
 
 The client calls this for its configured API on page load, then once per other region.
@@ -87,6 +89,8 @@ Success:
 ```json
 { "success": true, "gameID": 0, "mode": "normal", "address": "wss://play.example.com/game/8001", "region": "eu", "protocolVersion": 1001, "clientBuildId": "a1b2c3d4-xyz", "enforceClientBuild": true }
 ```
+
+`clientBuildId` is absent when the server knows no client build, as in `/api/serverInfo`, and `enforceClientBuild` is then false. Both come from `versionInfo` (`server/src/utils/net.ts`).
 
 `address` is the WebSocket base address of the game. The client appends `/play` and its query (see "Connection and handshake"). The client never constructs this address itself; the server builds it from its `gameAddress` setting.
 
@@ -284,6 +288,8 @@ A rotation outside `[-pi, pi]` also wraps modulo 256 (or 65536) steps. Because t
 
 `writeObstacleRotation(value, mode)` by `RotationMode`: `Full` = 1-byte rotation; `Limited` and `Binary` = u8 holding the orientation integer (0 to 3); `None` = nothing. `readObstacleRotation` decodes `Limited` as `rotation = -orientation * pi/2` and `Binary` as `pi/2` when the byte is non-zero, else 0. Obstacles inside the Update and Map packets do not use this method; they pack the orientation with other bits (see those sections).
 
+World coordinates: x grows to the right and y grows downwards, so the Input flag `up` decreases y. For player rotations (Input `rotation`, `mobile.angle`, and the Player object's rotation) angle 0 points along +x and a positive angle turns towards +y, so a client computes an aim angle as `atan2(dy, dx)` of the world offset. Bullet rotation is different: a bullet is fired at its shooter's rotation plus pi / 2, and its direction is `(sin(rotation), -cos(rotation))`, so bullet rotation 0 points along -y.
+
 ### Arrays
 
 `writeArray(items, writer, bytes)` and `readArray(reader, bytes)` (`byteStream.ts`) write a length prefix of `bytes` = 1 (u8, default) or 2 (u16), then the elements with no separator. `writeSet` is the same for a `Set`. A longer source is silently truncated to 255 or 65,535 elements. Element sizes are not on the wire.
@@ -381,7 +387,7 @@ The first three fields are the **frozen prefix**. Every client this project ever
 | flags | boolean group, 2 bytes | 2 | `isMobile`, `hasBadge`, then one bit per emote slot 0 to 7. Bit order as for all 16-bit groups (see "Booleans and boolean groups"). |
 | `playerToken` | u8 length, then ASCII bytes | 1 + n, n ≤ 64 | The anonymous identity token. Length 0 means none. |
 | `name` | player name | 1 to 16 | NUL-terminated UTF-8, see "Strings and player names". |
-| `skin` | `Loots` index | 2 | |
+| `skin` | `Loots` index | 2 | The requested skin. The server keeps it only if the entry is a skin, is not `hideFromLoadout` and has no `rolesRequired` or the player's role is in that list. A player has a role only when the `role` and `password` query parameters of the WebSocket URL match an entry in `Config.roles`. Otherwise the player gets the default skin, `survivor` (`GameConstants.player.defaultSkin`). `Game.activatePlayer` decides. |
 | `badge` | `Badges` index | 1 | Present if `hasBadge`. |
 | emotes | `Emotes` index each | 1 each | One per emote slot whose flag is set, in slot order. |
 
@@ -436,7 +442,7 @@ Server to client. `common/src/packets/mapPacket.ts`. Serialized once per game in
 | . name | string, max 24 | 1 to 24 | | |
 | . position | position | 4 | | |
 
-Obstacle scale and layer are not sent; the decoder uses `definition.scale.spawnMax ?? 1`. Decoded rotation: `Limited` = `-orientation * pi/2`, `Binary` = `orientation * pi/2`.
+Obstacle scale and layer are not sent; the decoder uses `definition.scale.spawnMax ?? 1`. An obstacle's variation is not sent either, in this packet or in Update. When `definition.variations` is defined, the client uses the object ID modulo `definition.variations` (`Obstacle` in `client/src/scripts/objects/obstacle.ts` and `MapManager` in `client/src/scripts/managers/mapManager.ts`). Decoded rotation: `Limited` = `-orientation * pi/2`, `Binary` = `orientation * pi/2`.
 
 ### Pickup
 
@@ -543,7 +549,7 @@ Always present in practice: `Player.secondUpdate` always sets `pingSeq` and `blo
 
 | Field | Encoding | Bytes | Cond. | Meaning |
 | --- | --- | --- | --- | --- |
-| presence bits | `ceil(itemKeysLength / 8)` u8 groups | 5 at version 1001 | | `itemKeysLength` = 33. Bit `k mod 8` of byte `k div 8` is set when item key `k` has a count above 0. Key order is `itemKeys` (`common/src/defaultInventory.ts`): HealingItems, Ammos, Scopes, Throwables, each in list order. Bits past the last key are 0. |
+| presence bits | `ceil(itemKeysLength / 8)` u8 groups | 5 at version 1001 | | `itemKeysLength` = 33. Bit `k mod 8` of byte `k div 8` is set when item key `k` has a count above 0. Key order is `itemKeys` (`common/src/defaultInventory.ts`): HealingItems, Ammos, Scopes, Throwables, each in list order. At version 1001 that is keys 0 to 4 HealingItems (`Loots` indices 127 to 131), 5 to 18 Ammos (78 to 91), 19 to 23 Scopes (147 to 151) and 24 to 32 Throwables (118 to 126). The lists are the full `HealingItems`, `Ammos`, `Scopes` and `Throwables` definition lists, with nothing filtered out. Bits past the last key are 0. |
 | counts | u16 each | 2 per set bit | | in key order |
 | scope | `Scopes` index | 1 | | active scope |
 
@@ -613,6 +619,8 @@ Full:
 
 Decoded rotation for `Limited`: `-orientation * pi/2`; for `Binary`: `orientation * pi/2`; `None`: 0.
 
+Variation is not part of `obstacleData` or any other field. A client derives it as object ID modulo `definition.variations`, as for the Map packet.
+
 ##### DeathMarker (category 2)
 
 Partial only: position (4), layer i8 (1), isNew u8 (1, 255 or 0), playerID u16 (2). 8 bytes.
@@ -622,6 +630,8 @@ Partial only: position (4), layer i8 (1), isNew u8 (1, 255 or 0), playerID u16 (
 Partial: position (4), layer i8 (1).
 
 Full: definition `Loots` index (2); u16 with bit 15 = isNew and bits 0 to 14 = count (0 to 32,767).
+
+A `Loot` is never created with a count of 0 or less (its constructor throws), so a stack on the wire has at least 1. A count of 0 means an unbounded stack: the server holds the count as `Infinity`, which `writeUint16` writes as 0. Maps such as `arena` and `singleGun` spawn ammo, throwables and healing items this way. Picking one up fills the player's stock to the backpack capacity and leaves the loot in place, so a client must not show 0 as an empty stack. A finite count above 32,767 would set the isNew bit, and the server never creates one.
 
 ##### Building (category 4)
 
@@ -709,6 +719,10 @@ u8 count, then per player: id u16, name (player name, 1 to 16 bytes), decoration
 #### Deleted players
 
 u8 count, then u16 IDs.
+
+An ID appears here only when `Game.removePlayer` removes the player object from the game, and then it also appears in Deleted objects of the same Update. That happens when a player's socket closes and `Player.canDespawn` is still true. `canDespawn` becomes false once the player takes damage, is downed or dies, or presses the interact key. A player who is killed and then disconnects is therefore never listed, and stays in the world as a dead Player object.
+
+What a leaver causes depends on the map. On a map with no `spawn` rule (every real map) a living leaver is killed at once, so `canDespawn` becomes false: other clients receive a Kill (source `Disconnect`, or the credited attacker) and no Deleted players entry. On a map with a `spawn` rule, such as `arena`, `singleBuilding`, `singleObstacle`, `singleGun`, `layoutFixes` and `bunkerSpawnTest` (all `spawn: { mode: "fixed" }`), a leaver is not killed. If `canDespawn` is still true they are removed and listed here and in Deleted objects. Otherwise they stay as an idle Player object.
 
 #### Alive count
 
