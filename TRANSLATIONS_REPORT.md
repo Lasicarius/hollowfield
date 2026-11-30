@@ -2,7 +2,7 @@
 
 This file is a report of all errors and missing keys in the translation files of this game.
 
-## 🇦🇱 Shqip (46% Complete) - ab.hjson
+## 🇦🇱 Shqip (48% Complete) - ab.hjson
 
 ### Invalid Keys
 
@@ -48,12 +48,6 @@ This file is a report of all errors and missing keys in the translation files of
 - Key `settings_shake_count` is not defined
 - Key `settings_shake_force` is not defined
 - Key `settings_shake_delay` is not defined
-- Key `settings_fire_distance` is not defined
-- Key `settings_hud_size` is not defined
-- Key `settings_swap_sides` is not defined
-- Key `settings_swapped_sides_info` is not defined
-- Key `settings_normal_sides_info` is not defined
-- Key `touch_reload` is not defined
 - Key `msg_your_team_eliminated` is not defined
 - Key `msg_the_team_eliminated` is not defined
 - Key `msg_win` is not defined
@@ -143,23 +137,6 @@ This file is a report of all errors and missing keys in the translation files of
 - Key `servers_busy` is not defined
 - Key `report_instructions` is not defined
 - Key `username_placeholder` is not defined
-- Key `boot_loading_game` is not defined
-- Key `boot_loading_text` is not defined
-- Key `boot_reaching_servers` is not defined
-- Key `boot_reaching_servers_attempt` is not defined
-- Key `boot_preparing` is not defined
-- Key `boot_loading_map` is not defined
-- Key `boot_loading_sounds` is not defined
-- Key `boot_getting_ready` is not defined
-- Key `boot_slow` is not defined
-- Key `boot_stalled` is not defined
-- Key `boot_offline` is not defined
-- Key `boot_no_servers` is not defined
-- Key `boot_failed` is not defined
-- Key `boot_getting_ready_offline` is not defined
-- Key `boot_getting_ready_slow` is not defined
-- Key `boot_match_failed` is not defined
-- Key `boot_reload` is not defined
 - Key `power_vest` is not defined
 - Key `power_helmet` is not defined
 - Key `power_pack` is not defined
@@ -267,7 +244,7 @@ This file is a report of all errors and missing keys in the translation files of
 - Key `overdrive` is not defined
 - Key `overdrive_desc` is not defined
 
-## 🇧🇷 Português (Brasil) (75% Complete) - br.hjson
+## 🇧🇷 Português (Brasil) (79% Complete) - br.hjson
 
 ### Invalid Keys
 
@@ -300,12 +277,6 @@ This file is a report of all errors and missing keys in the translation files of
 - Key `settings_shake_count` is not defined
 - Key `settings_shake_force` is not defined
 - Key `settings_shake_delay` is not defined
-- Key `settings_fire_distance` is not defined
-- Key `settings_hud_size` is not defined
-- Key `settings_swap_sides` is not defined
-- Key `settings_swapped_sides_info` is not defined
-- Key `settings_normal_sides_info` is not defined
-- Key `touch_reload` is not defined
 - Key `msg_win` is not defined
 - Key `action_vaccine_syringe_use` is not defined
 - Key `interact_monument` is not defined
@@ -347,23 +318,6 @@ This file is a report of all errors and missing keys in the translation files of
 - Key `servers_busy_retry` is not defined
 - Key `servers_busy` is not defined
 - Key `report_instructions` is not defined
-- Key `boot_loading_game` is not defined
-- Key `boot_loading_text` is not defined
-- Key `boot_reaching_servers` is not defined
-- Key `boot_reaching_servers_attempt` is not defined
-- Key `boot_preparing` is not defined
-- Key `boot_loading_map` is not defined
-- Key `boot_loading_sounds` is not defined
-- Key `boot_getting_ready` is not defined
-- Key `boot_slow` is not defined
-- Key `boot_stalled` is not defined
-- Key `boot_offline` is not defined
-- Key `boot_no_servers` is not defined
-- Key `boot_failed` is not defined
-- Key `boot_getting_ready_offline` is not defined
-- Key `boot_getting_ready_slow` is not defined
-- Key `boot_match_failed` is not defined
-- Key `boot_reload` is not defined
 - Key `power_vest` is not defined
 - Key `power_helmet` is not defined
 - Key `power_pack` is not defined
@@ -395,7 +349,7 @@ This file is a report of all errors and missing keys in the translation files of
 - Key `plumpkin_blessing` is not defined
 - Key `plumpkin_blessing_desc` is not defined
 
-## 🇨🇿 Čeština (48% Complete) - cz.hjson
+## 🇨🇿 Čeština (51% Complete) - cz.hjson
 
 ### Invalid Keys
 
@@ -444,12 +398,6 @@ This file is a report of all errors and missing keys in the translation files of
 - Key `settings_shake_count` is not defined
 - Key `settings_shake_force` is not defined
 - Key `settings_shake_delay` is not defined
-- Key `settings_fire_distance` is not defined
-- Key `settings_hud_size` is not defined
-- Key `settings_swap_sides` is not defined
-- Key `settings_swapped_sides_info` is not defined
-- Key `settings_normal_sides_info` is not defined
-- Key `touch_reload` is not defined
 - Key `msg_your_team_eliminated` is not defined
 - Key `msg_the_team_eliminated` is not defined
 - Key `msg_win` is not defined
@@ -527,23 +475,6 @@ This file is a report of all errors and missing keys in the translation files of
 - Key `servers_busy` is not defined
 - Key `report_instructions` is not defined
 - Key `username_placeholder` is not defined
-- Key `boot_loading_game` is not defined
-- Key `boot_loading_text` is not defined
-- Key `boot_reaching_servers` is not defined
-- Key `boot_reaching_servers_attempt` is not defined
-- Key `boot_preparing` is not defined
-- Key `boot_loading_map` is not defined
-- Key `boot_loading_sounds` is not defined
-- Key `boot_getting_ready` is not defined
-- Key `boot_slow` is not defined
-- Key `boot_stalled` is not defined
-- Key `boot_offline` is not defined
-- Key `boot_no_servers` is not defined
-- Key `boot_failed` is not defined
-- Key `boot_getting_ready_offline` is not defined
-- Key `boot_getting_ready_slow` is not defined
-- Key `boot_match_failed` is not defined
-- Key `boot_reload` is not defined
 - Key `power_vest` is not defined
 - Key `power_helmet` is not defined
 - Key `power_pack` is not defined
@@ -651,7 +582,7 @@ This file is a report of all errors and missing keys in the translation files of
 - Key `overdrive` is not defined
 - Key `overdrive_desc` is not defined
 
-## 🇩🇪 Deutsch (54% Complete) - de.hjson
+## 🇩🇪 Deutsch (57% Complete) - de.hjson
 
 ### Invalid Keys
 
@@ -693,12 +624,6 @@ This file is a report of all errors and missing keys in the translation files of
 - Key `settings_shake_count` is not defined
 - Key `settings_shake_force` is not defined
 - Key `settings_shake_delay` is not defined
-- Key `settings_fire_distance` is not defined
-- Key `settings_hud_size` is not defined
-- Key `settings_swap_sides` is not defined
-- Key `settings_swapped_sides_info` is not defined
-- Key `settings_normal_sides_info` is not defined
-- Key `touch_reload` is not defined
 - Key `msg_win` is not defined
 - Key `msg_cannot_use_flare` is not defined
 - Key `final_gas_waiting` is not defined
@@ -753,23 +678,6 @@ This file is a report of all errors and missing keys in the translation files of
 - Key `servers_busy` is not defined
 - Key `report_instructions` is not defined
 - Key `username_placeholder` is not defined
-- Key `boot_loading_game` is not defined
-- Key `boot_loading_text` is not defined
-- Key `boot_reaching_servers` is not defined
-- Key `boot_reaching_servers_attempt` is not defined
-- Key `boot_preparing` is not defined
-- Key `boot_loading_map` is not defined
-- Key `boot_loading_sounds` is not defined
-- Key `boot_getting_ready` is not defined
-- Key `boot_slow` is not defined
-- Key `boot_stalled` is not defined
-- Key `boot_offline` is not defined
-- Key `boot_no_servers` is not defined
-- Key `boot_failed` is not defined
-- Key `boot_getting_ready_offline` is not defined
-- Key `boot_getting_ready_slow` is not defined
-- Key `boot_match_failed` is not defined
-- Key `boot_reload` is not defined
 - Key `power_vest` is not defined
 - Key `power_helmet` is not defined
 - Key `power_pack` is not defined
@@ -883,7 +791,7 @@ This file is a report of all errors and missing keys in the translation files of
 
 ### (No Undefined Keys)
 
-## 🇪🇸 Español (51% Complete) - es.hjson
+## 🇪🇸 Español (54% Complete) - es.hjson
 
 ### Invalid Keys
 
@@ -925,12 +833,6 @@ This file is a report of all errors and missing keys in the translation files of
 - Key `settings_shake_count` is not defined
 - Key `settings_shake_force` is not defined
 - Key `settings_shake_delay` is not defined
-- Key `settings_fire_distance` is not defined
-- Key `settings_hud_size` is not defined
-- Key `settings_swap_sides` is not defined
-- Key `settings_swapped_sides_info` is not defined
-- Key `settings_normal_sides_info` is not defined
-- Key `touch_reload` is not defined
 - Key `msg_win` is not defined
 - Key `msg_cannot_use_flare` is not defined
 - Key `final_gas_waiting` is not defined
@@ -1000,23 +902,6 @@ This file is a report of all errors and missing keys in the translation files of
 - Key `servers_busy` is not defined
 - Key `report_instructions` is not defined
 - Key `username_placeholder` is not defined
-- Key `boot_loading_game` is not defined
-- Key `boot_loading_text` is not defined
-- Key `boot_reaching_servers` is not defined
-- Key `boot_reaching_servers_attempt` is not defined
-- Key `boot_preparing` is not defined
-- Key `boot_loading_map` is not defined
-- Key `boot_loading_sounds` is not defined
-- Key `boot_getting_ready` is not defined
-- Key `boot_slow` is not defined
-- Key `boot_stalled` is not defined
-- Key `boot_offline` is not defined
-- Key `boot_no_servers` is not defined
-- Key `boot_failed` is not defined
-- Key `boot_getting_ready_offline` is not defined
-- Key `boot_getting_ready_slow` is not defined
-- Key `boot_match_failed` is not defined
-- Key `boot_reload` is not defined
 - Key `power_vest` is not defined
 - Key `power_helmet` is not defined
 - Key `power_pack` is not defined
@@ -1124,7 +1009,7 @@ This file is a report of all errors and missing keys in the translation files of
 - Key `overdrive` is not defined
 - Key `overdrive_desc` is not defined
 
-## 🇪🇪 eesti (73% Complete) - et.hjson
+## 🇪🇪 eesti (76% Complete) - et.hjson
 
 ### Invalid Keys
 
@@ -1300,12 +1185,6 @@ This file is a report of all errors and missing keys in the translation files of
 - Key `settings_shake_count` is not defined
 - Key `settings_shake_force` is not defined
 - Key `settings_shake_delay` is not defined
-- Key `settings_fire_distance` is not defined
-- Key `settings_hud_size` is not defined
-- Key `settings_swap_sides` is not defined
-- Key `settings_swapped_sides_info` is not defined
-- Key `settings_normal_sides_info` is not defined
-- Key `touch_reload` is not defined
 - Key `msg_win` is not defined
 - Key `interact_server` is not defined
 - Key `interact_recorder_interactable` is not defined
@@ -1349,23 +1228,6 @@ This file is a report of all errors and missing keys in the translation files of
 - Key `servers_busy_retry` is not defined
 - Key `servers_busy` is not defined
 - Key `report_instructions` is not defined
-- Key `boot_loading_game` is not defined
-- Key `boot_loading_text` is not defined
-- Key `boot_reaching_servers` is not defined
-- Key `boot_reaching_servers_attempt` is not defined
-- Key `boot_preparing` is not defined
-- Key `boot_loading_map` is not defined
-- Key `boot_loading_sounds` is not defined
-- Key `boot_getting_ready` is not defined
-- Key `boot_slow` is not defined
-- Key `boot_stalled` is not defined
-- Key `boot_offline` is not defined
-- Key `boot_no_servers` is not defined
-- Key `boot_failed` is not defined
-- Key `boot_getting_ready_offline` is not defined
-- Key `boot_getting_ready_slow` is not defined
-- Key `boot_match_failed` is not defined
-- Key `boot_reload` is not defined
 - Key `power_vest` is not defined
 - Key `power_helmet` is not defined
 - Key `power_pack` is not defined
@@ -1415,7 +1277,7 @@ This file is a report of all errors and missing keys in the translation files of
 - Key `overdrive` is not defined
 - Key `overdrive_desc` is not defined
 
-## 🇮🇷 فارسی (84% Complete) - fa.hjson
+## 🇮🇷 فارسی (88% Complete) - fa.hjson
 
 ### (No Invalid Keys)
 
@@ -1432,12 +1294,6 @@ This file is a report of all errors and missing keys in the translation files of
 - Key `settings_cooler_weapon_gas` is not defined
 - Key `settings_weapon_compare` is not defined
 - Key `settings_weapon_compare_condensed` is not defined
-- Key `settings_fire_distance` is not defined
-- Key `settings_hud_size` is not defined
-- Key `settings_swap_sides` is not defined
-- Key `settings_swapped_sides_info` is not defined
-- Key `settings_normal_sides_info` is not defined
-- Key `touch_reload` is not defined
 - Key `msg_win` is not defined
 - Key `kf_disconnected` is not defined
 - Key `go_zombie_kills` is not defined
@@ -1472,23 +1328,6 @@ This file is a report of all errors and missing keys in the translation files of
 - Key `servers_busy_retry` is not defined
 - Key `servers_busy` is not defined
 - Key `report_instructions` is not defined
-- Key `boot_loading_game` is not defined
-- Key `boot_loading_text` is not defined
-- Key `boot_reaching_servers` is not defined
-- Key `boot_reaching_servers_attempt` is not defined
-- Key `boot_preparing` is not defined
-- Key `boot_loading_map` is not defined
-- Key `boot_loading_sounds` is not defined
-- Key `boot_getting_ready` is not defined
-- Key `boot_slow` is not defined
-- Key `boot_stalled` is not defined
-- Key `boot_offline` is not defined
-- Key `boot_no_servers` is not defined
-- Key `boot_failed` is not defined
-- Key `boot_getting_ready_offline` is not defined
-- Key `boot_getting_ready_slow` is not defined
-- Key `boot_match_failed` is not defined
-- Key `boot_reload` is not defined
 - Key `plumpkin_shuffle` is not defined
 - Key `plumpkin_shuffle_desc` is not defined
 - Key `eternal_magnetism` is not defined
@@ -1500,7 +1339,7 @@ This file is a report of all errors and missing keys in the translation files of
 - Key `plumpkin_blessing` is not defined
 - Key `plumpkin_blessing_desc` is not defined
 
-## 🇫🇮 suomi (50% Complete) - fi.hjson
+## 🇫🇮 suomi (53% Complete) - fi.hjson
 
 ### Invalid Keys
 
@@ -1545,12 +1384,6 @@ This file is a report of all errors and missing keys in the translation files of
 - Key `settings_shake_count` is not defined
 - Key `settings_shake_force` is not defined
 - Key `settings_shake_delay` is not defined
-- Key `settings_fire_distance` is not defined
-- Key `settings_hud_size` is not defined
-- Key `settings_swap_sides` is not defined
-- Key `settings_swapped_sides_info` is not defined
-- Key `settings_normal_sides_info` is not defined
-- Key `touch_reload` is not defined
 - Key `msg_your_team_eliminated` is not defined
 - Key `msg_the_team_eliminated` is not defined
 - Key `msg_win` is not defined
@@ -1622,23 +1455,6 @@ This file is a report of all errors and missing keys in the translation files of
 - Key `servers_busy` is not defined
 - Key `report_instructions` is not defined
 - Key `username_placeholder` is not defined
-- Key `boot_loading_game` is not defined
-- Key `boot_loading_text` is not defined
-- Key `boot_reaching_servers` is not defined
-- Key `boot_reaching_servers_attempt` is not defined
-- Key `boot_preparing` is not defined
-- Key `boot_loading_map` is not defined
-- Key `boot_loading_sounds` is not defined
-- Key `boot_getting_ready` is not defined
-- Key `boot_slow` is not defined
-- Key `boot_stalled` is not defined
-- Key `boot_offline` is not defined
-- Key `boot_no_servers` is not defined
-- Key `boot_failed` is not defined
-- Key `boot_getting_ready_offline` is not defined
-- Key `boot_getting_ready_slow` is not defined
-- Key `boot_match_failed` is not defined
-- Key `boot_reload` is not defined
 - Key `power_vest` is not defined
 - Key `power_helmet` is not defined
 - Key `power_pack` is not defined
@@ -1746,7 +1562,7 @@ This file is a report of all errors and missing keys in the translation files of
 - Key `overdrive` is not defined
 - Key `overdrive_desc` is not defined
 
-## 🇫🇷 Français (76% Complete) - fr.hjson
+## 🇫🇷 Français (80% Complete) - fr.hjson
 
 ### Invalid Keys
 
@@ -1775,12 +1591,6 @@ This file is a report of all errors and missing keys in the translation files of
 - Key `settings_shake_count` is not defined
 - Key `settings_shake_force` is not defined
 - Key `settings_shake_delay` is not defined
-- Key `settings_fire_distance` is not defined
-- Key `settings_hud_size` is not defined
-- Key `settings_swap_sides` is not defined
-- Key `settings_swapped_sides_info` is not defined
-- Key `settings_normal_sides_info` is not defined
-- Key `touch_reload` is not defined
 - Key `msg_win` is not defined
 - Key `action_vaccine_syringe_use` is not defined
 - Key `interact_recorder_interactable` is not defined
@@ -1824,23 +1634,6 @@ This file is a report of all errors and missing keys in the translation files of
 - Key `servers_busy_retry` is not defined
 - Key `servers_busy` is not defined
 - Key `report_instructions` is not defined
-- Key `boot_loading_game` is not defined
-- Key `boot_loading_text` is not defined
-- Key `boot_reaching_servers` is not defined
-- Key `boot_reaching_servers_attempt` is not defined
-- Key `boot_preparing` is not defined
-- Key `boot_loading_map` is not defined
-- Key `boot_loading_sounds` is not defined
-- Key `boot_getting_ready` is not defined
-- Key `boot_slow` is not defined
-- Key `boot_stalled` is not defined
-- Key `boot_offline` is not defined
-- Key `boot_no_servers` is not defined
-- Key `boot_failed` is not defined
-- Key `boot_getting_ready_offline` is not defined
-- Key `boot_getting_ready_slow` is not defined
-- Key `boot_match_failed` is not defined
-- Key `boot_reload` is not defined
 - Key `power_vest` is not defined
 - Key `power_helmet` is not defined
 - Key `power_pack` is not defined
@@ -1872,7 +1665,7 @@ This file is a report of all errors and missing keys in the translation files of
 - Key `overweight` is not defined
 - Key `overweight_desc` is not defined
 
-## 🇬🇷 Ελληνικά (84% Complete) - gr.hjson
+## 🇬🇷 Ελληνικά (88% Complete) - gr.hjson
 
 ### (No Invalid Keys)
 
@@ -1889,12 +1682,6 @@ This file is a report of all errors and missing keys in the translation files of
 - Key `settings_cooler_weapon_gas` is not defined
 - Key `settings_weapon_compare` is not defined
 - Key `settings_weapon_compare_condensed` is not defined
-- Key `settings_fire_distance` is not defined
-- Key `settings_hud_size` is not defined
-- Key `settings_swap_sides` is not defined
-- Key `settings_swapped_sides_info` is not defined
-- Key `settings_normal_sides_info` is not defined
-- Key `touch_reload` is not defined
 - Key `msg_win` is not defined
 - Key `kf_disconnected` is not defined
 - Key `go_zombie_kills` is not defined
@@ -1929,23 +1716,6 @@ This file is a report of all errors and missing keys in the translation files of
 - Key `servers_busy_retry` is not defined
 - Key `servers_busy` is not defined
 - Key `report_instructions` is not defined
-- Key `boot_loading_game` is not defined
-- Key `boot_loading_text` is not defined
-- Key `boot_reaching_servers` is not defined
-- Key `boot_reaching_servers_attempt` is not defined
-- Key `boot_preparing` is not defined
-- Key `boot_loading_map` is not defined
-- Key `boot_loading_sounds` is not defined
-- Key `boot_getting_ready` is not defined
-- Key `boot_slow` is not defined
-- Key `boot_stalled` is not defined
-- Key `boot_offline` is not defined
-- Key `boot_no_servers` is not defined
-- Key `boot_failed` is not defined
-- Key `boot_getting_ready_offline` is not defined
-- Key `boot_getting_ready_slow` is not defined
-- Key `boot_match_failed` is not defined
-- Key `boot_reload` is not defined
 - Key `plumpkin_shuffle` is not defined
 - Key `plumpkin_shuffle_desc` is not defined
 - Key `eternal_magnetism` is not defined
@@ -1957,7 +1727,7 @@ This file is a report of all errors and missing keys in the translation files of
 - Key `plumpkin_blessing` is not defined
 - Key `plumpkin_blessing_desc` is not defined
 
-## 🇭🇰 🇲🇴 廣東話(香港/澳門) (47% Complete) - hk_mo.hjson
+## 🇭🇰 🇲🇴 廣東話(香港/澳門) (50% Complete) - hk_mo.hjson
 
 ### Invalid Keys
 
@@ -2008,12 +1778,6 @@ This file is a report of all errors and missing keys in the translation files of
 - Key `settings_shake_count` is not defined
 - Key `settings_shake_force` is not defined
 - Key `settings_shake_delay` is not defined
-- Key `settings_fire_distance` is not defined
-- Key `settings_hud_size` is not defined
-- Key `settings_swap_sides` is not defined
-- Key `settings_swapped_sides_info` is not defined
-- Key `settings_normal_sides_info` is not defined
-- Key `touch_reload` is not defined
 - Key `msg_your_team_eliminated` is not defined
 - Key `msg_the_team_eliminated` is not defined
 - Key `msg_win` is not defined
@@ -2093,23 +1857,6 @@ This file is a report of all errors and missing keys in the translation files of
 - Key `servers_busy` is not defined
 - Key `report_instructions` is not defined
 - Key `username_placeholder` is not defined
-- Key `boot_loading_game` is not defined
-- Key `boot_loading_text` is not defined
-- Key `boot_reaching_servers` is not defined
-- Key `boot_reaching_servers_attempt` is not defined
-- Key `boot_preparing` is not defined
-- Key `boot_loading_map` is not defined
-- Key `boot_loading_sounds` is not defined
-- Key `boot_getting_ready` is not defined
-- Key `boot_slow` is not defined
-- Key `boot_stalled` is not defined
-- Key `boot_offline` is not defined
-- Key `boot_no_servers` is not defined
-- Key `boot_failed` is not defined
-- Key `boot_getting_ready_offline` is not defined
-- Key `boot_getting_ready_slow` is not defined
-- Key `boot_match_failed` is not defined
-- Key `boot_reload` is not defined
 - Key `power_vest` is not defined
 - Key `power_helmet` is not defined
 - Key `power_pack` is not defined
@@ -2217,7 +1964,7 @@ This file is a report of all errors and missing keys in the translation files of
 - Key `overdrive` is not defined
 - Key `overdrive_desc` is not defined
 
-## 🇭🇺 Magyar (72% Complete) - hu.hjson
+## 🇭🇺 Magyar (76% Complete) - hu.hjson
 
 ### Invalid Keys
 
@@ -2241,12 +1988,6 @@ This file is a report of all errors and missing keys in the translation files of
 - Key `settings_shake_count` is not defined
 - Key `settings_shake_force` is not defined
 - Key `settings_shake_delay` is not defined
-- Key `settings_fire_distance` is not defined
-- Key `settings_hud_size` is not defined
-- Key `settings_swap_sides` is not defined
-- Key `settings_swapped_sides_info` is not defined
-- Key `settings_normal_sides_info` is not defined
-- Key `touch_reload` is not defined
 - Key `msg_win` is not defined
 - Key `msg_cannot_use_flare` is not defined
 - Key `interact_server` is not defined
@@ -2291,23 +2032,6 @@ This file is a report of all errors and missing keys in the translation files of
 - Key `servers_busy` is not defined
 - Key `report_instructions` is not defined
 - Key `username_placeholder` is not defined
-- Key `boot_loading_game` is not defined
-- Key `boot_loading_text` is not defined
-- Key `boot_reaching_servers` is not defined
-- Key `boot_reaching_servers_attempt` is not defined
-- Key `boot_preparing` is not defined
-- Key `boot_loading_map` is not defined
-- Key `boot_loading_sounds` is not defined
-- Key `boot_getting_ready` is not defined
-- Key `boot_slow` is not defined
-- Key `boot_stalled` is not defined
-- Key `boot_offline` is not defined
-- Key `boot_no_servers` is not defined
-- Key `boot_failed` is not defined
-- Key `boot_getting_ready_offline` is not defined
-- Key `boot_getting_ready_slow` is not defined
-- Key `boot_match_failed` is not defined
-- Key `boot_reload` is not defined
 - Key `power_vest` is not defined
 - Key `power_helmet` is not defined
 - Key `power_pack` is not defined
@@ -2357,7 +2081,7 @@ This file is a report of all errors and missing keys in the translation files of
 - Key `overdrive` is not defined
 - Key `overdrive_desc` is not defined
 
-## 🇮🇹 Italiano (46% Complete) - it.hjson
+## 🇮🇹 Italiano (49% Complete) - it.hjson
 
 ### Invalid Keys
 
@@ -2420,12 +2144,6 @@ This file is a report of all errors and missing keys in the translation files of
 - Key `settings_shake_count` is not defined
 - Key `settings_shake_force` is not defined
 - Key `settings_shake_delay` is not defined
-- Key `settings_fire_distance` is not defined
-- Key `settings_hud_size` is not defined
-- Key `settings_swap_sides` is not defined
-- Key `settings_swapped_sides_info` is not defined
-- Key `settings_normal_sides_info` is not defined
-- Key `touch_reload` is not defined
 - Key `msg_your_team_eliminated` is not defined
 - Key `msg_the_team_eliminated` is not defined
 - Key `msg_win` is not defined
@@ -2506,23 +2224,6 @@ This file is a report of all errors and missing keys in the translation files of
 - Key `servers_busy` is not defined
 - Key `report_instructions` is not defined
 - Key `username_placeholder` is not defined
-- Key `boot_loading_game` is not defined
-- Key `boot_loading_text` is not defined
-- Key `boot_reaching_servers` is not defined
-- Key `boot_reaching_servers_attempt` is not defined
-- Key `boot_preparing` is not defined
-- Key `boot_loading_map` is not defined
-- Key `boot_loading_sounds` is not defined
-- Key `boot_getting_ready` is not defined
-- Key `boot_slow` is not defined
-- Key `boot_stalled` is not defined
-- Key `boot_offline` is not defined
-- Key `boot_no_servers` is not defined
-- Key `boot_failed` is not defined
-- Key `boot_getting_ready_offline` is not defined
-- Key `boot_getting_ready_slow` is not defined
-- Key `boot_match_failed` is not defined
-- Key `boot_reload` is not defined
 - Key `power_vest` is not defined
 - Key `power_helmet` is not defined
 - Key `power_pack` is not defined
@@ -2630,7 +2331,7 @@ This file is a report of all errors and missing keys in the translation files of
 - Key `overdrive` is not defined
 - Key `overdrive_desc` is not defined
 
-## 🇯🇵 日本語 (87% Complete) - jp.hjson
+## 🇯🇵 日本語 (92% Complete) - jp.hjson
 
 ### Invalid Keys
 
@@ -2878,12 +2579,6 @@ This file is a report of all errors and missing keys in the translation files of
 - Key `credits` is not defined
 - Key `terms` is not defined
 - Key `source_code` is not defined
-- Key `settings_fire_distance` is not defined
-- Key `settings_hud_size` is not defined
-- Key `settings_swap_sides` is not defined
-- Key `settings_swapped_sides_info` is not defined
-- Key `settings_normal_sides_info` is not defined
-- Key `touch_reload` is not defined
 - Key `msg_win` is not defined
 - Key `go_zombie_kills` is not defined
 - Key `play_button` is not defined
@@ -2917,25 +2612,8 @@ This file is a report of all errors and missing keys in the translation files of
 - Key `servers_busy_retry` is not defined
 - Key `servers_busy` is not defined
 - Key `report_instructions` is not defined
-- Key `boot_loading_game` is not defined
-- Key `boot_loading_text` is not defined
-- Key `boot_reaching_servers` is not defined
-- Key `boot_reaching_servers_attempt` is not defined
-- Key `boot_preparing` is not defined
-- Key `boot_loading_map` is not defined
-- Key `boot_loading_sounds` is not defined
-- Key `boot_getting_ready` is not defined
-- Key `boot_slow` is not defined
-- Key `boot_stalled` is not defined
-- Key `boot_offline` is not defined
-- Key `boot_no_servers` is not defined
-- Key `boot_failed` is not defined
-- Key `boot_getting_ready_offline` is not defined
-- Key `boot_getting_ready_slow` is not defined
-- Key `boot_match_failed` is not defined
-- Key `boot_reload` is not defined
 
-## 🇱🇹 Lietuvių (48% Complete) - lt.hjson
+## 🇱🇹 Lietuvių (51% Complete) - lt.hjson
 
 ### Invalid Keys
 
@@ -2984,12 +2662,6 @@ This file is a report of all errors and missing keys in the translation files of
 - Key `settings_shake_count` is not defined
 - Key `settings_shake_force` is not defined
 - Key `settings_shake_delay` is not defined
-- Key `settings_fire_distance` is not defined
-- Key `settings_hud_size` is not defined
-- Key `settings_swap_sides` is not defined
-- Key `settings_swapped_sides_info` is not defined
-- Key `settings_normal_sides_info` is not defined
-- Key `touch_reload` is not defined
 - Key `msg_your_team_eliminated` is not defined
 - Key `msg_the_team_eliminated` is not defined
 - Key `msg_win` is not defined
@@ -3067,23 +2739,6 @@ This file is a report of all errors and missing keys in the translation files of
 - Key `servers_busy` is not defined
 - Key `report_instructions` is not defined
 - Key `username_placeholder` is not defined
-- Key `boot_loading_game` is not defined
-- Key `boot_loading_text` is not defined
-- Key `boot_reaching_servers` is not defined
-- Key `boot_reaching_servers_attempt` is not defined
-- Key `boot_preparing` is not defined
-- Key `boot_loading_map` is not defined
-- Key `boot_loading_sounds` is not defined
-- Key `boot_getting_ready` is not defined
-- Key `boot_slow` is not defined
-- Key `boot_stalled` is not defined
-- Key `boot_offline` is not defined
-- Key `boot_no_servers` is not defined
-- Key `boot_failed` is not defined
-- Key `boot_getting_ready_offline` is not defined
-- Key `boot_getting_ready_slow` is not defined
-- Key `boot_match_failed` is not defined
-- Key `boot_reload` is not defined
 - Key `power_vest` is not defined
 - Key `power_helmet` is not defined
 - Key `power_pack` is not defined
@@ -3191,7 +2846,7 @@ This file is a report of all errors and missing keys in the translation files of
 - Key `overdrive` is not defined
 - Key `overdrive_desc` is not defined
 
-## 🇱🇻 Latviešu (48% Complete) - lv.hjson
+## 🇱🇻 Latviešu (51% Complete) - lv.hjson
 
 ### Invalid Keys
 
@@ -3240,12 +2895,6 @@ This file is a report of all errors and missing keys in the translation files of
 - Key `settings_shake_count` is not defined
 - Key `settings_shake_force` is not defined
 - Key `settings_shake_delay` is not defined
-- Key `settings_fire_distance` is not defined
-- Key `settings_hud_size` is not defined
-- Key `settings_swap_sides` is not defined
-- Key `settings_swapped_sides_info` is not defined
-- Key `settings_normal_sides_info` is not defined
-- Key `touch_reload` is not defined
 - Key `msg_your_team_eliminated` is not defined
 - Key `msg_the_team_eliminated` is not defined
 - Key `msg_win` is not defined
@@ -3323,23 +2972,6 @@ This file is a report of all errors and missing keys in the translation files of
 - Key `servers_busy` is not defined
 - Key `report_instructions` is not defined
 - Key `username_placeholder` is not defined
-- Key `boot_loading_game` is not defined
-- Key `boot_loading_text` is not defined
-- Key `boot_reaching_servers` is not defined
-- Key `boot_reaching_servers_attempt` is not defined
-- Key `boot_preparing` is not defined
-- Key `boot_loading_map` is not defined
-- Key `boot_loading_sounds` is not defined
-- Key `boot_getting_ready` is not defined
-- Key `boot_slow` is not defined
-- Key `boot_stalled` is not defined
-- Key `boot_offline` is not defined
-- Key `boot_no_servers` is not defined
-- Key `boot_failed` is not defined
-- Key `boot_getting_ready_offline` is not defined
-- Key `boot_getting_ready_slow` is not defined
-- Key `boot_match_failed` is not defined
-- Key `boot_reload` is not defined
 - Key `power_vest` is not defined
 - Key `power_helmet` is not defined
 - Key `power_pack` is not defined
@@ -3447,7 +3079,7 @@ This file is a report of all errors and missing keys in the translation files of
 - Key `overdrive` is not defined
 - Key `overdrive_desc` is not defined
 
-## 🇳🇱 Nederlands (80% Complete) - nl.hjson
+## 🇳🇱 Nederlands (84% Complete) - nl.hjson
 
 ### Invalid Keys
 
@@ -3466,12 +3098,6 @@ This file is a report of all errors and missing keys in the translation files of
 - Key `settings_cooler_weapon_gas` is not defined
 - Key `settings_weapon_compare` is not defined
 - Key `settings_weapon_compare_condensed` is not defined
-- Key `settings_fire_distance` is not defined
-- Key `settings_hud_size` is not defined
-- Key `settings_swap_sides` is not defined
-- Key `settings_swapped_sides_info` is not defined
-- Key `settings_normal_sides_info` is not defined
-- Key `touch_reload` is not defined
 - Key `msg_win` is not defined
 - Key `bindings_use_consumable vaccine_syringe` is not defined
 - Key `kf_disconnected` is not defined
@@ -3507,23 +3133,6 @@ This file is a report of all errors and missing keys in the translation files of
 - Key `servers_busy_retry` is not defined
 - Key `servers_busy` is not defined
 - Key `report_instructions` is not defined
-- Key `boot_loading_game` is not defined
-- Key `boot_loading_text` is not defined
-- Key `boot_reaching_servers` is not defined
-- Key `boot_reaching_servers_attempt` is not defined
-- Key `boot_preparing` is not defined
-- Key `boot_loading_map` is not defined
-- Key `boot_loading_sounds` is not defined
-- Key `boot_getting_ready` is not defined
-- Key `boot_slow` is not defined
-- Key `boot_stalled` is not defined
-- Key `boot_offline` is not defined
-- Key `boot_no_servers` is not defined
-- Key `boot_failed` is not defined
-- Key `boot_getting_ready_offline` is not defined
-- Key `boot_getting_ready_slow` is not defined
-- Key `boot_match_failed` is not defined
-- Key `boot_reload` is not defined
 - Key `power_vest` is not defined
 - Key `power_helmet` is not defined
 - Key `power_pack` is not defined
@@ -3553,7 +3162,7 @@ This file is a report of all errors and missing keys in the translation files of
 - Key `plumpkin_blessing` is not defined
 - Key `plumpkin_blessing_desc` is not defined
 
-## 🇵🇱 Polski (50% Complete) - pl.hjson
+## 🇵🇱 Polski (53% Complete) - pl.hjson
 
 ### Invalid Keys
 
@@ -3598,12 +3207,6 @@ This file is a report of all errors and missing keys in the translation files of
 - Key `settings_shake_count` is not defined
 - Key `settings_shake_force` is not defined
 - Key `settings_shake_delay` is not defined
-- Key `settings_fire_distance` is not defined
-- Key `settings_hud_size` is not defined
-- Key `settings_swap_sides` is not defined
-- Key `settings_swapped_sides_info` is not defined
-- Key `settings_normal_sides_info` is not defined
-- Key `touch_reload` is not defined
 - Key `msg_your_team_eliminated` is not defined
 - Key `msg_the_team_eliminated` is not defined
 - Key `msg_win` is not defined
@@ -3675,23 +3278,6 @@ This file is a report of all errors and missing keys in the translation files of
 - Key `servers_busy` is not defined
 - Key `report_instructions` is not defined
 - Key `username_placeholder` is not defined
-- Key `boot_loading_game` is not defined
-- Key `boot_loading_text` is not defined
-- Key `boot_reaching_servers` is not defined
-- Key `boot_reaching_servers_attempt` is not defined
-- Key `boot_preparing` is not defined
-- Key `boot_loading_map` is not defined
-- Key `boot_loading_sounds` is not defined
-- Key `boot_getting_ready` is not defined
-- Key `boot_slow` is not defined
-- Key `boot_stalled` is not defined
-- Key `boot_offline` is not defined
-- Key `boot_no_servers` is not defined
-- Key `boot_failed` is not defined
-- Key `boot_getting_ready_offline` is not defined
-- Key `boot_getting_ready_slow` is not defined
-- Key `boot_match_failed` is not defined
-- Key `boot_reload` is not defined
 - Key `power_vest` is not defined
 - Key `power_helmet` is not defined
 - Key `power_pack` is not defined
@@ -3799,7 +3385,7 @@ This file is a report of all errors and missing keys in the translation files of
 - Key `overdrive` is not defined
 - Key `overdrive_desc` is not defined
 
-## 🎀 Cute Engwish (54% Complete) - qen.hjson
+## 🎀 Cute Engwish (57% Complete) - qen.hjson
 
 ### Invalid Keys
 
@@ -3833,12 +3419,6 @@ This file is a report of all errors and missing keys in the translation files of
 - Key `settings_shake_count` is not defined
 - Key `settings_shake_force` is not defined
 - Key `settings_shake_delay` is not defined
-- Key `settings_fire_distance` is not defined
-- Key `settings_hud_size` is not defined
-- Key `settings_swap_sides` is not defined
-- Key `settings_swapped_sides_info` is not defined
-- Key `settings_normal_sides_info` is not defined
-- Key `touch_reload` is not defined
 - Key `msg_win` is not defined
 - Key `msg_cannot_use_flare` is not defined
 - Key `action_vaccine_syringe_use` is not defined
@@ -3904,23 +3484,6 @@ This file is a report of all errors and missing keys in the translation files of
 - Key `servers_busy` is not defined
 - Key `report_instructions` is not defined
 - Key `username_placeholder` is not defined
-- Key `boot_loading_game` is not defined
-- Key `boot_loading_text` is not defined
-- Key `boot_reaching_servers` is not defined
-- Key `boot_reaching_servers_attempt` is not defined
-- Key `boot_preparing` is not defined
-- Key `boot_loading_map` is not defined
-- Key `boot_loading_sounds` is not defined
-- Key `boot_getting_ready` is not defined
-- Key `boot_slow` is not defined
-- Key `boot_stalled` is not defined
-- Key `boot_offline` is not defined
-- Key `boot_no_servers` is not defined
-- Key `boot_failed` is not defined
-- Key `boot_getting_ready_offline` is not defined
-- Key `boot_getting_ready_slow` is not defined
-- Key `boot_match_failed` is not defined
-- Key `boot_reload` is not defined
 - Key `power_vest` is not defined
 - Key `power_helmet` is not defined
 - Key `power_pack` is not defined
@@ -4028,7 +3591,7 @@ This file is a report of all errors and missing keys in the translation files of
 - Key `overdrive` is not defined
 - Key `overdrive_desc` is not defined
 
-## 🇷🇴 Română (80% Complete) - ro.hjson
+## 🇷🇴 Română (84% Complete) - ro.hjson
 
 ### (No Invalid Keys)
 
@@ -4045,12 +3608,6 @@ This file is a report of all errors and missing keys in the translation files of
 - Key `settings_cooler_weapon_gas` is not defined
 - Key `settings_weapon_compare` is not defined
 - Key `settings_weapon_compare_condensed` is not defined
-- Key `settings_fire_distance` is not defined
-- Key `settings_hud_size` is not defined
-- Key `settings_swap_sides` is not defined
-- Key `settings_swapped_sides_info` is not defined
-- Key `settings_normal_sides_info` is not defined
-- Key `touch_reload` is not defined
 - Key `msg_win` is not defined
 - Key `bindings_use_consumable vaccine_syringe` is not defined
 - Key `kf_disconnected` is not defined
@@ -4086,23 +3643,6 @@ This file is a report of all errors and missing keys in the translation files of
 - Key `servers_busy_retry` is not defined
 - Key `servers_busy` is not defined
 - Key `report_instructions` is not defined
-- Key `boot_loading_game` is not defined
-- Key `boot_loading_text` is not defined
-- Key `boot_reaching_servers` is not defined
-- Key `boot_reaching_servers_attempt` is not defined
-- Key `boot_preparing` is not defined
-- Key `boot_loading_map` is not defined
-- Key `boot_loading_sounds` is not defined
-- Key `boot_getting_ready` is not defined
-- Key `boot_slow` is not defined
-- Key `boot_stalled` is not defined
-- Key `boot_offline` is not defined
-- Key `boot_no_servers` is not defined
-- Key `boot_failed` is not defined
-- Key `boot_getting_ready_offline` is not defined
-- Key `boot_getting_ready_slow` is not defined
-- Key `boot_match_failed` is not defined
-- Key `boot_reload` is not defined
 - Key `power_vest` is not defined
 - Key `power_helmet` is not defined
 - Key `power_pack` is not defined
@@ -4132,7 +3672,7 @@ This file is a report of all errors and missing keys in the translation files of
 - Key `plumpkin_blessing` is not defined
 - Key `plumpkin_blessing_desc` is not defined
 
-## 🇷🇺 Русский (78% Complete) - ru.hjson
+## 🇷🇺 Русский (82% Complete) - ru.hjson
 
 ### Invalid Keys
 
@@ -4160,12 +3700,6 @@ This file is a report of all errors and missing keys in the translation files of
 - Key `settings_shake_count` is not defined
 - Key `settings_shake_force` is not defined
 - Key `settings_shake_delay` is not defined
-- Key `settings_fire_distance` is not defined
-- Key `settings_hud_size` is not defined
-- Key `settings_swap_sides` is not defined
-- Key `settings_swapped_sides_info` is not defined
-- Key `settings_normal_sides_info` is not defined
-- Key `touch_reload` is not defined
 - Key `msg_win` is not defined
 - Key `action_vaccine_syringe_use` is not defined
 - Key `interact_recorder_interactable` is not defined
@@ -4209,23 +3743,6 @@ This file is a report of all errors and missing keys in the translation files of
 - Key `servers_busy_retry` is not defined
 - Key `servers_busy` is not defined
 - Key `report_instructions` is not defined
-- Key `boot_loading_game` is not defined
-- Key `boot_loading_text` is not defined
-- Key `boot_reaching_servers` is not defined
-- Key `boot_reaching_servers_attempt` is not defined
-- Key `boot_preparing` is not defined
-- Key `boot_loading_map` is not defined
-- Key `boot_loading_sounds` is not defined
-- Key `boot_getting_ready` is not defined
-- Key `boot_slow` is not defined
-- Key `boot_stalled` is not defined
-- Key `boot_offline` is not defined
-- Key `boot_no_servers` is not defined
-- Key `boot_failed` is not defined
-- Key `boot_getting_ready_offline` is not defined
-- Key `boot_getting_ready_slow` is not defined
-- Key `boot_match_failed` is not defined
-- Key `boot_reload` is not defined
 - Key `barrel_explosion` is not defined
 - Key `stove_explosion` is not defined
 - Key `fireplace_explosion` is not defined
@@ -4246,7 +3763,7 @@ This file is a report of all errors and missing keys in the translation files of
 - Key `loot_baron_desc` is not defined
 - Key `baby_plumpkin_pie_desc` is not defined
 
-## 🇮🇳 தமிழ் (76% Complete) - ta.hjson
+## 🇮🇳 தமிழ் (80% Complete) - ta.hjson
 
 ### Invalid Keys
 
@@ -4270,12 +3787,6 @@ This file is a report of all errors and missing keys in the translation files of
 - Key `settings_weapon_compare` is not defined
 - Key `settings_weapon_compare_condensed` is not defined
 - Key `settings_shake_delay` is not defined
-- Key `settings_fire_distance` is not defined
-- Key `settings_hud_size` is not defined
-- Key `settings_swap_sides` is not defined
-- Key `settings_swapped_sides_info` is not defined
-- Key `settings_normal_sides_info` is not defined
-- Key `touch_reload` is not defined
 - Key `msg_win` is not defined
 - Key `interact_recorder_interactable` is not defined
 - Key `bindings_use_consumable vaccine_syringe` is not defined
@@ -4313,23 +3824,6 @@ This file is a report of all errors and missing keys in the translation files of
 - Key `servers_busy_retry` is not defined
 - Key `servers_busy` is not defined
 - Key `report_instructions` is not defined
-- Key `boot_loading_game` is not defined
-- Key `boot_loading_text` is not defined
-- Key `boot_reaching_servers` is not defined
-- Key `boot_reaching_servers_attempt` is not defined
-- Key `boot_preparing` is not defined
-- Key `boot_loading_map` is not defined
-- Key `boot_loading_sounds` is not defined
-- Key `boot_getting_ready` is not defined
-- Key `boot_slow` is not defined
-- Key `boot_stalled` is not defined
-- Key `boot_offline` is not defined
-- Key `boot_no_servers` is not defined
-- Key `boot_failed` is not defined
-- Key `boot_getting_ready_offline` is not defined
-- Key `boot_getting_ready_slow` is not defined
-- Key `boot_match_failed` is not defined
-- Key `boot_reload` is not defined
 - Key `power_vest` is not defined
 - Key `power_helmet` is not defined
 - Key `power_pack` is not defined
@@ -4372,7 +3866,7 @@ This file is a report of all errors and missing keys in the translation files of
 - Key `plumpkin_blessing_desc` is not defined
 - Key `experimental_forcefield_desc` is not defined
 
-## 🇹🇷 Turkısh (59% Complete) - tr.hjson
+## 🇹🇷 Turkısh (62% Complete) - tr.hjson
 
 ### Invalid Keys
 
@@ -4399,12 +3893,6 @@ This file is a report of all errors and missing keys in the translation files of
 - Key `settings_shake_count` is not defined
 - Key `settings_shake_force` is not defined
 - Key `settings_shake_delay` is not defined
-- Key `settings_fire_distance` is not defined
-- Key `settings_hud_size` is not defined
-- Key `settings_swap_sides` is not defined
-- Key `settings_swapped_sides_info` is not defined
-- Key `settings_normal_sides_info` is not defined
-- Key `touch_reload` is not defined
 - Key `msg_win` is not defined
 - Key `msg_cannot_use_flare` is not defined
 - Key `action_vaccine_syringe_use` is not defined
@@ -4454,23 +3942,6 @@ This file is a report of all errors and missing keys in the translation files of
 - Key `servers_busy` is not defined
 - Key `report_instructions` is not defined
 - Key `username_placeholder` is not defined
-- Key `boot_loading_game` is not defined
-- Key `boot_loading_text` is not defined
-- Key `boot_reaching_servers` is not defined
-- Key `boot_reaching_servers_attempt` is not defined
-- Key `boot_preparing` is not defined
-- Key `boot_loading_map` is not defined
-- Key `boot_loading_sounds` is not defined
-- Key `boot_getting_ready` is not defined
-- Key `boot_slow` is not defined
-- Key `boot_stalled` is not defined
-- Key `boot_offline` is not defined
-- Key `boot_no_servers` is not defined
-- Key `boot_failed` is not defined
-- Key `boot_getting_ready_offline` is not defined
-- Key `boot_getting_ready_slow` is not defined
-- Key `boot_match_failed` is not defined
-- Key `boot_reload` is not defined
 - Key `power_vest` is not defined
 - Key `power_helmet` is not defined
 - Key `power_pack` is not defined
@@ -4577,7 +4048,7 @@ This file is a report of all errors and missing keys in the translation files of
 - Key `overdrive` is not defined
 - Key `overdrive_desc` is not defined
 
-## 🇹🇼 中文（繁體） (85% Complete) - tw.hjson
+## 🇹🇼 中文（繁體） (90% Complete) - tw.hjson
 
 ### Invalid Keys
 
@@ -4811,12 +4282,6 @@ This file is a report of all errors and missing keys in the translation files of
 - Key `settings_cooler_weapon_gas` is not defined
 - Key `settings_weapon_compare` is not defined
 - Key `settings_weapon_compare_condensed` is not defined
-- Key `settings_fire_distance` is not defined
-- Key `settings_hud_size` is not defined
-- Key `settings_swap_sides` is not defined
-- Key `settings_swapped_sides_info` is not defined
-- Key `settings_normal_sides_info` is not defined
-- Key `touch_reload` is not defined
 - Key `msg_win` is not defined
 - Key `kf_impact_of` is not defined
 - Key `kf_disconnected` is not defined
@@ -4852,25 +4317,8 @@ This file is a report of all errors and missing keys in the translation files of
 - Key `servers_busy_retry` is not defined
 - Key `servers_busy` is not defined
 - Key `report_instructions` is not defined
-- Key `boot_loading_game` is not defined
-- Key `boot_loading_text` is not defined
-- Key `boot_reaching_servers` is not defined
-- Key `boot_reaching_servers_attempt` is not defined
-- Key `boot_preparing` is not defined
-- Key `boot_loading_map` is not defined
-- Key `boot_loading_sounds` is not defined
-- Key `boot_getting_ready` is not defined
-- Key `boot_slow` is not defined
-- Key `boot_stalled` is not defined
-- Key `boot_offline` is not defined
-- Key `boot_no_servers` is not defined
-- Key `boot_failed` is not defined
-- Key `boot_getting_ready_offline` is not defined
-- Key `boot_getting_ready_slow` is not defined
-- Key `boot_match_failed` is not defined
-- Key `boot_reload` is not defined
 
-## 🇻🇳 Tiếng Việt (73% Complete) - vi.hjson
+## 🇻🇳 Tiếng Việt (76% Complete) - vi.hjson
 
 ### Invalid Keys
 
@@ -4895,12 +4343,6 @@ This file is a report of all errors and missing keys in the translation files of
 - Key `settings_shake_count` is not defined
 - Key `settings_shake_force` is not defined
 - Key `settings_shake_delay` is not defined
-- Key `settings_fire_distance` is not defined
-- Key `settings_hud_size` is not defined
-- Key `settings_swap_sides` is not defined
-- Key `settings_swapped_sides_info` is not defined
-- Key `settings_normal_sides_info` is not defined
-- Key `touch_reload` is not defined
 - Key `msg_win` is not defined
 - Key `interact_server` is not defined
 - Key `interact_recorder_interactable` is not defined
@@ -4943,23 +4385,6 @@ This file is a report of all errors and missing keys in the translation files of
 - Key `servers_busy_retry` is not defined
 - Key `servers_busy` is not defined
 - Key `report_instructions` is not defined
-- Key `boot_loading_game` is not defined
-- Key `boot_loading_text` is not defined
-- Key `boot_reaching_servers` is not defined
-- Key `boot_reaching_servers_attempt` is not defined
-- Key `boot_preparing` is not defined
-- Key `boot_loading_map` is not defined
-- Key `boot_loading_sounds` is not defined
-- Key `boot_getting_ready` is not defined
-- Key `boot_slow` is not defined
-- Key `boot_stalled` is not defined
-- Key `boot_offline` is not defined
-- Key `boot_no_servers` is not defined
-- Key `boot_failed` is not defined
-- Key `boot_getting_ready_offline` is not defined
-- Key `boot_getting_ready_slow` is not defined
-- Key `boot_match_failed` is not defined
-- Key `boot_reload` is not defined
 - Key `power_vest` is not defined
 - Key `power_helmet` is not defined
 - Key `power_pack` is not defined
@@ -5009,7 +4434,7 @@ This file is a report of all errors and missing keys in the translation files of
 - Key `overdrive` is not defined
 - Key `overdrive_desc` is not defined
 
-## 🇨🇳 中文（简体） (86% Complete) - zh.hjson
+## 🇨🇳 中文（简体） (91% Complete) - zh.hjson
 
 ### Invalid Keys
 
@@ -5237,12 +4662,6 @@ This file is a report of all errors and missing keys in the translation files of
 - Key `settings_bullet_trail_bloom` is not defined
 - Key `settings_blood_splatter` is not defined
 - Key `settings_cooler_weapon_gas` is not defined
-- Key `settings_fire_distance` is not defined
-- Key `settings_hud_size` is not defined
-- Key `settings_swap_sides` is not defined
-- Key `settings_swapped_sides_info` is not defined
-- Key `settings_normal_sides_info` is not defined
-- Key `touch_reload` is not defined
 - Key `msg_win` is not defined
 - Key `kf_disconnected` is not defined
 - Key `go_zombie_kills` is not defined
@@ -5277,21 +4696,4 @@ This file is a report of all errors and missing keys in the translation files of
 - Key `servers_busy_retry` is not defined
 - Key `servers_busy` is not defined
 - Key `report_instructions` is not defined
-- Key `boot_loading_game` is not defined
-- Key `boot_loading_text` is not defined
-- Key `boot_reaching_servers` is not defined
-- Key `boot_reaching_servers_attempt` is not defined
-- Key `boot_preparing` is not defined
-- Key `boot_loading_map` is not defined
-- Key `boot_loading_sounds` is not defined
-- Key `boot_getting_ready` is not defined
-- Key `boot_slow` is not defined
-- Key `boot_stalled` is not defined
-- Key `boot_offline` is not defined
-- Key `boot_no_servers` is not defined
-- Key `boot_failed` is not defined
-- Key `boot_getting_ready_offline` is not defined
-- Key `boot_getting_ready_slow` is not defined
-- Key `boot_match_failed` is not defined
-- Key `boot_reload` is not defined
 
