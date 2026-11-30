@@ -27,6 +27,31 @@ let customTeams: Map<string, CustomTeam> | undefined;
  * limit). Kept in memory only, never logged.
  */
 const lobbiesByAddress = new Map<string, number>();
+/**
+ * Lobbies nobody is in, only kept for members to come back to after a reload:
+ * they do not count against `maxCustomTeams` until someone is back
+ */
+const keptOnly = new WeakSet<CustomTeam>();
+
+function countLobby(creatorKey: string, delta: 1 | -1): void {
+    const count = (lobbiesByAddress.get(creatorKey) ?? 0) + delta;
+    if (count > 0) lobbiesByAddress.set(creatorKey, count);
+    else lobbiesByAddress.delete(creatorKey);
+}
+
+/** A member's page went or came back: a lobby with nobody here stops counting, and counts again when someone is back. */
+function lobbyPresence(team: CustomTeam): void {
+    if (customTeams?.get(team.id) !== team) return;
+    const nobodyHere = team.present.length === 0;
+    if (nobodyHere === keptOnly.has(team)) return;
+    if (nobodyHere) {
+        keptOnly.add(team);
+        countLobby(team.creatorKey, -1);
+    } else {
+        keptOnly.delete(team);
+        countLobby(team.creatorKey, 1);
+    }
+}
 
 /** Largest lobby frame accepted, in bytes; a client's lobby messages are a few dozen bytes */
 const lobbyMaxPayload = 1024;
@@ -38,9 +63,7 @@ function lobbyClosed(team: CustomTeam): void {
     if (customTeams?.get(team.id) !== team) return; // already dropped by resetTeams
     customTeams.delete(team.id);
 
-    const count = (lobbiesByAddress.get(team.creatorKey) ?? 1) - 1;
-    if (count > 0) lobbiesByAddress.set(team.creatorKey, count);
-    else lobbiesByAddress.delete(team.creatorKey);
+    if (!keptOnly.has(team)) countLobby(team.creatorKey, -1);
 }
 
 export function resetTeams(): void {
@@ -759,6 +782,7 @@ if (Cluster.isPrimary && require.main === module) {
                 } else if (Parties) {
                     team = new CustomTeam(gameManager, CustomTeam.newCode(code => lobbies.has(code)), Parties.teamMode, request.creatorKey);
                     team.onEmpty = lobbyClosed;
+                    team.onPresence = lobbyPresence;
                     lobbies.set(team.id, team);
                     lobbiesByAddress.set(request.creatorKey, (lobbiesByAddress.get(request.creatorKey) ?? 0) + 1);
                 } else {
