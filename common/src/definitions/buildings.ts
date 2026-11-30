@@ -1981,8 +1981,10 @@ const shed = (num: number, ceilingTint: number): BuildingDefinition => ({
     the centre of the map, where the village places them.
 */
 export const VillageStreetLayout = {
-    /** The main street runs west to east through the centre. */
-    main: RectangleHitbox.fromRect(764, 22, Vec(0, 0)),
+    /** The main street runs west to east through the centre, from the bridge over the creek. */
+    main: RectangleHitbox.fromRect(608, 22, Vec(78, 0)),
+    /** West of the creek the street goes on as a gravel track to the farm. */
+    farmTrack: RectangleHitbox.fromRect(98, 16, Vec(-333, 0)),
     /** The paved square at the centre, in front of the church. */
     square: RectangleHitbox.fromRect(100, 100, Vec(0, 0)),
     /** Two lanes cross the main street from north to south. */
@@ -2011,8 +2013,8 @@ const villageStreetDashes = (): Array<{ color: number, hitbox: RectangleHitbox }
 
 /** Ploughed fields: dark earth with rows of dry crops. Each entry is a field centre and size. */
 export const VillageFields: ReadonlyArray<{ readonly center: Vector, readonly width: number, readonly height: number }> = [
-    { center: Vec(-330, -95), width: 120, height: 90 },
-    { center: Vec(-330, 110), width: 120, height: 110 },
+    { center: Vec(-336, -95), width: 120, height: 90 },
+    { center: Vec(-336, 110), width: 120, height: 110 },
     { center: Vec(-30, 300), width: 110, height: 70 }
 ];
 
@@ -17264,11 +17266,13 @@ export const Buildings = new ObjectDefinitions<BuildingDefinition>([
         defType: DefinitionType.Building,
         spawnHitbox: new GroupHitbox(
             VillageStreetLayout.main,
+            VillageStreetLayout.farmTrack,
             VillageStreetLayout.square,
             VillageStreetLayout.westLane,
             VillageStreetLayout.eastLane
         ),
         groundGraphics: [
+            { color: villageStreetColors.gravel, hitbox: VillageStreetLayout.farmTrack },
             { color: villageStreetColors.gravel, hitbox: VillageStreetLayout.westLane },
             { color: villageStreetColors.gravel, hitbox: VillageStreetLayout.eastLane },
             { color: villageStreetColors.asphalt, hitbox: VillageStreetLayout.main },
@@ -17283,6 +17287,7 @@ export const Buildings = new ObjectDefinitions<BuildingDefinition>([
             type: FloorNames.Stone,
             hitbox: new GroupHitbox(
                 VillageStreetLayout.main,
+                VillageStreetLayout.farmTrack,
                 VillageStreetLayout.square,
                 VillageStreetLayout.westLane,
                 VillageStreetLayout.eastLane

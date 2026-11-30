@@ -30,6 +30,21 @@ const OCEAN = 72;
 const BEACH = 20;
 const CENTER = Vec(SIZE / 2, SIZE / 2);
 
+/**
+ * The creek runs north to south between the farm and the village and is crossed by one bridge, on
+ * the main street. It can be waded, slowly. Its points are exact; it bends only near the map's edge.
+ */
+const CREEK_X = 257;
+const CREEK_BRIDGE = Vec(CREEK_X, SIZE / 2);
+const CREEK = {
+    width: 5,
+    points: [
+        Vec(CREEK_X + 30, 36), Vec(CREEK_X + 22, 80), Vec(CREEK_X + 10, 120), Vec(CREEK_X + 2, 160),
+        ...Array.from({ length: 17 }, (_, i) => Vec(CREEK_X, 200 + i * 40)),
+        Vec(CREEK_X - 4, 880), Vec(CREEK_X - 14, 920), Vec(CREEK_X - 26, 960), Vec(CREEK_X - 34, 988)
+    ]
+};
+
 /** What a building is for. It decides the loot table its containers and floor spots roll. */
 export type VillageRole = "police" | "clinic" | "garage" | "store" | "church" | "school" | "farm" | "house" | "bunker";
 
@@ -90,12 +105,16 @@ export const VillageLayout = {
     beachSize: BEACH,
     center: CENTER,
 
+    creek: CREEK,
+    bridge: CREEK_BRIDGE,
+
     /** The village core. The gas finally closes on a random point inside it. */
     core: new RectangleHitbox(Vec(340, 340), Vec(840, 700)),
 
     /** The streets, in map coordinates. None of them blocks anything. */
     streets: {
         main: streetOffset(VillageStreetLayout.main),
+        farmTrack: streetOffset(VillageStreetLayout.farmTrack),
         square: streetOffset(VillageStreetLayout.square),
         westLane: streetOffset(VillageStreetLayout.westLane),
         eastLane: streetOffset(VillageStreetLayout.eastLane)
@@ -113,7 +132,8 @@ export const VillageLayout = {
         // South of the main street: the clinic, the general store facing the square, the garage past the east lane.
         { idString: "medical_camp_office", role: "clinic", label: "Clinic", position: Vec(617, 560), orientation: 0 },
         { idString: "warehouse", role: "store", label: "General Store", position: Vec(512, 624), orientation: 0 },
-        { idString: "carport", role: "garage", label: "Garage", position: Vec(785, 592), orientation: 0 },
+        // The carport is open on one side: turned so that side faces the main street and its wrecks
+        { idString: "carport", role: "garage", label: "Garage", position: Vec(785, 592), orientation: 1 },
         // Houses along the west lane and the main street.
         { idString: "red_house", role: "house", position: Vec(416, 445), orientation: 0 },
         { idString: "red_house_v2", role: "house", position: Vec(416, 582), orientation: 0 },
@@ -122,6 +142,8 @@ export const VillageLayout = {
         { idString: "blue_house", role: "house", position: Vec(600, 690), orientation: 3 },
         // The farm, across the creek on the western edge.
         { idString: "barn", role: "farm", label: "Farm", position: Vec(160, 300), orientation: 3 },
+        // The only bridge over the creek, carrying the main street
+        { idString: "small_bridge", position: CREEK_BRIDGE, orientation: 1 },
         // Streets and fields: ground colour only.
         { idString: "village_streets", position: CENTER, orientation: 0 },
         { idString: "village_fields", position: CENTER, orientation: 0 }
@@ -334,6 +356,7 @@ export const Village: MapDefinition = {
         stages: gasStagesFromTable(Tuning.village.gas, Tuning.village.gasStartRadius),
         finalArea: VillageLayout.core
     },
+    fixedRivers: [CREEK],
     places,
     exactPlaces: true,
     onGenerate(map) {

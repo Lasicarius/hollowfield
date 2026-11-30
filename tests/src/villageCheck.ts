@@ -166,7 +166,10 @@ function checkGeneration(server: Server): void {
         const ground = records.filter(r => r.building.layer === Layer.Ground);
         for (let i = 0; i < ground.length; i++) {
             for (let j = i + 1; j < ground.length; j++) {
-                if (ground[i].building.spawnHitbox.collidesWith(ground[j].building.spawnHitbox)) {
+                // A bridge carries the street, so the two meet at its ends
+                const ids = [ground[i].placement.idString, ground[j].placement.idString];
+                const bridgeAndStreet = ids.includes("village_streets") && (ground[i].building.definition.bridgeHitbox || ground[j].building.definition.bridgeHitbox);
+                if (!bridgeAndStreet && ground[i].building.spawnHitbox.collidesWith(ground[j].building.spawnHitbox)) {
                     fail(`seed ${seed}: ${ground[i].placement.idString} overlaps ${ground[j].placement.idString}`);
                 }
             }
@@ -179,7 +182,7 @@ function checkGeneration(server: Server): void {
         for (const r of records) {
             const box = (r.building.spawnHitbox as Hitbox).toRectangle();
             if (!insideRect(land, box)) fail(`seed ${seed}: ${r.placement.idString} is not entirely on land`);
-            if (r.building.definition.hitbox && inWater(r.building.hitbox)) fail(`seed ${seed}: ${r.placement.idString} stands in water`);
+            if (r.building.definition.hitbox && !r.building.definition.bridgeHitbox && inWater(r.building.hitbox)) fail(`seed ${seed}: ${r.placement.idString} stands in water`);
         }
         const wreckIds = new Set<string>(server.VillageLayout.wrecks.map((w: AnyObject) => w.idString));
         const wrecks = objectsOf(game, ObjectCategory.Obstacle).filter(o => wreckIds.has(o.definition.idString));
