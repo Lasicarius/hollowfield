@@ -88,8 +88,9 @@ export class GameSound {
         this.stereoFilter = new PixiSound.filters.StereoFilter(0);
 
         // While the page is hidden a one-off sound is not started: it would only be
-        // heard late, together with every other one, when the page is shown again
-        if (SoundManager.quiet && !options.loop && !options.ambient) {
+        // heard late, together with every other one, when the page is shown again.
+        // A sound that calls a player back to the page is the exception.
+        if (SoundManager.quiet && !options.loop && !options.ambient && !SoundManager.heardWhileQuiet.has(id)) {
             this.ended = true;
             return;
         }
@@ -194,6 +195,12 @@ class SoundManagerClass {
 
     /** True while the page is hidden: one-off sounds are not started (see GameSound). */
     quiet = false;
+
+    /**
+     * One-off sounds started even while {@link quiet}: those meant for a player who is not
+     * looking at the page ("the match has started").
+     */
+    readonly heardWhileQuiet: ReadonlySet<string> = new Set(["join_notification"]);
 
     sfxVolume = 0;
     ambienceVolume = 0;
