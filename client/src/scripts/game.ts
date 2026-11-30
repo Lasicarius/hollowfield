@@ -1128,16 +1128,7 @@ export const Game = new (class Game {
             const refusal = answered ? undefined : refusalMessage(e.code);
             if (refusal !== undefined) {
                 ui.btnSpectate.addClass("btn-disabled");
-                setInPlay(false);
-                releaseBackGuard();
-                void this.endGame().then(() => {
-                    if (onRefused !== undefined) {
-                        onRefused(refusal);
-                        return;
-                    }
-                    ui.splashMsgText.html(translate(refusal));
-                    ui.splashMsg.show();
-                });
+                this._leaveRefused(refusal, onRefused);
                 return;
             }
 
@@ -1321,6 +1312,22 @@ export const Game = new (class Game {
      */
     endGame(): Promise<void> {
         return this._leaving ??= this._endGame().finally(() => { this._leaving = undefined; });
+    }
+
+    /**
+     * The game accepted the socket only to close it at once (see `refusalMessage`):
+     * back to the menu, or to the party's lobby through `onRefused`, saying why.
+     */
+    private _leaveRefused(message: TranslationKeys, onRefused?: (message?: TranslationKeys) => void): void {
+        void this.endGame().then(() => {
+            if (onRefused !== undefined) {
+                onRefused(message);
+                return;
+            }
+            const ui = UIManager.ui;
+            ui.splashMsgText.html(translate(message));
+            ui.splashMsg.show();
+        });
     }
 
     private async _endGame(): Promise<void> {

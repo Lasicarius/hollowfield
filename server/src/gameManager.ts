@@ -94,6 +94,8 @@ export interface GameData {
      * `Game.reservedPlaces`)
      */
     reserved?: number
+    /** Sockets the game has accepted with a place since it was built */
+    accepted?: number
 }
 
 /** What a worker reports to the primary: its game's data, and the team mode of each game it builds. */
@@ -102,7 +104,7 @@ export interface WorkerReport extends GameData {
 }
 
 /** The keys of a worker's status report; anything else in a message is never merged into a game's status */
-const reportKeys = ["aliveCount", "realPlayerCount", "allowJoin", "over", "startedTime", "teamMode", "reserved"] as const;
+const reportKeys = ["aliveCount", "realPlayerCount", "allowJoin", "over", "startedTime", "teamMode", "reserved", "accepted"] as const;
 
 /** The status-report part of a message from a worker, without any other key */
 function statusReport(message: unknown): Partial<WorkerReport> {
@@ -271,6 +273,8 @@ export class GameContainer {
     get aliveCount(): number { return this._data.aliveCount; }
     /** Places the game holds for joins in flight and promised party places, as it last reported */
     get reserved(): number { return this._data.reserved ?? 0; }
+    /** Sockets the current game has accepted with a place, as it last reported */
+    get accepted(): number { return this._data.accepted ?? 0; }
     get realPlayerCount(): number { return this._data.realPlayerCount; }
     get allowJoin(): boolean { return this._data.allowJoin; }
     get over(): boolean { return this._data.over; }
@@ -448,7 +452,7 @@ export class GameContainer {
         this.generation++;
         this.partyHandOutAt = undefined;
         this._handOuts.length = 0;
-        this._data = { ...this._data, reserved: 0 };
+        this._data = { ...this._data, reserved: 0, accepted: 0 };
         this._mismatched = false;
         this.lastBusy = Date.now();
         this._watchCreation();
@@ -463,24 +467,30 @@ export class GameContainer {
         this.sendMessage({ type: WorkerMessages.PartyPlaces, teamID, places: keys.length, keys, revoke });
     }
 
-    /** When places were last handed out, for `handOutHold`: one entry per place */
-    private readonly _handOuts: number[] = [];
+    /**
+     * Places handed out and not yet seen arriving, for `handOutHold`: one entry
+     * per place, with when it was handed out and how many sockets the game had
+     * accepted by then
+     */
+    private readonly _handOuts: Array<{ readonly at: number, readonly accepted: number }> = [];
 
     /**
-     * Counts `count` places of this game as taken for `Tuning.match.handOutHold`
-     * seconds: the game's own count reaches the main server only after the
-     * players have connected.
+     * Counts `count` places of this game as taken until that many more sockets
+     * have arrived at it, or for at most `Tuning.match.handOutHold` seconds: the
+     * game's own count reaches the main server only once the players connect.
      */
     holdPlaces(count: number): void {
-        const now = Date.now();
-        for (let i = 0; i < count; i++) this._handOuts.push(now);
+        const entry = { at: Date.now(), accepted: this.accepted };
+        for (let i = 0; i < count; i++) this._handOuts.push(entry);
     }
 
-    /** Places handed out within `handOutHold` seconds */
+    /** Places handed out that have not arrived yet (within `handOutHold` seconds) */
     get heldPlaces(): number {
         const since = Date.now() - Tuning.match.handOutHold * 1000;
-        while (this._handOuts.length && this._handOuts[0] < since) this._handOuts.shift();
-        return this._handOuts.length;
+        while (this._handOuts.length && this._handOuts[0].at < since) this._handOuts.shift();
+        if (!this._handOuts.length) return 0;
+        // Sockets that arrived since the oldest hand-out still held fill those places
+        return Math.max(0, this._handOuts.length - (this.accepted - this._handOuts[0].accepted));
     }
 
     sendMessage(message: WorkerMessage): void {
@@ -691,8 +701,9 @@ export class GameManager {
             ? pickRandomInArray(eligibleGames)
             : await this.newGame(teamMode);
         if (game) {
-            // The places count as taken until the game's own count has them
-            game.holdPlaces(room);
+            // The places count as taken until the game's own count has them. A
+            // party's places are held by the keys its lobby sends the game at once.
+            if (!options.unstarted) game.holdPlaces(room);
             // Handed out: not idle for a while, so the caller can connect. For
             // parties only within `partyHoldMs` of the first party hand-out.
             const now = Date.now();

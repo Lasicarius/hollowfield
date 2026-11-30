@@ -449,9 +449,12 @@ export class Game implements GameData {
 
     private _reservedPlaces = 0;
 
+    /** Sockets accepted with a place since the game was built (see `GameData.accepted`) */
+    private _accepted = 0;
+
     /** Tells the main server how many places are held besides the participants alive */
     private _reportReserved(): void {
-        this.updateGameData({ reserved: this.joinsInFlight + this._reservedPlaces });
+        this.updateGameData({ reserved: this.joinsInFlight + this._reservedPlaces, accepted: this._accepted });
     }
 
     /** Participants alive, joins in flight and promised places: what counts against `maxPlayersPerGame`. */
@@ -470,6 +473,7 @@ export class Game implements GameData {
         if (data.inFlightIn !== undefined) return;
         data.inFlightIn = this;
         this.joinsInFlight++;
+        this._accepted++;
         this._reportReserved();
     }
 
@@ -988,7 +992,7 @@ export class Game implements GameData {
         }
     }
 
-    setGameData(data: Partial<Omit<GameData, "aliveCount" | "realPlayerCount" | "reserved">>): void {
+    setGameData(data: Partial<Omit<GameData, "aliveCount" | "realPlayerCount" | "reserved" | "accepted">>): void {
         for (const [key, value] of Object.entries(data)) {
             // HACK this is kinda really fkin dumb, i dunno why this isn't working
             this[key as keyof typeof data] = value as never;
