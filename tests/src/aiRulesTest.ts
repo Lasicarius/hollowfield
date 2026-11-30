@@ -447,7 +447,9 @@ async function main(): Promise<void> {
                 human.player.spectating !== undefined && [bot, otherBot].includes(human.player.spectating),
                 `spectating ${human.player.spectating?.name ?? "nobody"}`
             );
-            const lines = existsSync(matchLog) ? readFileSync(matchLog, "utf8").trim().split("\n").map(l => JSON.parse(l) as Record<string, unknown>) : [];
+            // One file per UTC day of the (virtual) clock
+            const datedLog = join(dir, `matches-${new Date(Date.now()).toISOString().slice(0, 10)}.jsonl`);
+            const lines = existsSync(datedLog) ? readFileSync(datedLog, "utf8").trim().split("\n").map(l => JSON.parse(l) as Record<string, unknown>) : [];
             const line = lines.find(l => l.name === "watcher");
             check(
                 "3d the match log names the cause \"zombie\" and records zombieKills and who was in the match",

@@ -1,9 +1,8 @@
 import { platformTag } from "@common/handshake";
 import { DamageSources } from "@common/packets/killPacket";
-import { appendFile, mkdirSync } from "node:fs";
-import { dirname } from "node:path";
 import { type Player } from "../objects/player";
 import { GamePlugin } from "../pluginManager";
+import { datedLogFor } from "../utils/datedLog";
 import { matchLogPath, region } from "../utils/net";
 
 /**
@@ -56,20 +55,20 @@ interface MatchResult {
 
 /**
  * Built-in plugin, loaded for every game: writes each real player's result to
- * the match log (`matchLog` in the server config, JSON lines) and to stdout.
+ * the match log and to stdout.
+ *
+ * The match log is JSON lines in one file per UTC day: a configured `matchLog`
+ * (or `MATCH_LOG`) of `/data/matches.jsonl` means files such as
+ * `/data/matches-2026-11-30.jsonl`. Files older than `LOG_RETENTION_DAYS`
+ * (default 90) are deleted (see utils/datedLog.ts).
  *
  * This is the hook progression and cross-device linking will read from later.
  * It only listens to events; it changes nothing in the game.
  */
 export default class MatchLogPlugin extends GamePlugin {
     protected override initListeners(): void {
-        if (matchLogPath !== undefined) {
-            try {
-                mkdirSync(dirname(matchLogPath), { recursive: true });
-            } catch (e) {
-                this.game.warn(`Match log directory for ${matchLogPath} could not be created:`, e);
-            }
-        }
+        // Creates the log (and starts its daily pruning) once per process
+        if (matchLogPath !== undefined) datedLogFor(matchLogPath);
 
         this.on("player_did_win", player => {
             this.record(player, "won", 1);
@@ -148,9 +147,6 @@ export default class MatchLogPlugin extends GamePlugin {
             `[${result.platform}, id ${result.playerId ?? "none"}]`
         );
 
-        if (matchLogPath === undefined) return;
-        appendFile(matchLogPath, `${JSON.stringify(result)}\n`, err => {
-            if (err) game.warn(`Could not write to match log ${matchLogPath}:`, err.message);
-        });
+        if (matchLogPath !== undefined) datedLogFor(matchLogPath).append(result, game.now);
     }
 }

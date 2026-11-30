@@ -11,9 +11,9 @@
     Exits non-zero if any check fails.
 */
 
-import { mkdtempSync, readFileSync, writeFileSync, existsSync } from "node:fs";
+import { mkdtempSync, readFileSync, readdirSync, writeFileSync, existsSync } from "node:fs";
 import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { basename, dirname, join } from "node:path";
 import { WebSocket } from "ws";
 import { GameConstants, ObjectCategory } from "../../common/src/constants";
 import { Skins } from "../../common/src/definitions/items/skins";
@@ -23,6 +23,21 @@ import { JoinPacket } from "../../common/src/packets/joinPacket";
 import { PacketType, type PacketDataIn, type PacketDataOut } from "../../common/src/packets/packet";
 import { PacketStream } from "../../common/src/packets/packetStream";
 import { type Vector } from "../../common/src/utils/vector";
+
+/**
+ * The match log goes to one file per UTC day next to the configured path
+ * (`matches.jsonl` becomes `matches-YYYY-MM-DD.jsonl`): the text of all of them.
+ */
+function matchLogText(base: string): string {
+    const folder = dirname(base);
+    const prefix = `${basename(base, ".jsonl")}-`;
+    if (!existsSync(folder)) return "";
+    return readdirSync(folder)
+        .filter(file => file.startsWith(prefix) && file.endsWith(".jsonl"))
+        .sort()
+        .map(file => readFileSync(join(folder, file), "utf8"))
+        .join("");
+}
 
 // ---------------------------------------------------------------- reporting
 
@@ -350,10 +365,8 @@ async function main(): Promise<void> {
         good.socket.close();
         keyboard.socket.close();
         touch.socket.close();
-        const logged = await until(() => existsSync(a.matchLog) && readFileSync(a.matchLog, "utf8").includes(playerId), 3000);
-        const lines = existsSync(a.matchLog)
-            ? readFileSync(a.matchLog, "utf8").trim().split("\n").map(line => JSON.parse(line) as Record<string, unknown>)
-            : [];
+        const logged = await until(() => matchLogText(a.matchLog).includes(playerId), 3000);
+        const lines = matchLogText(a.matchLog).split("\n").filter(line => line !== "").map(line => JSON.parse(line) as Record<string, unknown>);
         const mine = lines.find(line => line.playerId === playerId);
         check("the result is written against the anonymous player id",
             logged && mine !== undefined && mine.platform === "web-mobile" && mine.input === "touch" && mine.build === "nettest"
@@ -361,7 +374,7 @@ async function main(): Promise<void> {
             JSON.stringify(mine ?? lines));
         check("a player without a token is logged with a null id",
             lines.some(line => line.name === "keys" && line.playerId === null), JSON.stringify(lines.map(line => [line.name, line.playerId])));
-        check("no IP address is written to the match log", !readFileSync(a.matchLog, "utf8").includes("127.0.0.1"));
+        check("no IP address is written to the match log", !matchLogText(a.matchLog).includes("127.0.0.1"));
     } finally {
         await a.stop();
     }
@@ -438,9 +451,8 @@ async function main(): Promise<void> {
     const c = await startServer("leavers", {}, { map: "normal" });
     try {
         console.log("\nMatch log on a map where leaving kills");
-        const readLog = (): Record<string, unknown>[] => existsSync(c.matchLog)
-            ? readFileSync(c.matchLog, "utf8").trim().split("\n").filter(line => line !== "").map(line => JSON.parse(line) as Record<string, unknown>)
-            : [];
+        const readLog = (): Record<string, unknown>[] => matchLogText(c.matchLog)
+            .split("\n").filter(line => line !== "").map(line => JSON.parse(line) as Record<string, unknown>);
         const address = (await getGame(c, ownVersion)).address as string;
 
         // Refused at the handshake: the game removes the connection the same way
