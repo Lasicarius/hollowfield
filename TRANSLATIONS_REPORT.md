@@ -2,7 +2,7 @@
 
 This file is a report of all errors and missing keys in the translation files of this game.
 
-## 🇦🇱 Shqip (53% Complete) - ab.hjson
+## 🇦🇱 Shqip (52% Complete) - ab.hjson
 
 ### Invalid Keys
 
@@ -47,6 +47,7 @@ This file is a report of all errors and missing keys in the translation files of
 - Key `settings_shake_delay` is not defined
 - Key `msg_your_team_eliminated` is not defined
 - Key `msg_the_team_eliminated` is not defined
+- Key `msg_win` is not defined
 - Key `msg_not_enough_space` is not defined
 - Key `msg_item_already_equipped` is not defined
 - Key `msg_better_item_equipped` is not defined
@@ -209,7 +210,7 @@ This file is a report of all errors and missing keys in the translation files of
 - Key `overdrive` is not defined
 - Key `overdrive_desc` is not defined
 
-## 🇧🇷 Português (Brasil) (86% Complete) - br.hjson
+## 🇧🇷 Português (Brasil) (85% Complete) - br.hjson
 
 ### Invalid Keys
 
@@ -239,6 +240,7 @@ This file is a report of all errors and missing keys in the translation files of
 - Key `settings_shake_count` is not defined
 - Key `settings_shake_force` is not defined
 - Key `settings_shake_delay` is not defined
+- Key `msg_win` is not defined
 - Key `action_vaccine_syringe_use` is not defined
 - Key `interact_monument` is not defined
 - Key `interact_recorder_interactable` is not defined
@@ -327,6 +329,7 @@ This file is a report of all errors and missing keys in the translation files of
 - Key `settings_shake_delay` is not defined
 - Key `msg_your_team_eliminated` is not defined
 - Key `msg_the_team_eliminated` is not defined
+- Key `msg_win` is not defined
 - Key `msg_not_enough_space` is not defined
 - Key `msg_item_already_equipped` is not defined
 - Key `msg_better_item_equipped` is not defined
@@ -516,6 +519,7 @@ This file is a report of all errors and missing keys in the translation files of
 - Key `settings_shake_count` is not defined
 - Key `settings_shake_force` is not defined
 - Key `settings_shake_delay` is not defined
+- Key `msg_win` is not defined
 - Key `msg_cannot_use_flare` is not defined
 - Key `final_gas_waiting` is not defined
 - Key `final_gas_advancing` is not defined
@@ -651,7 +655,7 @@ This file is a report of all errors and missing keys in the translation files of
 
 ### (No Undefined Keys)
 
-## 🇪🇸 Español (59% Complete) - es.hjson
+## 🇪🇸 Español (58% Complete) - es.hjson
 
 ### Invalid Keys
 
@@ -690,6 +694,7 @@ This file is a report of all errors and missing keys in the translation files of
 - Key `settings_shake_count` is not defined
 - Key `settings_shake_force` is not defined
 - Key `settings_shake_delay` is not defined
+- Key `msg_win` is not defined
 - Key `msg_cannot_use_flare` is not defined
 - Key `final_gas_waiting` is not defined
 - Key `final_gas_advancing` is not defined
@@ -834,7 +839,7 @@ This file is a report of all errors and missing keys in the translation files of
 - Key `overdrive` is not defined
 - Key `overdrive_desc` is not defined
 
-## 🇪🇪 eesti (83% Complete) - et.hjson
+## 🇪🇪 eesti (82% Complete) - et.hjson
 
 ### Invalid Keys
 
@@ -1007,6 +1012,7 @@ This file is a report of all errors and missing keys in the translation files of
 - Key `settings_shake_count` is not defined
 - Key `settings_shake_force` is not defined
 - Key `settings_shake_delay` is not defined
+- Key `msg_win` is not defined
 - Key `interact_server` is not defined
 - Key `interact_recorder_interactable` is not defined
 - Key `bindings_use_consumable vaccine_syringe` is not defined
@@ -1081,6 +1087,7 @@ This file is a report of all errors and missing keys in the translation files of
 - Key `settings_cooler_weapon_gas` is not defined
 - Key `settings_weapon_compare` is not defined
 - Key `settings_weapon_compare_condensed` is not defined
+- Key `msg_win` is not defined
 - Key `kf_disconnected` is not defined
 - Key `report_instructions` is not defined
 - Key `plumpkin_shuffle` is not defined
@@ -1138,6 +1145,7 @@ This file is a report of all errors and missing keys in the translation files of
 - Key `settings_shake_delay` is not defined
 - Key `msg_your_team_eliminated` is not defined
 - Key `msg_the_team_eliminated` is not defined
+- Key `msg_win` is not defined
 - Key `msg_cannot_use_flare` is not defined
 - Key `final_gas_waiting` is not defined
 - Key `final_gas_advancing` is not defined
@@ -1308,6 +1316,7 @@ This file is a report of all errors and missing keys in the translation files of
 - Key `settings_shake_count` is not defined
 - Key `settings_shake_force` is not defined
 - Key `settings_shake_delay` is not defined
+- Key `msg_win` is not defined
 - Key `action_vaccine_syringe_use` is not defined
 - Key `interact_recorder_interactable` is not defined
 - Key `bindings_use_consumable vaccine_syringe` is not defined
@@ -1364,6 +1373,7 @@ This file is a report of all errors and missing keys in the translation files of
 - Key `settings_cooler_weapon_gas` is not defined
 - Key `settings_weapon_compare` is not defined
 - Key `settings_weapon_compare_condensed` is not defined
+- Key `msg_win` is not defined
 - Key `kf_disconnected` is not defined
 - Key `report_instructions` is not defined
 - Key `plumpkin_shuffle` is not defined
@@ -1427,6 +1437,7 @@ This file is a report of all errors and missing keys in the translation files of
 - Key `settings_shake_delay` is not defined
 - Key `msg_your_team_eliminated` is not defined
 - Key `msg_the_team_eliminated` is not defined
+- Key `msg_win` is not defined
 - Key `msg_not_enough_space` is not defined
 - Key `msg_item_already_equipped` is not defined
 - Key `msg_better_item_equipped` is not defined
@@ -1600,6 +1611,7 @@ This file is a report of all errors and missing keys in the translation files of
 - Key `settings_shake_count` is not defined
 - Key `settings_shake_force` is not defined
 - Key `settings_shake_delay` is not defined
+- Key `msg_win` is not defined
 - Key `msg_cannot_use_flare` is not defined
 - Key `interact_server` is not defined
 - Key `interact_recorder_interactable` is not defined
@@ -1723,6 +1735,7 @@ This file is a report of all errors and missing keys in the translation files of
 - Key `settings_shake_delay` is not defined
 - Key `msg_your_team_eliminated` is not defined
 - Key `msg_the_team_eliminated` is not defined
+- Key `msg_win` is not defined
 - Key `msg_not_enough_space` is not defined
 - Key `msg_item_already_equipped` is not defined
 - Key `msg_better_item_equipped` is not defined
@@ -1876,7 +1889,7 @@ This file is a report of all errors and missing keys in the translation files of
 - Key `overdrive` is not defined
 - Key `overdrive_desc` is not defined
 
-## 🇯🇵 日本語 (100% Complete) - jp.hjson
+## 🇯🇵 日本語 (99% Complete) - jp.hjson
 
 ### Invalid Keys
 
@@ -2121,6 +2134,7 @@ This file is a report of all errors and missing keys in the translation files of
 ### Undefined Keys
 
 - Key `msg_punishment_vpn_reason` is not defined
+- Key `msg_win` is not defined
 - Key `report_instructions` is not defined
 
 ## 🇱🇹 Lietuvių (55% Complete) - lt.hjson
@@ -2171,6 +2185,7 @@ This file is a report of all errors and missing keys in the translation files of
 - Key `settings_shake_delay` is not defined
 - Key `msg_your_team_eliminated` is not defined
 - Key `msg_the_team_eliminated` is not defined
+- Key `msg_win` is not defined
 - Key `msg_not_enough_space` is not defined
 - Key `msg_item_already_equipped` is not defined
 - Key `msg_better_item_equipped` is not defined
@@ -2369,6 +2384,7 @@ This file is a report of all errors and missing keys in the translation files of
 - Key `settings_shake_delay` is not defined
 - Key `msg_your_team_eliminated` is not defined
 - Key `msg_the_team_eliminated` is not defined
+- Key `msg_win` is not defined
 - Key `msg_not_enough_space` is not defined
 - Key `msg_item_already_equipped` is not defined
 - Key `msg_better_item_equipped` is not defined
@@ -2519,7 +2535,7 @@ This file is a report of all errors and missing keys in the translation files of
 - Key `overdrive` is not defined
 - Key `overdrive_desc` is not defined
 
-## 🇳🇱 Nederlands (91% Complete) - nl.hjson
+## 🇳🇱 Nederlands (90% Complete) - nl.hjson
 
 ### Invalid Keys
 
@@ -2535,6 +2551,7 @@ This file is a report of all errors and missing keys in the translation files of
 - Key `settings_cooler_weapon_gas` is not defined
 - Key `settings_weapon_compare` is not defined
 - Key `settings_weapon_compare_condensed` is not defined
+- Key `msg_win` is not defined
 - Key `bindings_use_consumable vaccine_syringe` is not defined
 - Key `kf_disconnected` is not defined
 - Key `report_instructions` is not defined
@@ -2611,6 +2628,7 @@ This file is a report of all errors and missing keys in the translation files of
 - Key `settings_shake_delay` is not defined
 - Key `msg_your_team_eliminated` is not defined
 - Key `msg_the_team_eliminated` is not defined
+- Key `msg_win` is not defined
 - Key `msg_cannot_use_flare` is not defined
 - Key `final_gas_waiting` is not defined
 - Key `final_gas_advancing` is not defined
@@ -2786,6 +2804,7 @@ This file is a report of all errors and missing keys in the translation files of
 - Key `settings_shake_count` is not defined
 - Key `settings_shake_force` is not defined
 - Key `settings_shake_delay` is not defined
+- Key `msg_win` is not defined
 - Key `msg_cannot_use_flare` is not defined
 - Key `action_vaccine_syringe_use` is not defined
 - Key `interact_server` is not defined
@@ -2926,7 +2945,7 @@ This file is a report of all errors and missing keys in the translation files of
 - Key `overdrive` is not defined
 - Key `overdrive_desc` is not defined
 
-## 🇷🇴 Română (91% Complete) - ro.hjson
+## 🇷🇴 Română (90% Complete) - ro.hjson
 
 ### (No Invalid Keys)
 
@@ -2940,6 +2959,7 @@ This file is a report of all errors and missing keys in the translation files of
 - Key `settings_cooler_weapon_gas` is not defined
 - Key `settings_weapon_compare` is not defined
 - Key `settings_weapon_compare_condensed` is not defined
+- Key `msg_win` is not defined
 - Key `bindings_use_consumable vaccine_syringe` is not defined
 - Key `kf_disconnected` is not defined
 - Key `report_instructions` is not defined
@@ -2997,6 +3017,7 @@ This file is a report of all errors and missing keys in the translation files of
 - Key `settings_shake_count` is not defined
 - Key `settings_shake_force` is not defined
 - Key `settings_shake_delay` is not defined
+- Key `msg_win` is not defined
 - Key `action_vaccine_syringe_use` is not defined
 - Key `interact_recorder_interactable` is not defined
 - Key `bindings_use_consumable vaccine_syringe` is not defined
@@ -3049,6 +3070,7 @@ This file is a report of all errors and missing keys in the translation files of
 - Key `settings_weapon_compare` is not defined
 - Key `settings_weapon_compare_condensed` is not defined
 - Key `settings_shake_delay` is not defined
+- Key `msg_win` is not defined
 - Key `interact_recorder_interactable` is not defined
 - Key `bindings_use_consumable vaccine_syringe` is not defined
 - Key `kf_impact_of` is not defined
@@ -3120,6 +3142,7 @@ This file is a report of all errors and missing keys in the translation files of
 - Key `settings_shake_count` is not defined
 - Key `settings_shake_force` is not defined
 - Key `settings_shake_delay` is not defined
+- Key `msg_win` is not defined
 - Key `msg_cannot_use_flare` is not defined
 - Key `action_vaccine_syringe_use` is not defined
 - Key `interact_server` is not defined
@@ -3474,6 +3497,7 @@ This file is a report of all errors and missing keys in the translation files of
 - Key `settings_cooler_weapon_gas` is not defined
 - Key `settings_weapon_compare` is not defined
 - Key `settings_weapon_compare_condensed` is not defined
+- Key `msg_win` is not defined
 - Key `kf_impact_of` is not defined
 - Key `kf_disconnected` is not defined
 - Key `report_instructions` is not defined
@@ -3500,6 +3524,7 @@ This file is a report of all errors and missing keys in the translation files of
 - Key `settings_shake_count` is not defined
 - Key `settings_shake_force` is not defined
 - Key `settings_shake_delay` is not defined
+- Key `msg_win` is not defined
 - Key `interact_server` is not defined
 - Key `interact_recorder_interactable` is not defined
 - Key `bindings_use_consumable vaccine_syringe` is not defined
@@ -3784,6 +3809,7 @@ This file is a report of all errors and missing keys in the translation files of
 - Key `settings_bullet_trail_bloom` is not defined
 - Key `settings_blood_splatter` is not defined
 - Key `settings_cooler_weapon_gas` is not defined
+- Key `msg_win` is not defined
 - Key `kf_disconnected` is not defined
 - Key `report_instructions` is not defined
 
