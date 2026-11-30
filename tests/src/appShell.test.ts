@@ -97,9 +97,10 @@ describe("match state", () => {
 });
 
 describe("haptics", () => {
-    function engine(options: Partial<HapticOutputs> & { shell?: boolean } = {}): { engine: HapticsEngine, felt: Array<HapticKind | number | number[]>, clock: { now: number }, setting: { on: boolean }, play: { on: boolean } } {
+    function engine(options: Partial<HapticOutputs> & { shell?: boolean } = {}): { engine: HapticsEngine, felt: Array<HapticKind | number | number[]>, clock: { now: number, auto: boolean }, setting: { on: boolean }, play: { on: boolean } } {
         const felt: Array<HapticKind | number | number[]> = [];
-        const clock = { now: 0 };
+        // by default each call is 200 ms after the last: only the rate tests set the clock themselves
+        const clock = { now: 0, auto: true };
         const setting = { on: true };
         const play = { on: true };
         const shell = options.shell ?? true;
@@ -109,7 +110,7 @@ describe("haptics", () => {
                 inPlay: () => play.on,
                 toShell: shell ? kind => felt.push(kind) : undefined,
                 vibrate: shell ? undefined : pattern => felt.push(pattern),
-                now: () => clock.now,
+                now: () => clock.auto ? (clock.now += 200) : clock.now,
                 ...options
             }),
             felt,
@@ -121,26 +122,57 @@ describe("haptics", () => {
 
     test("at most about ten a second, and again after a second", () => {
         const { engine: haptics, felt, clock } = engine();
-        for (let i = 0; i < 30; i++) {
-            haptics.play("hit");
-            clock.now += 10; // 30 hits in 0.3 s
+        clock.auto = false;
+        const kinds = ["hit", "hurt", "tap", "select"] as const;
+        for (let i = 0; i < 40; i++) {
+            haptics.play(kinds[i % 4]);
+            clock.now += 61; // 40 mixed in 2.4 s
         }
-        expect(felt.length).toBe(HAPTICS_PER_SECOND);
-        clock.now = 1000;
+        // never more than 10 in any second
+        expect(felt.length).toBeGreaterThan(HAPTICS_PER_SECOND);
+        expect(felt.length).toBeLessThanOrEqual(3 * HAPTICS_PER_SECOND);
+        const burst = engine();
+        burst.clock.auto = false;
+        for (let i = 0; i < 30; i++) {
+            burst.engine.play(kinds[i % 4]);
+            burst.clock.now += 61;
+            if (burst.clock.now >= 1000) break;
+        }
+        expect(burst.felt.length).toBe(HAPTICS_PER_SECOND);
+        clock.now += 1000;
         expect(haptics.play("hit")).toBe(true);
-        // steady fire every 100 ms: every one is felt
+        // a steady hit every 125 ms (8 a second): every one is felt
         const steady = engine();
+        steady.clock.auto = false;
         for (let i = 0; i < 50; i++) {
-            steady.engine.play("tap");
-            steady.clock.now += 100;
+            steady.engine.play("hit");
+            steady.clock.now += 125;
         }
         expect(steady.felt.length).toBe(50);
     });
 
     test("the limiter's window slides", () => {
-        const limiter = new HapticLimiter(2, 1000);
+        const limiter = new HapticLimiter(2, 1000, 0, 0);
         expect([limiter.allow(0), limiter.allow(100), limiter.allow(200), limiter.allow(1000), limiter.allow(1050), limiter.allow(1100)])
             .toEqual([true, true, false, true, false, true]);
+    });
+
+    test("a shower of hits at once is felt once; the same kind again after a pause", () => {
+        const { engine: haptics, felt, clock } = engine();
+        clock.auto = false;
+        haptics.play("explosion");
+        for (let i = 0; i < 9; i++) {
+            clock.now += 3; // shrapnel, all within 30 ms
+            haptics.play("hurt");
+        }
+        expect(felt).toEqual(["explosion"]);
+        clock.now = 70;
+        expect(haptics.play("hurt")).toBe(true);
+        clock.now = 150;
+        expect(haptics.play("hurt")).toBe(false); // the same kind within 120 ms
+        expect(haptics.play("tap")).toBe(true);
+        clock.now = 215;
+        expect(haptics.play("hurt")).toBe(true);
     });
 
     test("the setting off: nothing; on again: felt", () => {

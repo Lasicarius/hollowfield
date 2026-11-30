@@ -10,7 +10,8 @@
  * Inside the iOS app each one becomes a `haptic` message (the app plays it natively).
  * In a phone browser that can vibrate (Android) it becomes a short vibration pattern.
  * On a desktop, with the haptics setting off, while the page is away (hidden, or the app
- * in the background) and above {@link HAPTICS_PER_SECOND}, nothing happens.
+ * in the background) and above {@link HAPTICS_PER_SECOND} (or closer together than
+ * {@link HAPTIC_GAP_MS}, or {@link SAME_KIND_GAP_MS} for the same kind), nothing happens.
  */
 import type { HapticKind } from "./nativeShell";
 
@@ -25,6 +26,10 @@ const IN_PLAY_ONLY: ReadonlySet<HapticKind> = new Set(["hit", "hurt", "kill", "e
 
 /** At most this many in any second: a burst of hits must not turn into a buzz. */
 export const HAPTICS_PER_SECOND = 10;
+/** Two in a row are at least this far apart (a shower of shrapnel is felt once). */
+export const HAPTIC_GAP_MS = 60;
+/** The same kind again only after this long. */
+export const SAME_KIND_GAP_MS = 120;
 
 /** Vibration patterns in ms for browsers with `navigator.vibrate`: short, so they read as a tick, not a buzz. */
 export const VIBRATION_PATTERNS: Readonly<Record<HapticKind, number | readonly number[]>> = {
@@ -37,17 +42,30 @@ export const VIBRATION_PATTERNS: Readonly<Record<HapticKind, number | readonly n
     win: [40, 60, 40, 60, 90]
 };
 
-/** A sliding window: at most `limit` events in any `windowMs`. */
+/**
+ * A sliding window (at most `limit` in any `windowMs`) with a smallest gap between any two
+ * and a longer one between two of the same kind.
+ */
 export class HapticLimiter {
     private readonly _times: number[] = [];
+    private readonly _lastOfKind = new Map<string, number>();
 
-    constructor(readonly limit = HAPTICS_PER_SECOND, readonly windowMs = 1000) {}
+    constructor(
+        readonly limit = HAPTICS_PER_SECOND,
+        readonly windowMs = 1000,
+        readonly gapMs = HAPTIC_GAP_MS,
+        readonly sameKindGapMs = SAME_KIND_GAP_MS
+    ) {}
 
-    allow(now: number): boolean {
+    allow(now: number, kind = ""): boolean {
         const times = this._times;
         while (times.length > 0 && now - times[0] >= this.windowMs) times.shift();
         if (times.length >= this.limit) return false;
+        if (times.length > 0 && now - times[times.length - 1] < this.gapMs) return false;
+        const last = this._lastOfKind.get(kind);
+        if (last !== undefined && now - last < this.sameKindGapMs) return false;
         times.push(now);
+        this._lastOfKind.set(kind, now);
         return true;
     }
 }
@@ -81,7 +99,7 @@ export class HapticsEngine {
         if (this._away || (out.toShell === undefined && out.vibrate === undefined)) return false;
         if (!out.enabled()) return false;
         if (IN_PLAY_ONLY.has(kind) && !out.inPlay()) return false;
-        if (!this._limiter.allow(out.now?.() ?? Date.now())) return false;
+        if (!this._limiter.allow(out.now?.() ?? Date.now(), kind)) return false;
         if (out.toShell !== undefined) {
             out.toShell(kind);
         } else {
