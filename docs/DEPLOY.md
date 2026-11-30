@@ -70,7 +70,7 @@ Every deploy after that:
 ART_OVERLAY_DIR=/path/to/private/overlay sh deploy/railway-up.sh
 ```
 
-The script exports the committed `HEAD` into a clean folder, adds the overlay and a `.build-id` file, and runs `railway up` from there, so nothing untracked is uploaded and the working tree must be clean. Leave `ART_OVERLAY_DIR` unset to deploy with the repository's art only.
+The script exports the committed `HEAD` into a clean folder, adds the overlay and a `.build-id` file, and runs `railway up` from there, so nothing untracked is uploaded and the working tree must be clean. It refuses a commit that is not on a remote branch yet: the client it deploys is distributed to every visitor, and under the GPL the source of what is distributed has to be available, so push first. Leave `ART_OVERLAY_DIR` unset to deploy with the repository's art only.
 
 Nothing else has to be configured on Railway: the container takes its public address from `RAILWAY_PUBLIC_DOMAIN`, which Railway sets, and derives the game socket address and the origin allow-list from it. Set `PUBLIC_URL` yourself only when a custom domain is in front.
 

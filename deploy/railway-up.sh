@@ -9,7 +9,8 @@
 #
 # Usage:
 #   RAILWAY_PROJECT_ID=<id> RAILWAY_SERVICE=<name> sh deploy/railway-up.sh
-# Optional: RAILWAY_ENVIRONMENT (default production), ART_OVERLAY_DIR, DEPLOY_DIR.
+# Optional: RAILWAY_ENVIRONMENT (default production), ART_OVERLAY_DIR, DEPLOY_DIR,
+# ALLOW_UNPUSHED=1 (deploy a commit that is not on a remote yet).
 # The two required values can also live in deploy/railway.local.env (git-ignored).
 set -eu
 
@@ -22,6 +23,14 @@ ROOT=$(git rev-parse --show-toplevel)
 
 if ! git -C "$ROOT" diff --quiet HEAD --; then
     echo "There are uncommitted changes. Commit them first: only HEAD is deployed." >&2
+    exit 1
+fi
+
+# The client that this deploys is handed to every visitor, so under the GPL its
+# source has to be public: deploy only commits that are already on a remote.
+if [ "${ALLOW_UNPUSHED:-0}" != "1" ] && [ -z "$(git -C "$ROOT" branch -r --contains HEAD 2>/dev/null)" ]; then
+    echo "HEAD is not on any remote branch. Push it first (the deployed client's source must be public)," >&2
+    echo "or set ALLOW_UNPUSHED=1 for a private test deployment that nobody else can reach." >&2
     exit 1
 fi
 
