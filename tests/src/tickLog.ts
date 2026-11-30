@@ -11,8 +11,12 @@
 
     Usage (from tests/):
       bun src/tickLog.ts <log file>              a saved log
-      railway logs | bun src/tickLog.ts          standard input
+      railway logs --since 30m | bun src/tickLog.ts   standard input
       bun src/tickLog.ts --min-players 40 <log>  only windows with at least 40 players
+
+    Standard input is read to its end before anything is printed, so give
+    `railway logs` a range (`--since`, `--lines` or `--until`): without one it
+    follows the log and never ends.
 
     `players` counts connections: real players, bots and zombies. The average
     tick is the mean of the windows' averages (every window has 200 ticks).

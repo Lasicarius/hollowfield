@@ -355,7 +355,7 @@ DEPLOY_REF=<commit> ART_OVERLAY_DIR=/path/to/private/overlay sh deploy/railway-u
    ```
 
    Its last lines say how many clients each game got; K games should each have some, with few refused.
-4. Save the service's log for the run (`railway logs` while it runs, or a copy from the dashboard) and read it: `bun src/tickLog.ts --min-players 30 run.log`. Note the CPU and memory of the service over the run from its Metrics tab.
+4. Save the service's log for the run (after it, `railway logs --since 30m > run.log` with a range that covers the run; without `--since` or `--lines` the command follows the log and never ends), or a copy from the dashboard, and read it: `bun src/tickLog.ts --min-players 30 run.log`. Note the CPU and memory of the service over the run from its Metrics tab.
 5. A K passes when no game has a tick over budget (`over 25 ms budget: 0/...` in every game's line), memory stays under 70% of the limit, and the log has no `worker exited` or `killing its process` line.
 6. Take the largest K that passes. Set `MAX_GAMES` to it (as a variable, or in `deploy/server.config.json` at the next deploy), remove `MAX_SOCKETS_PER_ADDRESS`, `MAX_JOINS_PER_ADDRESS` and `JOIN_WINDOW_MS` again, and write the result here: matches and players at once.
 
