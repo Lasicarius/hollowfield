@@ -105,7 +105,14 @@ async function main(): Promise<void> {
     const players: AnyObject[] = [];
     quiet(() => {
         for (let i = 0; i < PLAYERS; i++) {
-            const p = game.addPlayer();
+            // A socket that goes nowhere makes each of them a real player to the game: a match
+            // only starts while a real player is alive, and bots (players with no socket) are not
+            const socket = {
+                data: { teamID: undefined, autoFill: false, noName: false, isDev: false, lobbyClearing: false, weaponPreset: "" },
+                send() { /* nobody is listening */ },
+                close() { /* nothing to close */ }
+            };
+            const p = game.addPlayer(socket as never);
             game.activatePlayer(p, {
                 type: PacketType.Join,
                 name: `player_${i}`,
