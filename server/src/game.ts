@@ -995,7 +995,8 @@ export class Game implements GameData {
             this.updateGameData({ realPlayerCount: this._realPlayerCount });
         }
 
-        this.log(`"${player.name}" left`);
+        // Zombies come and go by the dozen: no log line for them
+        if (!player.isZombie) this.log(`"${player.name}" left`);
 
         if (player === this.killLeader) {
             this.findNewKillLeader();
@@ -1091,31 +1092,78 @@ export class Game implements GameData {
     /**
      * Takes a player without a socket (a bot or a zombie) out of the game for good:
      * out of every player set, out of the grid, its id freed and sent to clients in
-     * the deleted players list. A living one is first removed the way a leaving
-     * player is (on most maps that kills it). Does nothing for real players or for
-     * a player already removed. Dead bots and zombies are removed this way on the
-     * tick after they die.
+     * the deleted players list. Does nothing for real players or for a player
+     * already removed. Dead bots and zombies are removed this way on the tick
+     * after they die.
+     *
+     * A living one never dies to the combat-log rule that `removePlayer` applies
+     * to leaving players, so whoever hit it last gets no kill and no zombie kill:
+     * - a zombie disappears at once, silently;
+     * - a bot nobody has touched yet (`canDespawn`) disappears at once too, like a
+     *   player leaving before anything happened to them;
+     * - any other bot dies as a plain disconnect (a kill-feed line, no credit) and
+     *   is taken off the map on the next tick, so the kill packet can name it.
      */
     removeAiPlayer(player: Player): void {
         if (player.socket !== undefined) return;
 
         if (!player.disconnected) {
-            const wasAlive = !player.dead;
-            this.removePlayer(player);
-            // It died just now: its death schedules the rest for the next tick,
-            // so that this tick's kill packet can still name it
-            if (wasAlive && player.dead) return;
+            player.disconnected = true;
+            this.aliveCountDirty = true;
+            this.connectedPlayers.delete(player);
+            player.spectating?.spectators.delete(player);
+            // Zombies come and go by the dozen: only bots are worth a log line
+            if (!player.isZombie) this.log(`"${player.name}" left`);
+            this.pluginManager.emit("player_disconnect", player);
+
+            if (!player.dead && !player.isZombie && !player.canDespawn) {
+                player.health = 0;
+                player.die({ source: DamageSources.Disconnect });
+                // Its death schedules the rest for the next tick
+                return;
+            }
         }
 
-        // removePlayer keeps a dead body in the grid, as it does for real players
+        // Already gone (removed twice, or by the game ending)
         if (!this.grid.pool.getCategory(ObjectCategory.Player).has(player)) return;
 
-        if (this.livingPlayers.delete(player)) this.aliveCountDirty = true;
+        const wasLiving = this.livingPlayers.delete(player);
+        if (wasLiving) this.aliveCountDirty = true;
         this.livingZombies.delete(player);
         removeFrom(this.spectatablePlayers, player);
+        if (player === this.killLeader) this.findNewKillLeader();
         this.removeObject(player);
         this.deletedPlayers.push(player.id);
         this.updateGameData({ aliveCount: this.aliveCount });
+
+        // Whoever was watching it moves on: to its killer if that is still in
+        // play, otherwise to any participant. Zombies are never watched.
+        if (player.spectators.size > 0) {
+            const killer = player.killedBy;
+            const next = killer !== undefined && !killer.dead && this.spectatablePlayers.includes(killer)
+                ? killer
+                : this.spectatablePlayers.length > 0 ? pickRandomInArray(this.spectatablePlayers) : undefined;
+
+            for (const spectator of player.spectators) {
+                spectator.spectating = next;
+                if (next === undefined) continue;
+                next.spectators.add(spectator);
+                // Full player data for the new target on the next update
+                spectator.startedSpectating = true;
+                spectator.updateObjects = true;
+                if (this.isTeamMode) {
+                    spectator.teamID = next.teamID;
+                    spectator.setDirty();
+                }
+            }
+            player.spectators.clear();
+        }
+
+        // Like a player leaving before the start; a body taken away changes nothing
+        if (wasLiving && !this._started && this.startTimeout !== undefined && !this.canStart) {
+            this.startTimeout.kill();
+            this.startTimeout = undefined;
+        }
     }
 
     // !!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!

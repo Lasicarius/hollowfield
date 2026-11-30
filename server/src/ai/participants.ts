@@ -145,11 +145,14 @@ export function spawnBot(game: Game, name: string, at?: { readonly position: Vec
 }
 
 /**
- * Removes a zombie or bot from the game for good, dead or alive. A living one dies
- * the way a leaving player does (a zombie silently, a bot with a kill-feed line)
- * and is taken off the map on the next tick. Dead zombies and bots are removed
- * on their own the tick after they die, so this is only needed for unwanted
- * living ones. Does nothing for real players.
+ * Removes a zombie or bot from the game for good, dead or alive. Nobody is
+ * credited for it: whoever hit it last gets no kill and no zombie kill. A living
+ * zombie, or a bot nothing has happened to yet, disappears at once and silently;
+ * any other living bot dies as a disconnect (a kill-feed line) and is taken off
+ * the map on the next tick. Anyone watching a removed bot moves on to another
+ * participant. Dead zombies and bots are removed on their own the tick after
+ * they die, so this is only needed for unwanted living ones. Does nothing for
+ * real players.
  */
 export function removeAiPlayer(game: Game, player: Player): void {
     game.removeAiPlayer(player);
