@@ -15,6 +15,8 @@ import { Store, StoreKeys } from "./storage";
  */
 let token: string | undefined = readStored();
 let pending: Promise<void> | undefined;
+/** The API address of the last request, so that `ready` can ask again if needed. */
+let lastApiUrl: string | undefined;
 
 function isUsable(value: string | null | undefined): value is string {
     return typeof value === "string" && value.length > 0 && value.length <= PLAYER_TOKEN_MAX_LENGTH && isSafeAscii(value);
@@ -35,6 +37,7 @@ export const Identity = {
      */
     ensure(apiUrl: string): Promise<void> {
         if (token !== undefined || !apiUrl) return Promise.resolve();
+        lastApiUrl = apiUrl;
 
         return pending ??= (async() => {
             try {
@@ -54,5 +57,27 @@ export const Identity = {
                 pending = undefined;
             }
         })();
+    },
+
+    /**
+     * Waits for the token, but never longer than `timeoutMs`: resolves with the token,
+     * or with undefined when there is none by then. Anything that sends the token
+     * (the lobby, the first match, the session report) waits through this, so a first
+     * visit does not go out without one only because the request was still on its way.
+     * Starts a request with the last API address if none is running and none was held.
+     */
+    async ready(timeoutMs: number): Promise<string | undefined> {
+        if (token !== undefined) return token;
+
+        const request = pending ?? (lastApiUrl === undefined ? undefined : Identity.ensure(lastApiUrl));
+        if (request === undefined) return undefined;
+
+        let timer: ReturnType<typeof setTimeout> | undefined;
+        await Promise.race([
+            request,
+            new Promise<void>(resolve => { timer = setTimeout(resolve, Math.max(0, timeoutMs)); })
+        ]);
+        clearTimeout(timer);
+        return token;
     }
 };

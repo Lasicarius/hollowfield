@@ -2,6 +2,7 @@ import { type TeamMode } from "@common/constants";
 import type { ModeName } from "@common/definitions/modes";
 import { Platform, platformFromTag, type PlatformTag, type VersionInfo } from "@common/handshake";
 import { isMobile } from "pixi.js";
+import { Brand } from "@common/brand";
 
 /**
  * Where the client gets its endpoints from.
@@ -33,6 +34,12 @@ export interface RuntimeConfig {
     readonly webUrl?: string
     /** Where a native shell sends the player when the app itself has to be updated. */
     readonly updateUrl?: string
+    /**
+     * Invite address of the community server, shown as an icon on the menu. Wins over
+     * `Brand.links.discord`; the icon is hidden when both are empty. Only https
+     * addresses are used.
+     */
+    readonly discordUrl?: string
 }
 
 declare global {
@@ -65,6 +72,17 @@ function detectPlatform(): Platform {
 
 const platform = detectPlatform();
 
+/** An https address, or the empty string: anything else must never become a link on the page. */
+function httpsOrEmpty(value: unknown): string {
+    if (typeof value !== "string") return "";
+    const trimmed = value.trim();
+    try {
+        return new URL(trimmed).protocol === "https:" ? trimmed : "";
+    } catch {
+        return "";
+    }
+}
+
 export const ClientConfig = {
     apiUrl: stripSlash(runtime.apiUrl) || stripSlash(import.meta.env.VITE_API_URL as string | undefined) || (import.meta.env.DEV ? DEV_API_URL : ""),
 
@@ -78,7 +96,10 @@ export const ClientConfig = {
 
     webUrl: stripSlash(runtime.webUrl) || stripSlash(import.meta.env.VITE_WEB_URL as string | undefined),
 
-    updateUrl: runtime.updateUrl ?? ""
+    updateUrl: runtime.updateUrl ?? "",
+
+    /** Community invite address: run-time config first, then the brand default; empty hides the icon. */
+    discordUrl: httpsOrEmpty(runtime.discordUrl) || httpsOrEmpty(Brand.links.discord)
 } as const;
 
 /** A region as listed by the API. */
@@ -111,6 +132,12 @@ export interface ServerInfo extends VersionInfo {
     readonly mode: ModeName
     readonly nextMode?: ModeName
     readonly modeSwitchTime?: number
+
+    /** Present when this server runs party lobbies ("Play with friends"). */
+    readonly parties?: {
+        /** Most players in one party */
+        readonly maxSize: number
+    }
 }
 
 /** Response of `GET /api/getGame`. */
