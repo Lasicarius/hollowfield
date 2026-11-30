@@ -100,6 +100,8 @@ async function main(): Promise<void> {
     // Log lines are counted, not shown
     let analyticsLogLines = 0;
     const realLog = console.log.bind(console);
+    // Warnings go to standard error
+    const realError = console.error.bind(console);
     const quietLog = (...args: unknown[]): void => {
         if (args.some(arg => typeof arg === "string" && arg.includes("Analytics"))) analyticsLogLines++;
         else realLog(...args);
@@ -275,7 +277,7 @@ async function main(): Promise<void> {
 
     realLog("\nAnalytics: four UTC days built by hand");
     const dbPath = join(dir, "data", "analytics.db");
-    console.log = quietLog;
+    console.log = console.error = quietLog;
     Analytics.open(dbPath);
     recordStream();
     let threw = "";
@@ -293,6 +295,7 @@ async function main(): Promise<void> {
         threw = String(e);
     }
     console.log = realLog;
+    console.error = realError;
     check(`${malformed.length + 1} malformed events (every kind, and a bad time) are dropped without a throw`, threw === "", threw);
 
     const first = Analytics.stats(4);
@@ -373,9 +376,10 @@ async function main(): Promise<void> {
     Analytics.close();
     Analytics.open(dbPath);
     check("and after reopening the pruned database", JSON.stringify(Analytics.stats(4).perDay) === JSON.stringify(first.perDay));
-    console.log = quietLog;
+    console.log = console.error = quietLog;
     Analytics.record({ kind: "session_start", pid: A, platform: wd }, at("2026-11-26", "12:00:00"));
     console.log = realLog;
+    console.error = realError;
     check("an event older than the folded days is dropped, not added to a folded day",
         Analytics.stats(4).perDay.find(d => d.day === "2026-11-26")?.sessions === 4 && Analytics.stats(4).perDay.find(d => d.day === "2026-11-26")?.dropped === 1);
     Analytics.close();
@@ -404,7 +408,7 @@ async function main(): Promise<void> {
         const locker = new Database(queuedPath);
         locker.exec("BEGIN IMMEDIATE");
         locker.exec("INSERT INTO meta (key, value) VALUES ('lock-test', 1)");
-        console.log = quietLog;
+        console.log = console.error = quietLog;
         let slowest = 0;
         for (let i = 0; i < 3; i++) {
             const t = realNow();
@@ -416,6 +420,7 @@ async function main(): Promise<void> {
         const lockedStats = Analytics.stats(1);
         slowest = Math.max(slowest, realNow() - t);
         console.log = realLog;
+        console.error = realError;
         locker.exec("ROLLBACK");
         locker.close();
         check("while another connection holds the write lock, record, write and stats each return within 100 ms",
@@ -434,7 +439,7 @@ async function main(): Promise<void> {
     mkdirSync(join(dir, "blocked"));
     writeFileSync(join(dir, "blocked", "file"), "");
     analyticsLogLines = 0;
-    console.log = quietLog;
+    console.log = console.error = quietLog;
     let openThrew = "";
     try {
         Analytics.open(join(dir, "blocked", "file", "analytics.db"));
@@ -443,6 +448,7 @@ async function main(): Promise<void> {
         openThrew = String(e);
     }
     console.log = realLog;
+    console.error = realError;
     const memory = Analytics.stats(4);
     check("an unusable path degrades to memory with one log line, and events are still counted",
         openThrew === "" && analyticsLogLines === 1 && memory.inMemory && memory.totals.sessions === 11,

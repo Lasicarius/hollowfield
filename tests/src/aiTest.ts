@@ -1401,11 +1401,16 @@ async function child(): Promise<void> {
             const logged: string[] = [];
             const runLogged = (seconds: number): void => {
                 const log = console.log;
-                console.log = (...args: unknown[]) => {
+                const error = console.error;
+                // Errors go to standard error
+                console.log = console.error = (...args: unknown[]) => {
                     const text = args.map(String).join(" ");
                     if (text.includes("AI controller")) logged.push(text);
                 };
-                try { advance(seconds * 1000); } finally { console.log = log; }
+                try { advance(seconds * 1000); } finally {
+                    console.log = log;
+                    console.error = error;
+                }
             };
             runLogged(12);
             interface Decider { decide: (now: number) => void, player: PlayerT, nextDecision: number }
