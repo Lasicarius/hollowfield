@@ -431,7 +431,7 @@ function askToLeave(leave: "match" | "party"): Promise<boolean> {
     stay.id = "app-invite-stay";
     stay.textContent = translate("app_invite_stay");
     const join = document.createElement("button");
-    join.className = "btn btn-lg btn-darken btn-success";
+    join.className = "btn btn-lg btn-darken btn-primary";
     join.id = "app-invite-join";
     join.textContent = translate("app_invite_join");
     buttons.append(stay, join);

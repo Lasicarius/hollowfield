@@ -1094,6 +1094,7 @@ html.ios-app #app-about {
         position: static;
         display: flex;
         flex-wrap: wrap;
+        justify-content: flex-start;
         align-items: center;
         gap: 0 2px;
         width: auto;
