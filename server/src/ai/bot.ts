@@ -2,9 +2,11 @@ import { GasState, Layer, ObjectCategory, PlayerActions } from "@common/constant
 import { ArmorType } from "@common/definitions/items/armors";
 import { type GunDefinition } from "@common/definitions/items/guns";
 import { HealType, HealingItems, type HealingItemDefinition } from "@common/definitions/items/healingItems";
+import { Melees, type MeleeDefinition } from "@common/definitions/items/melees";
 import { type InputAction } from "@common/packets/inputPacket";
 import { InputActions } from "@common/constants";
-import { CircleHitbox } from "@common/utils/hitbox";
+import { getMeleeHitbox } from "@common/utils/gameHelpers";
+import { CircleHitbox, HitboxType, type Hitbox } from "@common/utils/hitbox";
 import { DefinitionType } from "@common/utils/objectDefinitions";
 import { randomFloat } from "@common/utils/random";
 import { Tuning } from "../data/tuning";
@@ -30,19 +32,30 @@ import { type Place } from "./placement";
        target, and no leading), and fire in short bursts when its gun has ammunition
        and the enemy is within `maxFiringRange` and the gun's range, stepping
        sideways now and then. With no usable gun it punches an unarmed enemy (or a
-       zombie) that is close, and otherwise backs away.
+       zombie) that is close (a participant only if this bot is a brawler, see
+       `brawlChance`, or that participant has just hit it), and backs away from one
+       holding a gun that is closer than `fleeRange` or has just hit it; anyone else
+       it leaves alone and goes on
+       with what follows (healing included). It does not notice a participant
+       inside a building it is not in unless closer than `sightIntoBuildings` (from
+       outside one sees the roof), or that participant has just hit it.
     3. Healing: below `healBelow` health with no enemy in sight, it uses its best
        healing item and stands still while it works.
     4. Loot: it walks to useful loot it can see within `lootRange` and picks it up,
-       and breaks open loot containers (not explosive ones) with its fists.
+       and breaks open loot containers (not explosive ones) with its fists, facing
+       the nearest point of the container and only once its fist reaches it.
     5. Exploring: it heads for a building it has not been in, goes inside and looks
        around, then moves on; passing the church it sometimes goes down into the
        bunker (`enterBunkerChance`) and comes back up.
     6. A goal it cannot reach, or one it makes no progress toward for `giveUpAfter`
        seconds, is dropped for another.
 
-    It opens doors with the interact action, uses its best gun, reloads an empty gun
-    when nobody is close, and switches to fists when it has no ammunition left.
+    It opens doors with the interact action (unless loot lies nearer, which the
+    action would pick up instead), uses its best gun, reloads an empty gun when
+    nobody is close, and switches to fists when it has no ammunition left. One
+    decision asks for at most one weapon: the first request wins. Something
+    breakable in its way (not explosive) is punched through with fists; one that
+    does not lose health for `hitGiveUp` seconds is left alone.
 */
 
 export const enum BotTask {
@@ -56,12 +69,61 @@ export const enum BotTask {
 }
 
 const DEG = Math.PI / 180;
+/** Directions tried, relative to straight away from the enemy, when that way is blocked. */
+const BACK_AWAY_TURNS: readonly number[] = [0.8, -0.8, 1.6, -1.6];
+const fistsDefinition = Melees.fromString("fists");
 const EMPTY_MOVE = { angle: undefined as number | undefined, attack: false, rotation: undefined as number | undefined, distance: undefined as number | undefined };
 
 /** A rough value of a gun: its tier first, then its damage per second. */
 function gunScore(def: GunDefinition): number {
     const dps = def.ballistics.damage * (def.bulletCount ?? 1) * 1000 / Math.max(def.fireDelay, 1);
     return (5 - def.tier) * 1000 + Math.min(dps, 999);
+}
+
+/** Writes into `out` the point of `hitbox` nearest to (x, y). */
+function nearestPointOn(hitbox: Hitbox, x: number, y: number, out: { x: number, y: number }): void {
+    switch (hitbox.type) {
+        case HitboxType.Circle: {
+            const dx = x - hitbox.position.x;
+            const dy = y - hitbox.position.y;
+            const d = Math.hypot(dx, dy);
+            if (d <= hitbox.radius) {
+                out.x = x;
+                out.y = y;
+            } else {
+                out.x = hitbox.position.x + dx / d * hitbox.radius;
+                out.y = hitbox.position.y + dy / d * hitbox.radius;
+            }
+            return;
+        }
+        case HitboxType.Rect:
+            out.x = Math.min(Math.max(x, hitbox.min.x), hitbox.max.x);
+            out.y = Math.min(Math.max(y, hitbox.min.y), hitbox.max.y);
+            return;
+        case HitboxType.Group: {
+            let best = Infinity;
+            let bx = x;
+            let by = y;
+            for (const part of hitbox.hitboxes) {
+                nearestPointOn(part, x, y, out);
+                const d = (out.x - x) ** 2 + (out.y - y) ** 2;
+                if (d < best) {
+                    best = d;
+                    bx = out.x;
+                    by = out.y;
+                }
+            }
+            out.x = bx;
+            out.y = by;
+            return;
+        }
+        default: {
+            // Polygons: their bounding box is close enough to aim a punch at
+            const { min, max } = hitbox.toRectangle();
+            out.x = Math.min(Math.max(x, min.x), max.x);
+            out.y = Math.min(Math.max(y, min.y), max.y);
+        }
+    }
 }
 
 /** Standard normal sample (Box-Muller), no allocation. */
@@ -80,8 +142,12 @@ export class BotAgent extends Agent {
     readonly reaction: number;
     /** This bot's aiming mistake relative to the tuned one. */
     readonly aimFactor: number;
+    /** Whether this bot, without a gun, starts fist fights with unarmed participants (`brawlChance`). */
+    readonly brawler: boolean;
 
     task = BotTask.None;
+    /** The obstacle the bot is punching at this decision (a loot container or something in its way); for tests. */
+    hitting?: Obstacle;
 
     // ---- fighting
     enemy?: Player;
@@ -125,14 +191,34 @@ export class BotAgent extends Agent {
     private _watchAt = 0;
     private _lastDoorAt = 0;
 
+    // ---- punching obstacles: the one being hit, and since when its health has not gone down
+    private _hitObject?: Obstacle;
+    private _hitHealth = 0;
+    private _hitSince = 0;
+    private _hitLast = 0;
+
+    /** The weapon slot asked for in this decision (-1: none yet); a later request in the same decision is ignored. */
+    private _requested = -1;
+    /** Where this bot is (a building or none) at this decision, for what it can see. */
+    private _here?: Place;
+    private _now = 0;
+
     private readonly _probe = new CircleHitbox(1);
     private readonly _move = { ...EMPTY_MOVE };
+    private readonly _from: MutablePoint = { x: 0, y: 0, layer: Layer.Ground };
+    private readonly _to: MutablePoint = { x: 0, y: 0, layer: Layer.Ground };
+    private readonly _near = { x: 0, y: 0 };
+    /** Stands in for the player in `getMeleeHitbox`, turned to where a punch would go. */
+    private readonly _stance = { position: { x: 0, y: 0 }, rotation: 0, sizeMod: 1 };
+    /** Whether a participant this bot has in sight counts as noticed (see `_noticed`); made once. */
+    private readonly _notice = (other: Player, distanceSq: number): boolean => this._noticed(other, distanceSq);
 
     constructor(brain: AiPlugin, player: Player) {
         super(brain, player);
         const B = Tuning.bots;
         this.reaction = randomFloat(B.reactionTime.min, B.reactionTime.max) * 1000;
         this.aimFactor = randomFloat(1 - B.aimErrorSpread, 1 + B.aimErrorSpread);
+        this.brawler = Math.random() < B.brawlChance;
     }
 
     /** Someone hurt this bot: it fights back for a while if it can see them. */
@@ -146,6 +232,9 @@ export class BotAgent extends Agent {
         const p = this.player;
         if (p.dead) return;
         const B = Tuning.bots;
+        this._requested = -1;
+        this.hitting = undefined;
+        this._now = now;
 
         const enemy = this._perceive(now);
         const reacted = enemy !== undefined && now - this._enemySince >= this.reaction;
@@ -154,6 +243,11 @@ export class BotAgent extends Agent {
         move.attack = false;
         move.rotation = undefined;
         move.distance = undefined;
+
+        // With a gun every enemy in sight is fought; without one only some are, and the
+        // bot otherwise carries on as if they were not there
+        const gun = this._bestGun();
+        const fightable = enemy !== undefined && (gun !== -1 || this._gunlessFights(enemy, now));
 
         const zone = this._zoneGoal();
         let step: FollowStep | undefined;
@@ -164,12 +258,14 @@ export class BotAgent extends Agent {
             step = this.step(now);
             if (step.unreachable) this._zonePoint = undefined;
             move.angle = step.angle;
-            if (reacted && enemy !== undefined) this._shoot(enemy, now, false);
-            else this._upkeep(false);
-        } else if (reacted && enemy !== undefined) {
+            if (!this._hitBlocker(step, now)) {
+                const shooting = reacted && fightable && enemy !== undefined && this._shoot(enemy, now, false, gun);
+                if (!shooting) this._upkeep(false, gun);
+            }
+        } else if (reacted && fightable && enemy !== undefined) {
             this._setTask(BotTask.Fight);
-            step = this._fight(enemy, now);
-        } else if (p.health < B.healBelow && enemy === undefined && this._heal()) {
+            step = this._fight(enemy, now, gun);
+        } else if (p.health < B.healBelow && !fightable && this._heal()) {
             this._setTask(BotTask.Heal);
         } else {
             if (now >= this._nextScan) {
@@ -186,24 +282,80 @@ export class BotAgent extends Agent {
                 this._setTask(BotTask.Explore);
                 step = this._explore(now);
             }
-            if (this.task !== BotTask.Break) this._upkeep(true);
+            // Something breakable in the way is settled first, so the weapon asked for is fists
+            if (!this._hitBlocker(step, now) && this.task !== BotTask.Break) this._upkeep(true, gun);
         }
 
-        if (step !== undefined) {
-            if (step.doorInReach && step.door !== undefined && now - this._lastDoorAt > 800 && !move.attack) {
-                this._lastDoorAt = now;
-                this.actions.push(Actions.interact);
-                this.follower.replan();
-            } else if (step.blockerInReach && step.blocker !== undefined && this.task !== BotTask.Fight) {
-                // Something breakable in the way: punch through it
-                this._equip(2);
-                move.attack = true;
-                move.rotation = Math.atan2(step.blocker.position.y - p.position.y, step.blocker.position.x - p.position.x);
-            }
+        if (
+            step?.doorInReach && step.door !== undefined && now - this._lastDoorAt > 800 && !move.attack
+            // The interact action takes the nearest thing it can: with loot nearer than the
+            // door it would pick that up instead of opening the door
+            && !this._lootNearerThan(step.door.position.x, step.door.position.y)
+        ) {
+            this._lastDoorAt = now;
+            this.actions.push(Actions.interact);
+            this.follower.replan();
         }
 
         this._watchProgress(now);
         this.send(move.angle, move.attack, move.rotation, move.distance);
+    }
+
+    /**
+     * Whether a bot with no gun that can fire takes on this enemy: it punches a zombie that is
+     * close, and an unarmed participant that is close if it is a brawler or that participant has
+     * just hit it; it backs away from one holding a gun that is close or has just hit it. Anyone
+     * else it leaves alone.
+     */
+    private _gunlessFights(enemy: Player, now: number): boolean {
+        const p = this.player;
+        const B = Tuning.bots;
+        const d2 = (enemy.position.x - p.position.x) ** 2 + (enemy.position.y - p.position.y) ** 2;
+        const close = d2 < B.fistRange * B.fistRange;
+        const hitMe = enemy === this._attacker && now <= this._attackerUntil;
+        if (enemy.isZombie) return close || hitMe;
+        if (!enemy.activeItem.isGun) return close && (this.brawler || hitMe);
+        return hitMe || d2 < B.fleeRange * B.fleeRange;
+    }
+
+    /**
+     * Punches a breakable obstacle the follower reports in reach (not an explosive one, and not
+     * one that has stopped losing health), facing its nearest point. Returns whether it did.
+     */
+    private _hitBlocker(step: FollowStep | undefined, now: number): boolean {
+        if (step === undefined || !step.blockerInReach || step.blocker === undefined) return false;
+        // A door in reach is opened first
+        if (step.doorInReach && step.door !== undefined) return false;
+        const o = step.blocker;
+        if (o.dead || o.definition.explosion !== undefined || this._ignored(o, now)) return false;
+        if (!this._stillHurting(o, now)) {
+            this._forget(o, now, 10);
+            return false;
+        }
+        const p = this.player;
+        const near = this._near;
+        nearestPointOn(o.hitbox, p.position.x, p.position.y, near);
+        this._equip(2);
+        // Keep walking into it (the follower's direction) while punching
+        this._move.rotation = Math.atan2(near.y - p.position.y, near.x - p.position.x);
+        this._move.attack = p.inventory.activeWeaponIndex === 2;
+        this.hitting = o;
+        return true;
+    }
+
+    /**
+     * Whether punching `o` is still worth it: false once its health has not gone down for
+     * `hitGiveUp` seconds of punching.
+     */
+    private _stillHurting(o: Obstacle, now: number): boolean {
+        // A new target, a hit that landed, or punching again after a while: count from now
+        if (o !== this._hitObject || o.health < this._hitHealth || now - this._hitLast > 1000) {
+            this._hitObject = o;
+            this._hitHealth = o.health;
+            this._hitSince = now;
+        }
+        this._hitLast = now;
+        return now - this._hitSince < Tuning.bots.hitGiveUp * 1000;
     }
 
     private _setTask(task: BotTask): void {
@@ -223,7 +375,8 @@ export class BotAgent extends Agent {
         const px = p.position.x;
         const py = p.position.y;
 
-        let best = brain.nearestVisibleParticipant(p, B.sightRange, this.enemy?.isZombie ? undefined : this.enemy, 0.7);
+        this._here = brain.places.placeAt(px, py, p.layer);
+        let best = brain.nearestVisibleParticipant(p, B.sightRange, this.enemy?.isZombie ? undefined : this.enemy, 0.7, this._notice);
         let bestD = best === undefined ? Infinity : (best.position.x - px) ** 2 + (best.position.y - py) ** 2;
 
         // Zombies only when they get close
@@ -265,6 +418,19 @@ export class BotAgent extends Agent {
             }
         }
         return best;
+    }
+
+    /**
+     * Whether a participant in its line of sight counts as seen: from outside a roofed building
+     * one sees the roof, so someone inside a building the bot is not in is noticed only up
+     * close, unless they have just hit the bot.
+     */
+    private _noticed(other: Player, distanceSq: number): boolean {
+        const B = Tuning.bots;
+        if (distanceSq < B.sightIntoBuildings * B.sightIntoBuildings) return true;
+        if (other === this._attacker && this._now <= this._attackerUntil) return true;
+        const there = this.brain.places.placeAt(other.position.x, other.position.y, other.layer);
+        return there === undefined || there === this._here;
     }
 
     // ------------------------------------------------------------------ the zone
@@ -325,16 +491,30 @@ export class BotAgent extends Agent {
         return best;
     }
 
-    private _equip(slot: number): void {
+    /** Whether the gun in a slot can fire, now or after a reload. */
+    private _canFire(slot: number): boolean {
         const inv = this.player.inventory;
-        if (inv.activeWeaponIndex === slot || inv.weapons[slot] === undefined) return;
-        this.actions.push(Actions.equip[slot]);
+        const item = inv.weapons[slot];
+        if (item === undefined || !item.isGun) return false;
+        const gun = item as GunItem;
+        return gun.ammo > 0 || inv.items.getItem(gun.definition.ammoType) > 0;
     }
 
-    /** Outside a fight: hold the best gun, reload an empty one. */
-    private _upkeep(allowReload: boolean): void {
+    /**
+     * Asks for the weapon in `slot`. The first request of a decision wins: two different
+     * requests in one decision would both be sent, each switch restarting the switch delay.
+     */
+    private _equip(slot: number): void {
+        if (this._requested !== -1) return;
+        const inv = this.player.inventory;
+        if (inv.weapons[slot] === undefined) return;
+        this._requested = slot;
+        if (inv.activeWeaponIndex !== slot) this.actions.push(Actions.equip[slot]);
+    }
+
+    /** Outside a fight: hold the best gun (`slot`, from `_bestGun`), reload an empty one. */
+    private _upkeep(allowReload: boolean, slot: number): void {
         const p = this.player;
-        const slot = this._bestGun();
         if (slot === -1) {
             this._equip(2);
             return;
@@ -379,9 +559,8 @@ export class BotAgent extends Agent {
      * so the caller decides what to do instead. `inFight` allows reloading behind cover-less
      * retreat; on the way into the zone the bot only shoots.
      */
-    private _shoot(enemy: Player, now: number, inFight: boolean): boolean {
+    private _shoot(enemy: Player, now: number, inFight: boolean, slot: number): boolean {
         const p = this.player;
-        const slot = this._bestGun();
         if (slot === -1) return false;
         this._equip(slot);
         const gun = p.inventory.weapons[slot] as GunItem;
@@ -396,7 +575,8 @@ export class BotAgent extends Agent {
         return true;
     }
 
-    private _fight(enemy: Player, now: number): FollowStep | undefined {
+    /** Fights `enemy` with the gun in `slot` (from `_bestGun`), or without one when it is -1. */
+    private _fight(enemy: Player, now: number, slot: number): FollowStep | undefined {
         const p = this.player;
         const B = Tuning.bots;
         const move = this._move;
@@ -404,7 +584,6 @@ export class BotAgent extends Agent {
         const dy = enemy.position.y - p.position.y;
         const d = Math.hypot(dx, dy);
         const toward = Math.atan2(dy, dx);
-        const slot = this._bestGun();
 
         if (slot !== -1) {
             const gun = p.inventory.weapons[slot] as GunItem;
@@ -417,7 +596,7 @@ export class BotAgent extends Agent {
                 move.angle = this._strafeAngle(toward, now);
                 return undefined;
             }
-            if (this._shoot(enemy, now, true)) {
+            if (this._shoot(enemy, now, true, slot)) {
                 // In range: stand still to shoot (moving spreads the shots and spoils the aim),
                 // step sideways now and then between bursts; keep zombies at arm's length
                 move.angle = enemy.isZombie && d < 7
@@ -433,7 +612,8 @@ export class BotAgent extends Agent {
             return step;
         }
 
-        // No gun that can fire: fists, but only against a close, unarmed enemy
+        // No gun that can fire (and an enemy worth the trouble, see `_gunlessFights`): fists
+        // against a close, unarmed one, otherwise back away
         this._equip(2);
         const unarmed = enemy.isZombie || !enemy.activeItem.isGun;
         if (unarmed && d < B.fistRange) {
@@ -465,11 +645,15 @@ export class BotAgent extends Agent {
     /** Whether a body can walk `distance` units in a straight line that way. */
     private _clear(angle: number, distance: number): boolean {
         const p = this.player;
-        const nav = this.brain.navigation;
-        return nav.canWalkStraight(
-            { x: p.position.x, y: p.position.y, layer: p.layer },
-            { x: p.position.x + Math.cos(angle) * distance, y: p.position.y + Math.sin(angle) * distance, layer: p.layer }
-        );
+        const from = this._from;
+        const to = this._to;
+        from.x = p.position.x;
+        from.y = p.position.y;
+        from.layer = p.layer;
+        to.x = p.position.x + Math.cos(angle) * distance;
+        to.y = p.position.y + Math.sin(angle) * distance;
+        to.layer = p.layer;
+        return this.brain.navigation.canWalkStraight(from, to);
     }
 
     private _backAway(enemy: Player, now: number): FollowStep | undefined {
@@ -480,7 +664,7 @@ export class BotAgent extends Agent {
             return undefined;
         }
         // Cornered: go anywhere that is not toward the enemy
-        for (const turn of [0.8, -0.8, 1.6, -1.6]) {
+        for (const turn of BACK_AWAY_TURNS) {
             if (this._clear(away + turn, 4)) {
                 this._move.angle = away + turn;
                 return undefined;
@@ -537,6 +721,14 @@ export class BotAgent extends Agent {
         const def = loot.definition;
         switch (def.defType) {
             case DefinitionType.Gun: {
+                if (inv.weapons[0] !== undefined && inv.weapons[1] !== undefined && !this._canFire(0) && !this._canFire(1)) {
+                    // Both slots hold guns it cannot fire: another gun is worth a try, most of all
+                    // one it has ammunition for; not one it has just dropped, or it would swap
+                    // back and forth. (The bot is on fists then, so the engine does not offer the
+                    // swap until it holds the gun to drop; see `_goLoot`.)
+                    if (def === inv.weapons[0].definition || def === inv.weapons[1].definition || this._ignored(def, this._now)) return 0;
+                    return inv.items.getItem(def.ammoType) > 0 ? 3 : 2;
+                }
                 if (loot.canInteract(p) !== true) return 0;
                 if (inv.weapons[0] === undefined || inv.weapons[1] === undefined) return 3;
                 const worst = Math.min(
@@ -584,7 +776,9 @@ export class BotAgent extends Agent {
         // Nearest wanted and visible loot; a few line of sight checks at most
         let best: Loot | undefined;
         let floor = -1;
-        for (let tries = 0; tries < 4; tries++) {
+        const from = this._from;
+        const to = this._to;
+        for (let tries = 0; tries < Tuning.ai.sightChecks; tries++) {
             let next: Loot | undefined;
             let nextD = range2;
             for (const loot of brain.game.grid.pool.getCategory(ObjectCategory.Loot)) {
@@ -596,7 +790,13 @@ export class BotAgent extends Agent {
                 nextD = d;
             }
             if (next === undefined) break;
-            if (nextD < 9 || brain.navigation.hasLineOfSight({ x: px, y: py, layer: p.layer }, { x: next.position.x, y: next.position.y, layer: next.layer })) {
+            from.x = px;
+            from.y = py;
+            from.layer = p.layer;
+            to.x = next.position.x;
+            to.y = next.position.y;
+            to.layer = next.layer;
+            if (nextD < 9 || brain.navigation.hasLineOfSight(from, to)) {
                 best = next;
                 break;
             }
@@ -649,10 +849,19 @@ export class BotAgent extends Agent {
             if (def.defType === DefinitionType.Gun) {
                 const inv = p.inventory;
                 if (inv.weapons[0] !== undefined && inv.weapons[1] !== undefined) {
-                    // Swap out the worse gun
-                    const s0 = gunScore((inv.weapons[0] as GunItem).definition);
-                    const s1 = gunScore((inv.weapons[1] as GunItem).definition);
-                    this._equip(s0 <= s1 ? 0 : 1);
+                    // The action takes the nearest loot within reach, not this one: get closer
+                    // first, or the gun given up would be swapped for something else
+                    if (this._lootTaken() !== loot) {
+                        this._move.angle = Math.atan2(loot.position.y - p.position.y, loot.position.x - p.position.x);
+                        return undefined;
+                    }
+                    // Swap out the worse gun (the one held is the one dropped)
+                    const s0 = gunScore((inv.weapons[0] as GunItem).definition) + (this._canFire(0) ? 10000 : 0);
+                    const s1 = gunScore((inv.weapons[1] as GunItem).definition) + (this._canFire(1) ? 10000 : 0);
+                    const drop = s0 <= s1 ? 0 : 1;
+                    // Not wanted back for a while
+                    this._forget((inv.weapons[drop] as GunItem).definition, now, 60);
+                    this._equip(drop);
                 }
             }
             this.actions.push(Actions.loot);
@@ -666,6 +875,68 @@ export class BotAgent extends Agent {
         }
         this._move.angle = step.angle;
         return step;
+    }
+
+    /**
+     * The loot the loot action would take now: of the loot touching the engine's pick-up circle,
+     * the nearest one the bot can take, else the nearest at all (see `Player`, `InputActions.Loot`).
+     */
+    private _lootTaken(): Loot | undefined {
+        const p = this.player;
+        const probe = this._probe;
+        probe.radius = 3 * p.sizeMod;
+        probe.position.x = p.position.x;
+        probe.position.y = p.position.y;
+        const reach2 = (probe.radius + 6) ** 2;
+        let take: Loot | undefined;
+        let takeD = Infinity;
+        let other: Loot | undefined;
+        let otherD = Infinity;
+        for (const loot of this.brain.game.grid.pool.getCategory(ObjectCategory.Loot)) {
+            if (loot.dead || loot.layer !== p.layer) continue;
+            const d = (loot.position.x - p.position.x) ** 2 + (loot.position.y - p.position.y) ** 2;
+            if (d > reach2 || !loot.hitbox.collidesWith(probe)) continue;
+            if (loot.canInteract(p) === true) {
+                if (d < takeD) { take = loot; takeD = d; }
+            } else if (d < otherD) {
+                other = loot;
+                otherD = d;
+            }
+        }
+        return take ?? other;
+    }
+
+    /**
+     * Whether loot the bot can take lies within the interact action's reach and nearer than the
+     * point (x, y): the action would then pick it up instead of using what is at (x, y).
+     */
+    private _lootNearerThan(x: number, y: number): boolean {
+        const p = this.player;
+        const probe = this._probe;
+        probe.radius = 3 * p.sizeMod;
+        probe.position.x = p.position.x;
+        probe.position.y = p.position.y;
+        const limit = (x - p.position.x) ** 2 + (y - p.position.y) ** 2;
+        for (const loot of this.brain.game.grid.pool.getCategory(ObjectCategory.Loot)) {
+            if (loot.dead || loot.layer !== p.layer) continue;
+            const d = (loot.position.x - p.position.x) ** 2 + (loot.position.y - p.position.y) ** 2;
+            if (d >= limit || !loot.hitbox.collidesWith(probe)) continue;
+            if (loot.canInteract(p) === true) return true;
+        }
+        return false;
+    }
+
+    /** Whether a punch turned to `rotation` would reach `o` (the hitbox the engine uses for a swing). */
+    private _fistReaches(o: Obstacle, rotation: number): boolean {
+        const p = this.player;
+        const melee = p.inventory.weapons[2]?.definition;
+        const def = melee?.defType === DefinitionType.Melee ? melee as MeleeDefinition : fistsDefinition;
+        const stance = this._stance;
+        stance.position.x = p.position.x;
+        stance.position.y = p.position.y;
+        stance.rotation = rotation;
+        stance.sizeMod = p.sizeMod;
+        return o.hitbox.collidesWith(getMeleeHitbox(stance as unknown as Player, def));
     }
 
     private _goBreak(now: number): FollowStep | undefined {
@@ -685,24 +956,31 @@ export class BotAgent extends Agent {
             this._container = undefined;
             return undefined;
         }
-        const probe = this._probe;
-        probe.radius = p.hitbox.radius + 2;
-        probe.position.x = p.position.x;
-        probe.position.y = p.position.y;
-        if (o.hitbox.collidesWith(probe)) {
+        // Face the nearest point of it, and punch only once the fist reaches it from here
+        const near = this._near;
+        nearestPointOn(o.hitbox, p.position.x, p.position.y, near);
+        const face = Math.atan2(near.y - p.position.y, near.x - p.position.x);
+        if (this._fistReaches(o, face)) {
+            if (!this._stillHurting(o, now)) {
+                // Punching it does nothing (something else takes the blows): leave it
+                this._forget(o, now, 60);
+                this._container = undefined;
+                return undefined;
+            }
             this._equip(2);
-            this._move.rotation = Math.atan2(o.position.y - p.position.y, o.position.x - p.position.x);
+            this._move.rotation = face;
             this._move.attack = p.inventory.activeWeaponIndex === 2;
+            this.hitting = o;
             return undefined;
         }
         this.setGoal(o.position.x, o.position.y, o.layer, 1);
         const step = this.step(now);
-        if (step.unreachable || step.arrived) {
-            // Arrived but not within reach: it cannot be got at from here
+        if (step.unreachable) {
             this._forget(o, now, 60);
             this._container = undefined;
         }
-        this._move.angle = step.angle;
+        // Where the path ends short of reach, keep walking straight at it
+        this._move.angle = step.arrived ? face : step.angle;
         return step;
     }
 

@@ -123,8 +123,28 @@ export const DefaultTuning = {
         strafeChance: 0.6,
         /** Zombies closer than this many units are fought; farther ones are left alone (shots draw more). */
         zombieRange: 14,
-        /** A bot without a usable gun fights with its fists only an unarmed enemy (or a zombie) closer than this; otherwise it backs off. */
+        /** A bot without a usable gun fights with its fists only an unarmed enemy (or a zombie) closer than this (see `fleeRange` for the others). */
         fistRange: 8,
+        /**
+         * A bot without a usable gun backs away from an enemy holding a gun only when it is closer
+         * than this many units (or hit it within `hitMemory`); a farther one it ignores and goes on
+         * healing, looting and exploring.
+         */
+        fleeRange: 30,
+        /**
+         * Share of bots that, without a usable gun, start fist fights with unarmed participants
+         * closer than `fistRange` (drawn once per bot). The others punch a participant only after
+         * being hit by them; every bot punches a zombie that gets that close.
+         */
+        brawlChance: 0.25,
+        /**
+         * A bot outside a roofed building notices a participant inside it only when closer than this
+         * many units (a person outside sees the roof, not the room), unless that participant hit it
+         * within `hitMemory`.
+         */
+        sightIntoBuildings: 10,
+        /** Seconds a bot keeps punching a loot container or an obstacle in its way whose health does not go down before it gives up on it. */
+        hitGiveUp: 2,
         /** A bot reloads an empty gun when no enemy is closer than this many units; otherwise it backs off first. */
         reloadSafeDistance: 15,
         /** Seconds after being hit during which a bot fights back at whoever hit it, if it can see them. */
