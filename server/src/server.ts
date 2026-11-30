@@ -1,16 +1,19 @@
 import Cluster from "node:cluster";
+import { createHash, timingSafeEqual } from "node:crypto";
 import { URLSearchParams } from "node:url";
 import { Brand } from "@common/brand";
 import { GameConstants } from "@common/constants";
 import { Badges } from "@common/definitions/badges";
-import { checkVersion, platformFromTag } from "@common/handshake";
+import { BUILD_ID_MAX_LENGTH, checkVersion, isSafeAscii, PLAYER_TOKEN_MAX_LENGTH, platformFromTag } from "@common/handshake";
 import { Skins } from "@common/definitions/items/skins";
 import { PunishmentMessage } from "@common/typings";
 import os from "os";
 import { version } from "../../package.json";
+import { Analytics, type AnalyticsEvent } from "./analytics";
 import { GameManager } from "./gameManager";
-import { callPartyHook, CustomTeam, CustomTeamPlayer, CustomTeamPlayerContainer, type LobbyRequest } from "./team";
+import { callPartyHook, CustomTeam, CustomTeamPlayer, CustomTeamPlayerContainer, type LobbyRequest, PartyHooks } from "./team";
 import { Config, Parties } from "./utils/config";
+import { logRetentionDays } from "./utils/datedLog";
 import { cleanUsername } from "./utils/misc";
 import { TuningOverrides, TuningProblems } from "./data/tuning";
 import * as Net from "./utils/net";
@@ -63,6 +66,125 @@ function refuseLobby(status: number, reason: string): Response {
     return new Response(reason, { status, headers: { "Content-Type": "text/plain; charset=utf-8" } });
 }
 
+// ------------------------------------------------------------------ analytics
+
+/**
+ * The analytics database, from `ANALYTICS_DB`. Unset means analytics are off:
+ * nothing is recorded anywhere, not even in memory.
+ */
+const analyticsPath = process.env.ANALYTICS_DB?.trim() || undefined;
+
+/** Records an analytics event when analytics are on (never throws). */
+function recordEvent(event: AnalyticsEvent, at?: number): void {
+    if (analyticsPath === undefined) return;
+    Analytics.record(event, at);
+}
+
+/** Largest body accepted by `POST /api/session`, in bytes; a real one is under 150 */
+const sessionMaxBody = 1024;
+
+/**
+ * Reads a request body of at most `max` bytes. Undefined when it is larger, or
+ * when it cannot be read; reading stops as soon as it is too large.
+ */
+async function readSmallBody(req: Request, max: number): Promise<string | undefined> {
+    if (Number(req.headers.get("content-length") ?? 0) > max) return undefined;
+    if (!req.body) return "";
+    const reader = req.body.getReader();
+    const chunks: Uint8Array[] = [];
+    let size = 0;
+    try {
+        while (true) {
+            const { done, value } = await reader.read();
+            if (done) break;
+            size += value.byteLength;
+            if (size > max) {
+                reader.cancel().catch(() => { /* the client went away */ });
+                return undefined;
+            }
+            chunks.push(value);
+        }
+    } catch {
+        return undefined;
+    }
+    return Buffer.concat(chunks).toString("utf8");
+}
+
+/**
+ * Checks the body of `POST /api/session`: `{ token?, platform, build?, invited? }`.
+ * Returns the event to record, or the reason it was refused. A missing, forged
+ * or malformed token is no reason to refuse: the session simply has no id.
+ */
+function sessionEvent(text: string): AnalyticsEvent | string {
+    let body: unknown;
+    try {
+        body = JSON.parse(text);
+    } catch {
+        return "not_json";
+    }
+    if (typeof body !== "object" || body === null || Array.isArray(body)) return "not_an_object";
+    const { token, platform, build, invited } = body as Record<string, unknown>;
+
+    if (token !== undefined && token !== null && typeof token !== "string") return "bad_token";
+    if (typeof platform !== "string" || platformFromTag(platform) === undefined) return "bad_platform";
+    if (
+        build !== undefined && build !== null
+        && (typeof build !== "string" || build.length > BUILD_ID_MAX_LENGTH || !isSafeAscii(build))
+    ) return "bad_build";
+    if (invited !== undefined && invited !== null && typeof invited !== "boolean") return "bad_invited";
+
+    const pid = typeof token === "string" && token.length <= PLAYER_TOKEN_MAX_LENGTH
+        ? Net.verifyPlayerToken(token)
+        : undefined;
+    return {
+        kind: "session_start",
+        pid,
+        platform,
+        build: typeof build === "string" && build !== "" ? build : undefined,
+        invited: typeof invited === "boolean" ? invited : undefined
+    };
+}
+
+/** The stats page's password, from `STATS_SECRET`. Unset means the page does not exist. */
+const statsSecret = process.env.STATS_SECRET?.trim() ? process.env.STATS_SECRET : undefined;
+
+/** Days the stats page covers when not asked, and the most it covers */
+const statsDefaultDays = 14;
+const statsMaxDays = 90;
+
+/** Headers of every stats answer: never cached, never indexed, nothing external allowed */
+const statsHeaders: Readonly<Record<string, string>> = {
+    "Cache-Control": "no-store",
+    "X-Robots-Tag": "noindex, nofollow, noarchive",
+    "Referrer-Policy": "no-referrer",
+    "X-Content-Type-Options": "nosniff",
+    "X-Frame-Options": "DENY",
+    "Content-Security-Policy": "default-src 'none'; style-src 'unsafe-inline'; base-uri 'none'; form-action 'none'; frame-ancestors 'none'"
+};
+
+const sha256 = (text: string): Buffer => createHash("sha256").update(text, "utf8").digest();
+
+/**
+ * Whether a request carries HTTP Basic credentials whose password is the stats
+ * secret (any user name). Both sides are hashed first, so the comparison takes
+ * the same time whatever the length or content of the guess.
+ */
+function statsAuthorized(req: Request, secret: string): boolean {
+    const match = /^Basic\s+([A-Za-z0-9+/=]+)\s*$/i.exec(req.headers.get("authorization") ?? "");
+    const decoded = match ? Buffer.from(match[1], "base64").toString("utf8") : "";
+    const colon = decoded.indexOf(":");
+    const given = colon < 0 ? "" : decoded.slice(colon + 1);
+    const same = timingSafeEqual(sha256(given), sha256(secret));
+    return same && colon >= 0;
+}
+
+/** `?days=`: a whole number of days from 1 to 90; anything else means the default */
+function statsDays(raw: string | null): number {
+    const days = raw === null || raw.trim() === "" ? NaN : Number(raw);
+    if (!Number.isFinite(days)) return statsDefaultDays;
+    return Math.min(statsMaxDays, Math.max(1, Math.trunc(days)));
+}
+
 declare global {
     var initialSetupComplete: boolean | undefined
 }
@@ -113,6 +235,8 @@ if (Cluster.isPrimary && require.main === module) {
             for (const game of gameManager.games) {
                 game?.worker.kill();
             }
+            // Writes the events still queued, then closes the database
+            Analytics.close();
             process.exit();
         };
         process.on("exit", exit);
@@ -143,8 +267,57 @@ if (Cluster.isPrimary && require.main === module) {
 
             gameManager.updateMapScaleRange();
         }, 60000);
+
+        if (analyticsPath !== undefined) {
+            // Events and ids older than the retention period go, at start and once a day
+            setInterval(() => Analytics.prune(logRetentionDays()), 86_400_000).unref?.();
+        }
     }
     globalThis.initialSetupComplete = true;
+
+    if (analyticsPath !== undefined) {
+        Analytics.open(analyticsPath);
+        Analytics.prune(logRetentionDays());
+
+        // Game processes report when a real player starts and ends a match
+        gameManager.onEvent = (event, at) => recordEvent(event, at);
+        // Party lobbies: a new lobby is an invite created, a member arriving by
+        // its code an invite joined. The lobby code itself is never recorded.
+        PartyHooks.created = playerId => recordEvent({ kind: "invite_created", pid: playerId });
+        PartyHooks.joined = playerId => recordEvent({ kind: "invite_joined", pid: playerId });
+    }
+
+    // Page loads one address may report per minute, and failed stats logins
+    const sessionsStarted = new RateLimiter(30, 60000);
+    const statsFailures = new RateLimiter(10, 60000);
+
+    /** `GET /api/stats` (HTML) and `/api/stats.json`: the analytics report, behind the stats secret */
+    const statsRoute = (json: boolean) => (req: Bun.BunRequest, server: Parameters<typeof getIP>[1]): Response => {
+        const plain = (status: number, text: string, extra: Record<string, string> = {}): Response =>
+            new Response(text, { status, headers: { ...statsHeaders, "Content-Type": "text/plain; charset=utf-8", ...extra } });
+
+        try {
+            if (statsSecret === undefined) return plain(404, "Not found");
+            if (req.method !== "GET" && req.method !== "HEAD") return plain(405, "Method not allowed", { Allow: "GET, HEAD" });
+
+            const ip = getIP(req, server);
+            if (statsFailures.isLimited(ip)) return plain(429, "Too many failed attempts; try again in a minute");
+            if (!statsAuthorized(req, statsSecret)) {
+                statsFailures.increment(ip);
+                return plain(401, "Authentication required", { "WWW-Authenticate": 'Basic realm="stats", charset="UTF-8"' });
+            }
+
+            const report = Analytics.stats(statsDays(getSearchParams(req).get("days")));
+            return json
+                ? Response.json(report, { headers: statsHeaders })
+                : new Response(Analytics.renderStatsPage(report), {
+                    headers: { ...statsHeaders, "Content-Type": "text/html; charset=utf-8" }
+                });
+        } catch (e) {
+            serverError("The stats page failed:", e);
+            return plain(500, "Internal error");
+        }
+    };
 
     customTeams = new Map<string, CustomTeam>();
     const lobbies = customTeams;
@@ -274,6 +447,31 @@ if (Cluster.isPrimary && require.main === module) {
 
                 return { success: true, playerToken: Net.issuePlayerToken() };
             }),
+            "/api/session": api(async(req, res) => {
+                if (req.method !== "POST") {
+                    return Response.json({ success: false, reason: "method_not_allowed" }, { status: 405 });
+                }
+
+                const ip = getIP(req, res);
+                if (sessionsStarted.isLimited(ip)) {
+                    return Response.json({ success: false, reason: "rate_limited" }, { status: 429 });
+                }
+                sessionsStarted.increment(ip);
+
+                const text = await readSmallBody(req, sessionMaxBody);
+                if (text === undefined) {
+                    return Response.json({ success: false, reason: "too_large" }, { status: 413 });
+                }
+                const event = sessionEvent(text);
+                if (typeof event === "string") {
+                    return Response.json({ success: false, reason: event }, { status: 400 });
+                }
+
+                recordEvent(event);
+                return { success: true };
+            }),
+            "/api/stats": statsRoute(false),
+            "/api/stats.json": statsRoute(true),
             "/team": async(req, res) => {
                 if (!Net.isOriginAllowed(req.headers.get("origin"))) {
                     return refuseLobby(403, "Origin not allowed");
@@ -419,6 +617,12 @@ if (Cluster.isPrimary && require.main === module) {
                 : `Expected client build: ${clientBuildId} (${enforceClientBuild ? "enforced" : "reported only"})`
         );
     }
+    serverLog(
+        analyticsPath === undefined
+            ? "Analytics: off (ANALYTICS_DB is not set)"
+            : `Analytics: recording to ${analyticsPath}, kept ${logRetentionDays()} days`
+    );
+    serverLog(`Stats page: ${statsSecret === undefined ? "off (STATS_SECRET is not set)" : "on, at /api/stats"}`);
     if (TuningOverrides.length) serverLog(`Tuning overrides: ${TuningOverrides.join(", ")}`);
     for (const problem of TuningProblems) serverWarn(`Tuning override ignored (${problem})`);
     serverLog("Press Ctrl+C to exit.");
