@@ -894,7 +894,12 @@
         width: 100%;
         gap: 10px;
 
+        // As wide as the dialog: sized by its content, the row made a lone card's
+        // half-width share (portrait phones) about 38px
         #create-team-players {
+            width: 100%;
+            margin-left: 0;
+            margin-right: 0;
             flex-wrap: wrap;
             justify-content: center;
 
