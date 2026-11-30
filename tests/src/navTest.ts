@@ -512,7 +512,14 @@ function testSite(game: GameClass, nav: NavigationClass, site: Site): SiteReport
         }
     }
 
-    const out = walk(game, player, follower, start, 60);
+    let out = walk(game, player, follower, start, 60);
+    if (!out.ok && broke > 0) {
+        // A walker that broke through furniture to reach a corner may break its way back out
+        follower.options = { breaking: true };
+        const again = walk(game, player, follower, start, 60, true);
+        follower.options = {};
+        out = { ...again, seconds: out.seconds + again.seconds, doors: out.doors + again.doors };
+    }
     seconds += out.seconds;
     doors += out.doors;
     if (!out.ok) failures.push(`coming out: ${out.reason}`);
