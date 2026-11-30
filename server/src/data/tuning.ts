@@ -110,13 +110,13 @@ export const DefaultTuning = {
         /** How far a bot notices enemies and loot. */
         sightRange: 50,
         /** Delay between first seeing a target and reacting to it; each bot gets its own value in this range. */
-        reactionTime: { min: 0.35, max: 0.9 },
+        reactionTime: { min: 0.2, max: 0.5 },
         /** Typical aiming mistake in degrees, against a standing and against a moving target. */
-        aimError: { standing: 7, moving: 13 },
+        aimError: { standing: 5, moving: 11 },
         /** Each bot's aiming mistake is the one above times a factor drawn from 1 - spread .. 1 + spread. */
         aimErrorSpread: 0.3,
         /** A bot fires in bursts: seconds of holding the trigger, then seconds of pause, each drawn from its range. */
-        burst: { fire: { min: 0.25, max: 0.6 }, pause: { min: 0.35, max: 0.9 } },
+        burst: { fire: { min: 0.7, max: 1.4 }, pause: { min: 0.2, max: 0.4 } },
         /** Seconds a bot keeps stepping one way sideways while fighting, drawn from this range, before it changes its mind. */
         strafeTime: { min: 0.6, max: 1.6 },
         /** Chance that a bot moves sideways during a strafe period rather than standing its ground. */

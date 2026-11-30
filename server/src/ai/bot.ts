@@ -259,6 +259,9 @@ export class BotAgent extends Agent {
                 this._ex = best.position.x;
                 this._ey = best.position.y;
                 this._eAt = now;
+                // Think again exactly when the reaction time is up, not at the next decision after it
+                const at = now + this.reaction;
+                if (at < this.nextDecision) this.nextDecision = at;
             }
         }
         return best;
@@ -415,8 +418,11 @@ export class BotAgent extends Agent {
                 return undefined;
             }
             if (this._shoot(enemy, now, true)) {
-                // In range: hold ground or step sideways; keep zombies at arm's length
-                move.angle = enemy.isZombie && d < 7 ? toward + Math.PI : this._strafeAngle(toward, now);
+                // In range: stand still to shoot (moving spreads the shots and spoils the aim),
+                // step sideways now and then between bursts; keep zombies at arm's length
+                move.angle = enemy.isZombie && d < 7
+                    ? toward + Math.PI
+                    : move.attack ? undefined : this._strafeAngle(toward, now);
                 return undefined;
             }
             // Out of range: close in on a participant; leave far zombies alone

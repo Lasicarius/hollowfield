@@ -10,6 +10,7 @@
         cd tests && bun src/aiTest.ts               # every check
         cd tests && bun src/aiTest.ts noise duels   # some of them
         COST_SECONDS=30 bun src/aiTest.ts cost       # a shorter cost run (default 120)
+        TUNING_EXTRA='{"bots":{"healBelow":40}}' bun src/aiTest.ts duels   # try other values
 
     Prints one line per check (and tables for some) and exits non-zero if any check fails.
 */
@@ -45,7 +46,12 @@ const CHECKS: readonly CheckSpec[] = [
             village: { gas: [{ wait: 3, shrink: 10, radius: 0.18, dps: 0 }, { wait: 120, shrink: 30, radius: 0.1, dps: 0 }] }
         }
     },
-    { name: "buildings", what: "bots enter and leave every building, and nobody stays stuck" },
+    {
+        name: "buildings",
+        what: "bots enter and leave every building, and nobody stays stuck (every bot that visits the church wants the bunker)",
+        // By default few bots go down, so whether one does in a handful of matches is luck
+        tuning: { bots: { enterBunkerChance: 1 } }
+    },
     { name: "match", what: "one idle real player plus bots and zombies play to a winner" },
     { name: "duels", what: "an average human beats a bot clearly more often than not, and the bot wins some" },
     { name: "closing", what: "an empty started match ends; an empty lobby is cleared and refills" },
@@ -59,7 +65,21 @@ const CHECKS: readonly CheckSpec[] = [
 
 // ======================================================================== parent
 
+/** Deep merge of plain objects, for TUNING_EXTRA on top of a check's own tuning. */
+function merge(a: Record<string, unknown>, b: Record<string, unknown>): Record<string, unknown> {
+    const out: Record<string, unknown> = { ...a };
+    for (const [k, v] of Object.entries(b)) {
+        const here = out[k];
+        out[k] = typeof v === "object" && v !== null && !Array.isArray(v) && typeof here === "object" && here !== null && !Array.isArray(here)
+            ? merge(here as Record<string, unknown>, v as Record<string, unknown>)
+            : v;
+    }
+    return out;
+}
+
 async function parent(): Promise<void> {
+    // Extra tuning for every check, for trying values: TUNING_EXTRA='{"bots":{"healBelow":40}}'
+    const extra = JSON.parse(process.env.TUNING_EXTRA ?? "{}") as Record<string, unknown>;
     const wanted = process.argv.slice(2).filter(a => !a.startsWith("-"));
     const run = wanted.length > 0 ? CHECKS.filter(c => wanted.includes(c.name)) : CHECKS;
     let failed = 0;
@@ -68,7 +88,7 @@ async function parent(): Promise<void> {
         console.log(`== ${check.name}: ${check.what}`);
         const child = Bun.spawn([process.execPath, process.argv[1], "--check", check.name], {
             cwd: process.cwd(),
-            env: { ...process.env, TUNING: JSON.stringify(check.tuning ?? {}) },
+            env: { ...process.env, TUNING: JSON.stringify(merge(check.tuning ?? {}, extra)) },
             stdout: "pipe",
             stderr: "pipe"
         });
@@ -773,6 +793,82 @@ async function child(): Promise<void> {
             break;
         }
 
+        // ============================================================== 7. duels
+        case "duels": {
+            // The stand-in "average human": reacts 0.25 s after the duel begins, aims at the
+            // bot's current position (no leading) with a normally distributed error of 4 degrees,
+            // redone every tick, and holds the trigger from then on. It stands still.
+            const { spawnBot } = await import("../../server/src/ai/participants");
+            const n = Number(process.env.DUELS ?? 200);
+            const gun = process.env.DUEL_GUN ?? "ak47";
+            let human = 0;
+            let bot = 0;
+            let draws = 0;
+            let both = 0;
+            const lengths: number[] = [];
+            const shotTotals = { bot: 0, human: 0, botHits: 0, humanHits: 0 };
+            const botHpLeft: number[] = [];
+            const humanHpLeft: number[] = [];
+            const gaussT = (): number => Math.sqrt(-2 * Math.log(Math.max(Math.random(), 1e-9))) * Math.cos(2 * Math.PI * Math.random());
+            for (let i = 0; i < n; i++) {
+                const game = newGame(1000 + i, "lootTest");
+                quiet(() => game.pluginManager.loadPlugin(AiPlugin));
+                const brain = brainOf(game);
+                const a = quiet(() => spawnBot(game, "Bot", { position: Vec(100, 180), layer: Layer.Ground }));
+                // A real player, so the bot thinks at its full rate as it would near a person
+                const h = addRealPlayer(game, "Human");
+                teleport(h, Vec(120, 180));
+                h.disableInvulnerability();
+                if (a === undefined) throw new Error("could not create the bot");
+                for (const p of [a, h]) {
+                    p.inventory.addOrReplaceWeapon(0, gun);
+                    const g = p.inventory.getWeapon(0) as unknown as { ammo: number, definition: { capacity: number, ammoType: string } };
+                    g.ammo = g.definition.capacity;
+                    p.inventory.items.setItem(g.definition.ammoType, g.definition.capacity * 3);
+                    p.inventory.setActiveWeaponIndex(0);
+                }
+                brain.adoptBot(a);
+                const rec = listen(game);
+                let botShots = 0;
+                let humanShots = 0;
+                game.pluginManager.loadPlugin(class DuelShots extends GamePlugin {
+                    protected initListeners(): void {
+                        this.on("inv_item_use", item => { if (item.isGun) { if (item.owner === a) botShots++; else humanShots++; } });
+                    }
+                });
+                const t0 = game.now;
+                const tick = 1000 / GameConstants.tps;
+                while (!a.dead && !h.dead && game.now - t0 < 30000) {
+                    const reacted = game.now - t0 >= 250;
+                    const angle = Math.atan2(a.position.y - h.position.y, a.position.x - h.position.x) + gaussT() * 4 * Math.PI / 180;
+                    const g = h.inventory.getWeapon(0) as unknown as { ammo: number };
+                    if (reacted && g.ammo <= 0) {
+                        drive(h, undefined, false, angle, [{ type: InputActions.Reload }]);
+                    } else {
+                        drive(h, undefined, reacted, reacted ? angle : Math.PI);
+                    }
+                    run(tick / 1000);
+                }
+                lengths.push((game.now - t0) / 1000);
+                shotTotals.bot += botShots;
+                shotTotals.human += humanShots;
+                shotTotals.botHits += rec.damage.filter(d => d.source === a && d.player === h).length;
+                shotTotals.humanHits += rec.damage.filter(d => d.source === h && d.player === a).length;
+                if (h.dead && !a.dead) { bot++; botHpLeft.push(a.health); } else if (a.dead && !h.dead) { human++; humanHpLeft.push(h.health); } else if (a.dead && h.dead) both++; else draws++;
+                endGame(game);
+            }
+            const share = human / n;
+            const mean = (xs: number[]): number => xs.length ? xs.reduce((x, y) => x + y, 0) / xs.length : NaN;
+            console.log(`    ${n} duels at 20 units with ${gun}: human won ${human}, bot won ${bot}, both died ${both}, neither within 30 s ${draws}`);
+            console.log(`    shots: bot ${shotTotals.bot} (${shotTotals.botHits} hits), human ${shotTotals.human} (${shotTotals.humanHits} hits)`);
+            console.log(`    duel length mean ${fmt(mean(lengths), 2)} s; health left: human ${fmt(mean(humanHpLeft), 0)} when it wins, bot ${fmt(mean(botHpLeft), 0)} when it wins`);
+            check("the average human wins clearly more than half", share >= 0.6, `${fmt(share * 100, 0)}%`);
+            const hurt = 100 - mean(humanHpLeft);
+            check("the bot is not helpless: it wins some, and hurts the human badly in the rest", bot >= n * 0.04 && hurt >= 40,
+                `bot wins ${fmt(bot / n * 100, 1)}%, the human loses ${fmt(hurt, 0)} health on average in the duels it wins`);
+            break;
+        }
+
         // ============================================================== 8. closing
         case "closing": {
             const wait = Tuning.match.closeWhenEmptyAfter;
@@ -833,6 +929,62 @@ async function child(): Promise<void> {
                     `full after ${fmt((full ?? NaN) / 1000)} s, started after ${fmt((started ?? NaN) / 1000)} s, ${game.livingZombies.size} zombies`);
                 endGame(game);
             }
+            break;
+        }
+
+        // ============================================================== 9. cost
+        case "cost": {
+            const seconds = Number(process.env.COST_SECONDS ?? 120);
+            const lines: string[] = [];
+            const log = console.log;
+            console.log = (...args: unknown[]) => {
+                const text = args.map(String).join(" ");
+                if (text.includes("ms/tick")) lines.push(text);
+            };
+            seedRandom(91);
+            const game = new Game(0, TeamMode.Solo, "village");
+            game.setGameData({ allowJoin: true });
+            const brain = brainOf(game);
+            const human = addRealPlayer(game, "watcher");
+            const record = listen(game);
+            record.protect.add(human);
+            const samples: Array<{ participants: number, zombies: number }> = [];
+            const started = performance.now();
+            while (performance.now() - started < seconds * 1000 && !game.over) {
+                await Bun.sleep(1000);
+                samples.push({ participants: participants(game), zombies: game.livingZombies.size });
+            }
+            game.kill();
+            console.log = log;
+
+            // ms/tick: 1.23 ± 0.45 | max 3.21 | ai 0.12 max 0.98 | over 25 ms budget: 0/200 | ...
+            const rows = lines.map(line => {
+                const m = /ms\/tick: ([\d.]+) ± [\d.]+ \| max ([\d.]+) \| ai ([\d.]+) max ([\d.]+) \| over [\d.]+ ms budget: (\d+)\/(\d+)/.exec(line);
+                return m === null ? undefined : { tick: Number(m[1]), tickMax: Number(m[2]), ai: Number(m[3]), aiMax: Number(m[4]), over: Number(m[5]), of: Number(m[6]) };
+            }).filter(r => r !== undefined);
+            // The first window holds the start-up (the path finder is built, zombies are placed)
+            const steady = rows.slice(1);
+            const mean = (xs: number[]): number => xs.reduce((x, y) => x + y, 0) / Math.max(xs.length, 1);
+            const avgTick = mean(steady.map(r => r.tick));
+            const avgAi = mean(steady.map(r => r.ai));
+            const worstTick = Math.max(...steady.map(r => r.tickMax));
+            const worstAi = Math.max(...steady.map(r => r.aiMax));
+            const over = steady.reduce((n, r) => n + r.over, 0);
+            const ticks = steady.reduce((n, r) => n + r.of, 0);
+            const peak = samples.reduce((m, s) => Math.max(m, s.participants), 0);
+            const peakZ = samples.reduce((m, s) => Math.max(m, s.zombies), 0);
+            console.log(`    ${seconds} s real time; participants: peak ${peak}, at the end ${samples.at(-1)?.participants}; zombies: peak ${peakZ}, at the end ${samples.at(-1)?.zombies}`);
+            console.log("    window  tick avg  tick max  ai avg  ai max  over budget");
+            rows.forEach((r, i) => console.log(`    ${String(i + 1).padStart(6)}${fmt(r.tick, 2).padStart(10)}${fmt(r.tickMax, 2).padStart(10)}${fmt(r.ai, 2).padStart(8)}${fmt(r.aiMax, 2).padStart(8)}  ${r.over}/${r.of}`));
+            console.log(`    steady state (after the first window): tick ${fmt(avgTick, 2)} ms + ai ${fmt(avgAi, 2)} ms = ${fmt(avgTick + avgAi, 2)} ms on average; worst tick ${fmt(worstTick, 2)} ms, worst ai ${fmt(worstAi, 2)} ms; over 25 ms: ${over}/${ticks}`);
+            console.log(`    start-up window: tick max ${fmt(rows[0]?.tickMax ?? NaN, 2)} ms, ai max ${fmt(rows[0]?.aiMax ?? NaN, 2)} ms; controller: ${brain.stats.decisions} decisions, worst game_tick ${fmt(brain.stats.worstTick, 2)} ms`);
+            // One window is 200 ticks: 5 s when every tick starts on time, a little more in practice
+            check("tick log windows were read", rows.length >= Math.floor(seconds / 5 * 0.8), `${rows.length} windows`);
+            check("30 participants and 40 zombies were in play", peak >= 30 && peakZ >= 40, `${peak} and ${peakZ}`);
+            // The deployment host is about 3x slower: keep tick plus ai under 25 / 3 ms on average here, with room to spare
+            check("tick plus ai stays well inside the budget here (average under a third of 25 ms, worst under 25 ms)",
+                avgTick + avgAi < 25 / 3 && worstTick + worstAi < 25 && over === 0,
+                `average ${fmt(avgTick + avgAi, 2)} ms, worst tick plus worst ai ${fmt(worstTick + worstAi, 2)} ms`);
             break;
         }
 
