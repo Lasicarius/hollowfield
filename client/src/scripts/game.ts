@@ -1128,7 +1128,8 @@ export const Game = new (class Game {
         // Handle incoming messages
         this._socket.onmessage = (message: MessageEvent<ArrayBuffer>): void => {
             answered = true;
-            const started = this._recordFrames ? performance.now() : 0;
+            const recording = this._recordFrames;
+            const started = recording ? performance.now() : 0;
             const stream = new PacketStream(message.data);
             let iterationCount = 0;
             const splits = [0, 0, 0, 0, 0, 0, 0] satisfies DataSplit;
@@ -1143,7 +1144,8 @@ export const Game = new (class Game {
 
             const msgLength = message.data.byteLength;
             this.netGraph.receiving.addEntry(msgLength, splits);
-            if (this._recordFrames) this.perf.updateWork.add(performance.now() - started);
+            // the message that starts the match (and with it the recording) is not counted
+            if (recording && this._recordFrames) this.perf.updateWork.add(performance.now() - started);
         };
 
         const ui = UIManager.ui;
@@ -1337,6 +1339,7 @@ export const Game = new (class Game {
         if (this._recordFrames) {
             (window as { __perf?: unknown }).__perf = {
                 summary: () => this.perf.summary(),
+                recorder: this.perf,
                 resolution: () => this.pixi.renderer.resolution
             };
         }

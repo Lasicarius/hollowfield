@@ -147,7 +147,7 @@ export class PerfRecorder {
 export function formatPerfDetails(summary: PerfSummary): string {
     const work = (label: string, w: WorkSummary | undefined): string => w === undefined
         ? `${label} -`
-        : `${label} ${round(w.avgMs, 2)} ms avg, ${round(w.p95Ms, 2)} ms p95`;
+        : `${label} ${round(w.avgMs, 2)} ms avg, ${round(w.p95Ms, 2)} ms p95, ${round(w.maxMs, 1)} ms max`;
     const c = summary.counts;
     const count = (label: string, key: PerfCount, digits = 0): string =>
         `${label} ${round(c[key].avg, digits)} avg / ${round(c[key].max, digits)} max`;
@@ -168,6 +168,7 @@ export interface WorkSummary {
     readonly count: number
     readonly avgMs: number
     readonly p95Ms: number
+    readonly maxMs: number
 }
 
 /**
@@ -191,7 +192,8 @@ export function summarizeWork(times: ArrayLike<number>, count = times.length): W
         count: n,
         avgMs: total / n,
         // nearest rank
-        p95Ms: sorted[Math.min(n - 1, Math.ceil(0.95 * n) - 1)]
+        p95Ms: sorted[Math.min(n - 1, Math.ceil(0.95 * n) - 1)],
+        maxMs: sorted[n - 1]
     };
 }
 
