@@ -6,6 +6,7 @@ import { Ammos } from "@common/definitions/items/ammos";
 import { Explosions } from "@common/definitions/explosions";
 import { type DualGunNarrowing, type GunDefinition } from "@common/definitions/items/guns";
 import { type MeleeDefinition } from "@common/definitions/items/melees";
+import { PerkIds } from "@common/definitions/items/perks";
 import { Skins } from "@common/definitions/items/skins";
 import { type LootDefinition, type WeaponDefinition } from "@common/definitions/loots";
 import type { ColorKeys, ModeDefinition, ModeName } from "@common/definitions/modes";
@@ -28,7 +29,7 @@ import { Vec, type Vector } from "@common/utils/vector";
 import { sound } from "@pixi/sound";
 import FontFaceObserver from "fontfaceobserver";
 import $ from "jquery";
-import { Application, Color, Container, isMobile, loadTextures } from "pixi.js";
+import { Application, Color, Container, Graphics, isMobile, loadTextures } from "pixi.js";
 import "pixi.js/prepare";
 import { setUpCommands } from "./console/commands";
 import { ClientConfig } from "./config";
@@ -40,6 +41,7 @@ import { GasManager, GasRender } from "./managers/gasManager";
 import { InputManager } from "./managers/inputManager";
 import { MapManager } from "./managers/mapManager";
 import { ParticleManager } from "./managers/particleManager";
+import { PerkManager } from "./managers/perkManager";
 import { ScreenRecordManager } from "./managers/screenRecordManager";
 import { GameSound, MenuMusic, SoundManager } from "./managers/soundManager";
 import { UIManager } from "./managers/uiManager";
@@ -58,6 +60,7 @@ import { Projectile } from "./objects/projectile";
 import { SyncedParticle } from "./objects/syncedParticle";
 import { autoPickup, fetchServerData, finalizeUI, resetPlayButtons, setUpUI, teamSocket, unlockPlayButtons, updateDisconnectTime } from "./ui";
 import { EMOTE_SLOTS, FORCE_MOBILE, LAYER_TRANSITION_DELAY, PERK_MESSAGE_FADE_TIME, PIXI_SCALE, UI_DEBUG_MODE } from "./utils/constants";
+import { throwLandingDistance } from "./utils/throwPreview";
 import { DebugRenderer } from "./utils/debugRenderer";
 import { FrameGate, FrameRecorder, formatFrameSummary, gateTicker } from "./utils/frameStats";
 import { setUpNetGraph } from "./utils/graph/netGraph";
@@ -1351,6 +1354,51 @@ export const Game = new (class Game {
         }
     }
 
+    private _throwMarker?: Graphics;
+
+    /**
+     * Touch controls: while the aim stick is held with a throwable, a marker on the ground
+     * where it would land on open ground (`utils/throwPreview.ts`, the server's throw numbers).
+     */
+    private _updateThrowMarker(): void {
+        if (!InputManager.isMobile) return;
+        const player = this.activePlayer;
+        const def = player?.activeItem;
+        if (player === undefined || def?.defType !== DefinitionType.Throwable || !InputManager.aimingThrow || this.gameOver) {
+            if (this._throwMarker) this._throwMarker.visible = false;
+            return;
+        }
+
+        let marker = this._throwMarker;
+        if (marker === undefined) {
+            marker = this._throwMarker = new Graphics()
+                .circle(0, 0, 3 * PIXI_SCALE)
+                .stroke({ width: 6, color: 0xffffff, alpha: 0.85 })
+                .circle(0, 0, 0.6 * PIXI_SCALE)
+                .fill({ color: 0xffffff, alpha: 0.85 });
+            marker.zIndex = 1001;
+            CameraManager.addObject(marker);
+        }
+
+        const rotation = InputManager.rotation;
+        const distance = throwLandingDistance(
+            def.physics,
+            {
+                ...GameConstants.projectiles,
+                tickMs: 1000 / GameConstants.tps
+            },
+            InputManager.distanceToMouse,
+            {
+                rangeMod: PerkManager.mapOrDefault(PerkIds.DemoExpert, ({ rangeMod }) => rangeMod, 1),
+                fuseMs: def.c4 ? undefined : def.fuseTime
+            }
+        );
+        const start = Vec.add(player.position, Vec.rotate(def.animation.cook.rightFist, rotation));
+        const landing = Vec.add(start, Vec.fromPolar(rotation, distance));
+        marker.position.set(landing.x * PIXI_SCALE, landing.y * PIXI_SCALE);
+        marker.visible = true;
+    }
+
     render(): void {
         if (!this.gameStarted) return;
         const delta = this.pixi.ticker.deltaMS;
@@ -1404,6 +1452,7 @@ export const Game = new (class Game {
         for (const plane of this.planes) plane.update();
 
         CameraManager.update();
+        this._updateThrowMarker();
 
         EmoteWheelManager.update();
         MapPingWheelManager.update();
