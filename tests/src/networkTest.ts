@@ -53,7 +53,7 @@ interface TestServer {
 
 let nextPort = 18200 + Math.floor(Math.random() * 400) * 10;
 
-async function startServer(name: string, env: Record<string, string> = {}): Promise<TestServer> {
+async function startServer(name: string, env: Record<string, string> = {}, config: Record<string, unknown> = {}): Promise<TestServer> {
     const port = nextPort;
     nextPort += 10;
 
@@ -76,7 +76,8 @@ async function startServer(name: string, env: Record<string, string> = {}): Prom
         maxGames: 2,
         region: { id: "test", name: "Test region" },
         clientBuild: { file: join(dir, "no-build.json") },
-        matchLog
+        matchLog,
+        ...config
     }));
 
     let output = "";
@@ -431,6 +432,41 @@ async function main(): Promise<void> {
         shellSocket.socket.close();
     } finally {
         await b.stop();
+    }
+
+    // ---- Server C: a generated map, where a player who leaves is killed ----
+    const c = await startServer("leavers", {}, { map: "normal" });
+    try {
+        console.log("\nMatch log on a map where leaving kills");
+        const readLog = (): Array<Record<string, unknown>> => existsSync(c.matchLog)
+            ? readFileSync(c.matchLog, "utf8").trim().split("\n").filter(line => line !== "").map(line => JSON.parse(line) as Record<string, unknown>)
+            : [];
+        const address = (await getGame(c, ownVersion)).address as string;
+
+        // Refused at the handshake: the game removes the connection the same way
+        // it removes a player, which must not count as a match played
+        const refusedPrefix = new Uint8Array([PacketType.Join - 1, 0, 0, Platform.WebDesktop, 3, 0x6f, 0x6c, 0x64]);
+        new DataView(refusedPrefix.buffer).setUint16(1, GameConstants.protocolVersion - 1);
+        await connect(address, refusedPrefix).closed;
+        const neverJoined = connect(address);
+        await neverJoined.opened;
+        neverJoined.socket.close();
+        await until(() => (c.output().match(/" left/g) ?? []).length >= 2, 3000);
+        await sleep(200);
+        check("a refused connection and one that never joined write nothing", readLog().length === 0, JSON.stringify(readLog()));
+
+        const quitter = connect(address, joinBytes({ name: "quitter" }));
+        await quitter.opened;
+        await until(() => quitter.received.includes(PacketType.Update));
+        quitter.socket.close();
+        await until(() => readLog().some(line => line.name === "quitter"), 3000);
+        const line = readLog().find(entry => entry.name === "quitter");
+        check("a player who leaves while alive is recorded as left, with a placement",
+            line !== undefined && line.outcome === "left" && typeof line.rank === "number" && line.cause === "disconnect" && line.map === "normal",
+            JSON.stringify(line ?? readLog()));
+        check("each player is recorded once", readLog().filter(entry => entry.name === "quitter").length === 1 && readLog().length === 1, JSON.stringify(readLog()));
+    } finally {
+        await c.stop();
     }
 
     console.log(`\n${passed} passed, ${failed} failed`);

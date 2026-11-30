@@ -115,7 +115,9 @@ The custom team lobby for duo and squad modes. JSON text messages, types in `Cus
 
 Not an endpoint, but part of the contract with whatever reads results later. For every real player the game writes one JSON object per line to the file named by `matchLog` (default `server/logs/matches.jsonl`), from `server/src/plugins/matchLogPlugin.ts`:
 
-`time` (ISO 8601), `region`, `game`, `map`, `teamMode`, `playerId` (the anonymous id, or `null`), `name`, `platform` (tag), `input` (`"touch"` or `"keyboard+mouse"`), `build`, `outcome` (`"won"`, `"died"` or `"left"`), `rank` (1 is the winner; `null` for `left`), `kills`, `damageDone`, `damageTaken`, `timeAlive` (seconds), and for deaths `cause` and, when another identified player got the kill, `killerId`. No IP address is written.
+`time` (ISO 8601), `region`, `game`, `map`, `teamMode`, `playerId` (the anonymous id, or `null`), `name`, `platform` (tag), `input` (`"touch"` or `"keyboard+mouse"`), `build`, `outcome` (`"won"`, `"died"` or `"left"`), `rank` (1 is the winner), `kills`, `damageDone`, `damageTaken`, `timeAlive` (seconds), `cause` and, when another identified player got the kill, `killerId`. No IP address is written.
+
+`left` means the player closed the connection while still alive. The game then kills the body, so a `left` line carries the placement that gave and the cause `disconnect` (or `player` with a `killerId`, when someone who had just hit the leaver gets the kill). On a map with a fixed spawn point leaving does not kill, and `rank` is `null`. A connection that is refused, or closed before it joins, writes nothing.
 
 ## Connection and handshake
 

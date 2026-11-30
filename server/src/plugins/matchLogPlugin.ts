@@ -24,7 +24,10 @@ interface MatchResult {
     readonly platform: string
     readonly input: "touch" | "keyboard+mouse"
     readonly build: string
-    /** How the player's match ended */
+    /**
+     * How the player's match ended. `left` means the player closed the connection
+     * while still alive, whatever the game did with the body afterwards.
+     */
     readonly outcome: "won" | "died" | "left"
     /** Final placement; 1 is the winner. Null when the player left a map where leaving does not kill */
     readonly rank: number | null
@@ -33,7 +36,7 @@ interface MatchResult {
     readonly damageTaken: number
     /** Seconds between joining and the result */
     readonly timeAlive: number
-    /** What killed the player, for `died` */
+    /** What killed the player: for `died`, and for `left` on maps where leaving kills (`disconnect`, or `player` when an attacker gets the credit) */
     readonly cause?: string
     /** The killer's anonymous id, when another identified player got the kill */
     readonly killerId?: string
@@ -72,20 +75,24 @@ export default class MatchLogPlugin extends GamePlugin {
                 cause = "object";
             }
 
-            this.record(player, "died", this.game.aliveCount + 1, cause, killerId);
+            // Leaving normally kills the player (see Game.removePlayer), and the
+            // connection is marked gone before that death: such a death is a
+            // departure, not a defeat.
+            this.record(player, player.disconnected ? "left" : "died", this.game.aliveCount + 1, cause, killerId);
         });
 
-        // Leaving normally kills the player, which the handler above records.
-        // This catches the rest: maps with a fixed spawn, where leaving does not kill.
+        // This catches the other departures: maps with a fixed spawn, where leaving does not kill.
         this.on("player_disconnect", player => {
-            if (!player.joined || player.dead) return;
+            if (player.dead) return;
             this.record(player, "left", null);
         });
     }
 
     record(player: Player, outcome: MatchResult["outcome"], rank: number | null, cause?: string, killerId?: string): void {
-        // Server-side bots have no socket and are not players in this sense
-        if (player.socket === undefined || player.resultLogged) return;
+        // Server-side bots have no socket and are not players in this sense. Neither
+        // is a connection that was refused or closed before it joined: the game
+        // still "kills" it on the way out, but it never played.
+        if (player.socket === undefined || !player.joined || player.resultLogged) return;
         player.resultLogged = true;
 
         const game = this.game;
