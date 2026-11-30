@@ -636,6 +636,184 @@ async function main(): Promise<void> {
             }
         }
 
+        // ---------------------------------------------------------------- 11. every match ends with a winner
+        {
+            /** The rank of the first game-over packet: the barrel's shrapnel may still hit the winner after the match is over. */
+            const firstRank = (player: PlayerT): number | undefined =>
+                (sentPackets.get(player) ?? []).find(p => p.type === PacketType.GameOver)?.rank;
+            /** Health of each winner as it won (shrapnel may still hit it once the match is over). */
+            const winHealth = new Map<PlayerT, number>();
+            const winsOf = (game: GameT): PlayerT[] => {
+                const wins: PlayerT[] = [];
+                game.pluginManager.loadPlugin(class extends GamePlugin {
+                    protected override initListeners(): void {
+                        this.on("player_did_win", player => { wins.push(player); winHealth.set(player, player.health); });
+                    }
+                });
+                return wins;
+            };
+
+            /** A started solo match past its first 5 seconds with a real player and a bot, in the given join order. */
+            const twoParticipants = (seed: number, botFirst: boolean): { game: GameT, human: PlayerT, bot: PlayerT, first: PlayerT, second: PlayerT, wins: PlayerT[] } => {
+                const game = newGame(seed);
+                let bot: PlayerT | undefined;
+                if (botFirst) bot = spawnBot(game, "bot", at(200, 200)) as PlayerT;
+                const human = addRealPlayer(game, "human", Vec(100, 100)).player;
+                bot ??= spawnBot(game, "bot", at(200, 200)) as PlayerT;
+                bot.disableInvulnerability();
+                advance(4000);
+                advance(6000);
+                const wins = winsOf(game);
+                return { game, human, bot, first: botFirst ? bot : human, second: botFirst ? human : bot, wins };
+            };
+
+            /** Makes the next tick's gas hit everyone for `amount`, once. */
+            const armGas = (game: GameT, amount: number): void => {
+                const gas = game.gas as unknown as { tick: () => void, isInGas: (p: Vector) => boolean, scaledDamage: (p: Vector) => number, _doDamage: boolean };
+                const realTick = gas.tick.bind(gas);
+                let armed = true;
+                gas.tick = () => { realTick(); gas._doDamage = armed; armed = false; };
+                gas.isInGas = () => true;
+                gas.scaledDamage = () => amount;
+            };
+
+            // Both in the closing gas with 5 and 9 health, a hit of 10 kills both
+            let seed = 40;
+            for (const botFirst of [false, true]) {
+                for (const firstHas of [5, 9]) {
+                    const { game, first, second, wins } = twoParticipants(seed++, botFirst);
+                    first.health = firstHas;
+                    second.health = 14 - firstHas;
+                    const healthiest = firstHas === 9 ? first : second;
+                    const other = firstHas === 9 ? second : first;
+                    armGas(game, 10);
+                    ticks(2);
+                    check(
+                        `11a both in the gas, ${botFirst ? "bot" : "real player"} joined first with ${firstHas} health: the one with 9 wins, the other is second`,
+                        game.over && wins.length === 1 && wins[0] === healthiest && !healthiest.dead && healthiest.health === 9
+                        && other.dead && gameOverRank(healthiest) === 1 && gameOverRank(other) === 2,
+                        `over ${game.over}, winners ${wins.map(w => w.name).join(",") || "none"}, healthiest ${healthiest.name} dead ${healthiest.dead} health ${healthiest.health}, ranks ${gameOverRank(healthiest)} / ${gameOverRank(other)}`
+                    );
+                    endGame(game);
+                }
+            }
+
+            // Equal health: exactly one winner, the one who joined first
+            {
+                const { game, first, second, wins } = twoParticipants(seed++, true);
+                first.health = second.health = 7;
+                armGas(game, 10);
+                ticks(2);
+                check(
+                    "11b both in the gas with equal health: exactly one winner (the one who joined first), the other second",
+                    game.over && wins.length === 1 && wins[0] === first && second.dead && gameOverRank(first) === 1 && gameOverRank(second) === 2,
+                    `over ${game.over}, winners ${wins.map(w => w.name).join(",") || "none"}, ranks ${gameOverRank(first)} / ${gameOverRank(second)}`
+                );
+                endGame(game);
+            }
+
+            // One explosion kills both in the same tick
+            {
+                const { game, human, bot, wins } = twoParticipants(seed++, false);
+                const zombie = spawnZombie(game, at(400, 400)) as PlayerT;
+                teleport(bot, Vec(103, 100));
+                human.health = bot.health = 1;
+                game.addExplosion("barrel_explosion", Vec(101.5, 100), zombie, Layer.Ground);
+                ticks(2);
+                const winner = wins[0] as PlayerT | undefined;
+                const loser = winner === human ? bot : human;
+                check(
+                    "11c both caught by the same explosion: exactly one winner, left with 1 health, the other second",
+                    game.over && wins.length === 1 && winner !== undefined && winHealth.get(winner) === 1
+                    && firstRank(winner) === 1 && loser.dead && gameOverRank(loser) === 2,
+                    `over ${game.over}, winners ${wins.map(w => w.name).join(",") || "none"}, health as it won ${winner && winHealth.get(winner)}, ranks ${winner && firstRank(winner)} / ${gameOverRank(loser)}`
+                );
+                endGame(game);
+            }
+
+            // Direct lethal damage to both before the next tick, with a zombie standing by
+            {
+                const { game, human, bot, wins } = twoParticipants(seed++, false);
+                const zombie = spawnZombie(game, at(300, 300)) as PlayerT;
+                human.damage({ amount: 1000, source: zombie, weaponUsed: zombie.activeItem });
+                bot.damage({ amount: 1000, source: zombie, weaponUsed: zombie.activeItem });
+                ticks(2);
+                check(
+                    "11d both dealt lethal damage in one tick: the last one keeps 1 health and wins; the zombie does not",
+                    game.over && wins.length === 1 && wins[0] === bot && human.dead && !bot.dead && bot.health === 1
+                    && gameOverRank(bot) === 1 && gameOverRank(human) === 2 && !zombie.dead && !wins.includes(zombie),
+                    `over ${game.over}, winners ${wins.map(w => w.name).join(",") || "none"}, bot dead ${bot.dead} health ${bot.health}`
+                );
+                zombie.damage({ amount: 1000, source: bot, weaponUsed: bot.activeItem });
+                check("11e a zombie is never spared", zombie.dead);
+                endGame(game);
+            }
+
+            // The other participant falls to a zombie, then the gas would kill the last one
+            {
+                const { game, human, bot, wins } = twoParticipants(seed++, false);
+                const zombie = spawnZombie(game, at(300, 300)) as PlayerT;
+                zombie.health = zombie.maxHealth;
+                human.health = 5;
+                bot.health = 9;
+                bot.damage({ amount: 1000, source: zombie, weaponUsed: zombie.activeItem });
+                armGas(game, 10);
+                ticks(2);
+                check(
+                    "11f the last participant killed while a zombie is alive: the participant is kept at 1 health and wins, never the zombie",
+                    game.over && wins.length === 1 && wins[0] === human && human.health === 1 && bot.dead && !wins.includes(zombie),
+                    `over ${game.over}, winners ${wins.map(w => w.name).join(",") || "none"}, human health ${human.health}`
+                );
+                endGame(game);
+            }
+
+            // A normal ending is unchanged
+            {
+                const { game, human, bot, wins } = twoParticipants(seed++, false);
+                const healthBefore = human.health;
+                bot.damage({ amount: 1000, source: human, weaponUsed: human.activeItem });
+                ticks(2);
+                check(
+                    "11g a normal ending (one dies, the other is alive): the survivor wins untouched, the other is second",
+                    game.over && wins.length === 1 && wins[0] === human && human.health === healthBefore && bot.dead
+                    && gameOverRank(human) === 1 && gameOverRank(bot) === 2,
+                    `over ${game.over}, winners ${wins.map(w => w.name).join(",") || "none"}, human health ${healthBefore} -> ${human.health}`
+                );
+                endGame(game);
+            }
+
+            // Removing the last participant is not called off
+            {
+                const { game, human, bot } = twoParticipants(seed++, false);
+                const zombie = spawnZombie(game, at(300, 300)) as PlayerT;
+                human.damage({ amount: 1000, source: zombie, weaponUsed: zombie.activeItem });
+                bot.damage({ amount: 1, source: zombie, weaponUsed: zombie.activeItem });
+                removeAiPlayer(game, bot);
+                check(
+                    "11h a bot removed while it is the last participant alive still dies",
+                    human.dead && bot.dead && game.aliveCount === 0,
+                    `human dead ${human.dead}, bot dead ${bot.dead} health ${bot.health}, alive ${game.aliveCount}`
+                );
+                endGame(game);
+            }
+
+            // Before the match has started the rules do not apply
+            {
+                const game = newGame(seed++);
+                const human = addRealPlayer(game, "alone", Vec(100, 100)).player;
+                const zombie = spawnZombie(game, at(110, 100)) as PlayerT;
+                advance(6000);
+                const startedBefore = game.startedTime !== Number.MAX_VALUE;
+                human.damage({ amount: 1000, source: zombie, weaponUsed: zombie.activeItem });
+                check(
+                    "11i a lone real player in a lobby that has not started still dies to a zombie",
+                    !startedBefore && human.dead,
+                    `started ${startedBefore}, dead ${human.dead}, health ${human.health}`
+                );
+                endGame(game);
+            }
+        }
+
         // ---------------------------------------------------------------- 5. loot, friendly fire, gas
         {
             const game = newGame(5);

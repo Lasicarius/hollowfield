@@ -216,6 +216,64 @@ export class Game implements GameData {
         return timeout;
     }
 
+    /** The participant the gas does not hurt this tick, if any: see `_pickGasSpared`. */
+    gasSpared: Player | undefined;
+
+    /**
+     * Whether a solo match must still name a winner: the same conditions the win
+     * check in `tick` waits for (started, not over, past its first 5 seconds).
+     */
+    private get _mustNameWinner(): boolean {
+        return this._started
+            && !this.over
+            && !this.isTeamMode
+            && (Config.minTeamsToStart ?? 2) > 1
+            && this.now - this.startedTime > 5000;
+    }
+
+    /**
+     * When this tick's gas hit would kill every participant alive, all of them in
+     * the gas, the one with the most health is not hurt by it (ties: more kills,
+     * then the one who joined first), so the win check names it the winner.
+     */
+    private _pickGasSpared(): Player | undefined {
+        if (!this._mustNameWinner || this.aliveCount < 2) return undefined;
+
+        let spared: Player | undefined;
+        for (const player of this.livingPlayers) {
+            if (player.isZombie) continue;
+            const amount = player.gasDamageThisTick();
+            if (player.invulnerable || amount < player.health + player.shield) return undefined;
+            if (
+                spared === undefined
+                || player.health > spared.health
+                || (player.health === spared.health && (
+                    player.kills > spared.kills
+                    || (player.kills === spared.kills && (
+                        player.joinTime < spared.joinTime
+                        || (player.joinTime === spared.joinTime && player.id < spared.id)
+                    ))
+                ))
+            ) spared = player;
+        }
+        return spared;
+    }
+
+    /**
+     * Whether `player`'s death, about to happen, is called off because it would
+     * leave a solo match with no participant alive: the player keeps 1 health and
+     * the win check names it the winner. Never for a zombie, a player who has left
+     * or is being removed, before the match has started or after it is over.
+     */
+    sparesLastParticipant(player: Player, source: unknown): boolean {
+        return !player.isZombie
+            && !player.disconnected
+            && source !== DamageSources.Disconnect
+            && this._mustNameWinner
+            && this.livingPlayers.has(player)
+            && this.aliveCount <= 1;
+    }
+
     private _started = false;
     private _stopped = false;
     /** When the started match last had no real player connected; undefined while it has one. */
@@ -521,6 +579,7 @@ export class Game implements GameData {
 
         // Update gas
         this.gas.tick();
+        this.gasSpared = this.gas.doDamage ? this._pickGasSpared() : undefined;
 
         // First loop over players: movement, animations, & actions
         for (const player of this.livingPlayers) {

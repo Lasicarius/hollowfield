@@ -1467,13 +1467,13 @@ export class Player extends BaseGameObject.derive(ObjectCategory.Player) {
             this.activeItem.stopUse();
         }
 
-        // Gas damage
+        // Gas damage (none for the one participant `Game.gasSpared` names)
         const gas = this.game.gas;
         const now = Date.now();
         const applyScaleDamageFactor = (now - this.timeWhenLastOutsideOfGas) >= 10000;
-        if (gas.doDamage && gas.isInGas(this.position)) {
+        if (gas.doDamage && gas.isInGas(this.position) && this !== this.game.gasSpared) {
             this.piercingDamage({
-                amount: gas.scaledDamage(this.position) + (applyScaleDamageFactor ? (gas.getDef().scaleDamageFactor ?? 0) + this.additionalGasDamage : 0),
+                amount: this.gasDamageThisTick(),
                 source: DamageSources.Gas
             });
             if (applyScaleDamageFactor) {
@@ -2702,6 +2702,14 @@ export class Player extends BaseGameObject.derive(ObjectCategory.Player) {
         return amount;
     }
 
+    /** The damage this tick's gas hit does to this player; 0 when the gas does not hurt this tick or it is outside. */
+    gasDamageThisTick(): number {
+        const gas = this.game.gas;
+        if (!gas.doDamage || !gas.isInGas(this.position)) return 0;
+        const applyScaleDamageFactor = (Date.now() - this.timeWhenLastOutsideOfGas) >= 10000;
+        return gas.scaledDamage(this.position) + (applyScaleDamageFactor ? (gas.getDef().scaleDamageFactor ?? 0) + this.additionalGasDamage : 0);
+    }
+
     heal(amount: number): void {
         this.health += amount;
     }
@@ -2843,7 +2851,10 @@ export class Player extends BaseGameObject.derive(ObjectCategory.Player) {
         });
 
         if (this.health <= 0 && !this.dead) {
-            if (
+            if (this.game.sparesLastParticipant(this, source)) {
+                // The last participant alive does not die: it wins instead
+                this.health = 1;
+            } else if (
                 this.game.isTeamMode
                 && this._team?.players.some(p => !p.dead && !p.downed && !p.disconnected && p !== this)
                 && !this.downed
@@ -3058,6 +3069,10 @@ export class Player extends BaseGameObject.derive(ObjectCategory.Player) {
     // dies of death
     die(params: Omit<DamageParams, "amount">): void {
         if (this.health > 0 || this.dead) return;
+        if (this.game.sparesLastParticipant(this, params.source)) {
+            this.health = 1;
+            return;
+        }
 
         this.game.pluginManager.emit("player_will_die", {
             player: this,
