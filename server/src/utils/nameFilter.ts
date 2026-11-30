@@ -10,6 +10,13 @@
  * digits added after a word. Roots that also occur inside ordinary words are only
  * matched as a whole word (an optional plural ending allowed); the others are
  * matched anywhere in a word, or across spaces when the match starts a word.
+ *
+ * A second reading goes by sound: Cyrillic and Greek letters are read as the
+ * letters they sound like (not as the Latin letters they look like), `ph` as
+ * `f`, `y` as `i` and `q` as `g`. In it the same roots are matched again, along
+ * with the usual phonetic spellings of the whole-word roots (`nikka`, `phag`,
+ * `kyke`, `spick`, `trannie`) and those roots run together with a word such as
+ * `boy` or `hunter`.
  */
 
 import { GameConstants } from "@common/constants";
@@ -57,6 +64,55 @@ const anywhereExceptions: Readonly<Record<string, readonly [before: string, afte
 
 /** Ordinary words that a whole-word root would otherwise match */
 const ordinaryWords: ReadonlySet<string> = new Set(["jaap"]);
+
+/**
+ * The whole-word roots and their usual phonetic spellings, as read by sound
+ * (after `soundFold`): matched as a whole word, with an optional plural ending,
+ * and optionally run together with one of `compoundTails`. Spellings that are
+ * ordinary words or names elsewhere are left out on purpose: a single g
+ * (`Niger`, `Nigar`), `nikkah`, `Trani`, `Kun`, `Guk`.
+ */
+const soundRoots: readonly string[] = [
+    // The n-word by sound: a doubled g or a g with an h, or a doubled k ending in a or er
+    "n+i+(?:g{2,}|g+h+)(?:a+h*|u+h*|e+r+|a+r+|o+r+)",
+    "n+i+k{2,}(?:a+|e+r+)",
+    "f+a+g+",
+    "k+i+k+e+",
+    "s+p+i+(?:c+k*|k+)",
+    "c+h+i+n+k+",
+    "c+o{2,}n+",
+    "g+o{2,}k+",
+    "j+a+p+",
+    "p+a+k+i+",
+    "w+o+p+",
+    "b+e+a+n+e+r+",
+    "t+r+a+n{2,}i+e*",
+    "r+e+t+a+r+d+"
+];
+
+/** Words a slur is run together with in a name: `spicboi`, `fagboy`, `coonhunter` */
+const compoundTails: readonly string[] = ["boi", "boy", "hunter", "killer", "lover", "slayer"];
+
+const plural = "(?:s+|z+)?";
+const soundRegex = new RegExp(`^(?:${soundRoots.join("|")})${plural}(?:(?:${compoundTails.join("|")})${plural})?$`);
+
+/**
+ * Cyrillic and Greek letters read by sound, for slurs typed in those alphabets
+ * (the look-alike table reads them by shape instead). Lower case only: the text
+ * is lower-cased first.
+ */
+const soundsLike: Readonly<Record<string, string>> = {
+    // Russian, Ukrainian, Belarusian, Serbian and Bulgarian Cyrillic
+    "а": "a", "б": "b", "в": "v", "г": "g", "ґ": "g", "д": "d", "ђ": "dj", "е": "e", "ё": "e", "є": "e",
+    "ж": "zh", "з": "z", "ѕ": "dz", "и": "i", "і": "i", "ї": "i", "й": "i", "ј": "j", "к": "k", "л": "l",
+    "љ": "lj", "м": "m", "н": "n", "њ": "nj", "о": "o", "п": "p", "р": "r", "с": "s", "т": "t", "ћ": "c",
+    "у": "u", "ў": "u", "ф": "f", "х": "h", "ц": "c", "ч": "ch", "џ": "dz", "ш": "sh", "щ": "sh", "ъ": "",
+    "ы": "i", "ь": "", "э": "e", "ю": "u", "я": "a",
+    // Greek (accents are gone by now)
+    "α": "a", "β": "b", "γ": "g", "δ": "d", "ε": "e", "ζ": "z", "η": "i", "θ": "th", "ι": "i", "κ": "k",
+    "λ": "l", "μ": "m", "ν": "n", "ξ": "x", "ο": "o", "π": "p", "ρ": "r", "σ": "s", "ς": "s", "τ": "t",
+    "υ": "i", "φ": "f", "χ": "h", "ψ": "ps", "ω": "o"
+};
 
 /** Letters of a root that may also be written as another letter: l for i, q for g */
 const letterClasses: Readonly<Record<string, string>> = {
@@ -151,16 +207,35 @@ const lookAlikes: Readonly<Record<string, string>> = {
 /** Characters that may stand for either i or l: both readings are tried */
 const iOrL = /[1!|¡]/g;
 
-/** Splits at letter-case changes inside a word, so `BigWord` also reads as `Big Word` */
+/**
+ * Splits at letter-case changes inside a word, so `BigWord` also reads as
+ * `Big Word`, and `IamAWord` as `Iam A Word`
+ */
 function caseSplit(word: string): string[] {
-    return word.replace(/(\p{Ll})(\p{Lu})/gu, "$1 $2").split(" ");
+    return word
+        .replace(/(\p{Ll})(\p{Lu})/gu, "$1 $2")
+        .replace(/(\p{Lu})(\p{Lu}\p{Ll})/gu, "$1 $2")
+        .split(" ");
 }
 
-/** Lower case, marks removed, look-alikes mapped; `i` or `l` for the ambiguous ones */
-function fold(text: string, ambiguousAs: "i" | "l"): string {
-    const folded = text.normalize("NFKD").replace(/\p{M}/gu, "").toLowerCase().replace(iOrL, ambiguousAs);
+/** How a word is read: by the shape of its letters, or by their sound */
+type Reading = "shape" | "sound";
+
+/**
+ * Lower case, marks removed, look-alikes mapped; `i` or `l` for the ambiguous
+ * ones. Read by sound, Cyrillic and Greek letters first become the letters they
+ * sound like (`дж` is `j`), and `ph`, `y` and `q` are read as `f`, `i` and `g`.
+ */
+function fold(text: string, ambiguousAs: "i" | "l", reading: Reading = "shape"): string {
+    let folded = text.normalize("NFKD").replace(/\p{M}/gu, "").toLowerCase().replace(iOrL, ambiguousAs);
+    if (reading === "sound") {
+        let sounded = "";
+        for (const char of folded.replace(/дж/g, "j")) sounded += soundsLike[char] ?? char;
+        folded = sounded;
+    }
     let out = "";
     for (const char of folded) out += lookAlikes[char] ?? char;
+    if (reading === "sound") out = out.replace(/ph/g, "f").replace(/y/g, "i").replace(/q/g, "g");
     return out;
 }
 
@@ -169,10 +244,10 @@ function lettersOnly(word: string): string {
     return word.replace(/[^a-z]/g, "");
 }
 
-function wordsOf(text: string, ambiguousAs: "i" | "l"): { typed: string[], words: string[], parts: string[] } {
+function wordsOf(text: string, ambiguousAs: "i" | "l", reading: Reading): { typed: string[], words: string[], parts: string[] } {
     const spaced = text.split(/\s+/).filter(word => word !== "");
     // The letters of each word as typed
-    const typed = spaced.map(word => lettersOnly(fold(word, ambiguousAs))).filter(letters => letters !== "");
+    const typed = spaced.map(word => lettersOnly(fold(word, ambiguousAs, reading))).filter(letters => letters !== "");
 
     // A single letter separated by spaces is read as part of the words next to
     // it: "a b c" is "abc", and "a bc" is "abc"
@@ -187,26 +262,30 @@ function wordsOf(text: string, ambiguousAs: "i" | "l"): { typed: string[], words
         previous = letters;
     }
 
-    // Each word also split at letter-case changes and punctuation, for whole-word
-    // roots, and read once more without the digits at its ends
-    const pieces = spaced.flatMap(caseSplit).flatMap(part => part.split(/[_\-.,:;~*#/\\=]+/));
+    // Each word also split at letter-case changes and at punctuation of any kind
+    // (full-width and other scripts' punctuation included), for whole-word roots,
+    // and read once more without the digits at its ends
+    const pieces = spaced.flatMap(caseSplit).flatMap(part => part.split(/[^\p{L}\p{N}@$+€¢£!|¡]+/u));
     const parts = [...pieces, ...pieces.map(piece => piece.replace(/^[0-9]+|[0-9]+$/g, ""))]
-        .map(part => lettersOnly(fold(part, ambiguousAs)))
+        .map(part => lettersOnly(fold(part, ambiguousAs, reading)))
         .filter(part => part !== "");
     return { typed, words, parts };
 }
 
 /** Whether a name contains a slur, looking through the usual dodges. */
 export function containsSlur(name: string): boolean {
-    for (const ambiguousAs of ["i", "l"] as const) {
-        const { typed, words, parts } = wordsOf(name, ambiguousAs);
-        // Anywhere inside a word as typed
-        if (typed.some(word => anywhereRegex.test(word))) return true;
-        // Across spaces, when the match starts at the start of a word: "ab cd"
-        for (let i = 0; i < typed.length - 1; i++) {
-            if (startRegex.test(typed.slice(i).join(""))) return true;
+    for (const reading of ["shape", "sound"] as const) {
+        for (const ambiguousAs of ["i", "l"] as const) {
+            const { typed, words, parts } = wordsOf(name, ambiguousAs, reading);
+            // Anywhere inside a word as typed
+            if (typed.some(word => anywhereRegex.test(word))) return true;
+            // Across spaces, when the match starts at the start of a word: "ab cd"
+            for (let i = 0; i < typed.length - 1; i++) {
+                if (startRegex.test(typed.slice(i).join(""))) return true;
+            }
+            const whole = reading === "shape" ? wordRegex : soundRegex;
+            if ([...words, ...parts].some(word => !ordinaryWords.has(word) && whole.test(word))) return true;
         }
-        if ([...words, ...parts].some(word => !ordinaryWords.has(word) && wordRegex.test(word))) return true;
     }
     return false;
 }

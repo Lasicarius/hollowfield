@@ -10,6 +10,7 @@
 
 import { GameConstants } from "../../common/src/constants";
 import { cleanName, containsSlur } from "../../server/src/utils/nameFilter";
+import { languages, ordinaryNameSet } from "./ordinaryNames";
 
 let passed = 0;
 let failed = 0;
@@ -97,6 +98,51 @@ const dodges = [
     "kike123",
     "99spic"
 ];
+console.log("\nSpellings by sound, other alphabets and run-together words are caught");
+const bySound = [
+    // Phonetic spellings
+    "nikka",
+    "Nikkas",
+    "N1KKA",
+    "nygger",
+    "nigher",
+    "phag",
+    "phaggot",
+    "kyke",
+    "kykes",
+    "spick",
+    "Spick Boy",
+    "trannie",
+    "TRANNIES",
+    // Run together with another word
+    "spicboi",
+    "fagboy",
+    "coonhunter",
+    "IamAFag",
+    "JapLover",
+    // Written in another alphabet
+    "ниггер",
+    "НИГГЕРЫ",
+    "нигга",
+    "фаггот",
+    "Фаг",
+    "спик",
+    "чинк",
+    "джап",
+    "паки",
+    "транни",
+    "ретард",
+    "νιγγερ",
+    "nigгер", // mixed alphabets
+    // Full-width and other scripts' punctuation between the pieces
+    "ｆａｇ。",
+    "spic・boi",
+    "ｃｏｏｎ、"
+];
+const soundMissed = bySound.filter(name => cleanName(name) !== defaultName);
+check(`${bySound.length} spellings by sound, in Cyrillic or Greek, or run together become "${defaultName}"`, soundMissed.length === 0,
+    `missed: ${JSON.stringify(soundMissed)}`);
+
 const missed = dodges.filter(name => cleanName(name) !== defaultName);
 check(`${dodges.length} dodged spellings become "${defaultName}"`, missed.length === 0, `missed: ${JSON.stringify(missed)}`);
 check("containsSlur agrees on every dodge", dodges.every(containsSlur));
@@ -177,6 +223,17 @@ const ordinary = [
 const changed = ordinary.filter(name => cleanName(name) !== name);
 check(`${ordinary.length} ordinary names and words pass unchanged`, ordinary.length >= 40 && changed.length === 0,
     `changed: ${JSON.stringify(changed.map(name => [name, cleanName(name)]))}`);
+
+console.log("\nA large set of ordinary names and words in many languages passes");
+{
+    const set = ordinaryNameSet();
+    const caught = set.filter(containsSlur);
+    // "Kike", the Spanish short form of Enrique, is spelled exactly like a slur on
+    // the list: it is caught, as it was before the reading by sound was added
+    const conflicts = caught.filter(name => !/(^|\s)Kike(\s|$)/.test(name));
+    check(`${set.length} ordinary names and words in ${Object.keys(languages).length} languages and ten scripts are not caught, apart from the Spanish name Kike (${caught.length - conflicts.length} names)`,
+        set.length >= 2000 && conflicts.length === 0, `caught: ${JSON.stringify(conflicts.slice(0, 20))}`);
+}
 
 console.log("\nMarkup and invisible characters");
 const markup: [string, string][] = [
