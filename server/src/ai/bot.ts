@@ -486,6 +486,8 @@ export class BotAgent extends Agent {
         const B = Tuning.bots;
         if (distanceSq < B.sightIntoBuildings * B.sightIntoBuildings) return true;
         if (other === this._attacker && this._now <= this._attackerUntil) return true;
+        // Bots pay less attention to each other than to real players (see `botSightRange`)
+        if (other.isBot && distanceSq > B.botSightRange * B.botSightRange) return false;
         const there = this.brain.places.placeAt(other.position.x, other.position.y, other.layer);
         return there === undefined || there === this._here;
     }

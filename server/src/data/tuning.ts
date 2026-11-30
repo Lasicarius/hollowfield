@@ -109,6 +109,13 @@ export const DefaultTuning = {
     bots: {
         /** How far a bot notices enemies and loot. */
         sightRange: 50,
+        /**
+         * How far a bot notices another bot that has not hurt it. Shorter than `sightRange`, so
+         * bots mostly fight each other when they meet at close quarters and a match is not
+         * decided between bots before a real player gets there. Real players are noticed at
+         * the full `sightRange`. Set it to `sightRange` for bots that treat everyone alike.
+         */
+        botSightRange: 22,
         /** Delay between first seeing a target and reacting to it; each bot gets its own value in this range. */
         reactionTime: { min: 0.2, max: 0.5 },
         /** Typical aiming mistake in degrees, against a standing and against a moving target. */
@@ -136,7 +143,7 @@ export const DefaultTuning = {
          * closer than `fistRange` (drawn once per bot). The others punch a participant only after
          * being hit by them; every bot punches a zombie that gets that close.
          */
-        brawlChance: 0.25,
+        brawlChance: 0.1,
         /**
          * A bot outside a roofed building notices a participant inside it only when closer than this
          * many units (a person outside sees the roof, not the room), unless that participant hit it
