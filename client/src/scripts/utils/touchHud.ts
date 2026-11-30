@@ -249,6 +249,13 @@ class TouchHudClass {
         window.addEventListener("orientationchange", schedule);
         window.visualViewport?.addEventListener("resize", schedule);
 
+        // The safe area can change with no resize event at all: a web view inside an app gets
+        // its insets only after the page has loaded, and a phone turned from one side to the
+        // other keeps its size. The probe's border box is the four insets, so it changes with them.
+        if (typeof ResizeObserver !== "undefined") {
+            new ResizeObserver(schedule).observe(probe, { box: "border-box" });
+        }
+
         this.update();
     }
 
