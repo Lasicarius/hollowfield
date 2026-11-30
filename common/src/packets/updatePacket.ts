@@ -36,6 +36,7 @@ function serializePlayerData(
         perks,
       //  updatedPerks,
         teamID,
+        zombieKills,
         blockEmoting
     }: PlayerData
 ): void {
@@ -56,6 +57,7 @@ function serializePlayerData(
     const hasPerks              = perks !== undefined;
    // const hasUpdatedPerks       = updatedPerks !== undefined;
     const hasTeamID             = teamID !== undefined;
+    const hasZombieKills        = zombieKills !== undefined;
 
     strm.writeBooleanGroup2(
         hasMinMax,
@@ -76,7 +78,8 @@ function serializePlayerData(
         blockEmoting
     );
 
-    strm.writeBooleanGroup(hasInfection/*, hasUpdatedPerks*/);
+    // Bit 1 stays reserved for the disabled updatedPerks field
+    strm.writeBooleanGroup(hasInfection, false/*, hasUpdatedPerks*/, hasZombieKills);
 
     strm.writeUint8(pingSeq);
 
@@ -270,6 +273,10 @@ function serializePlayerData(
     if (hasTeamID) {
         strm.writeUint8(teamID);
     }
+
+    if (hasZombieKills) {
+        strm.writeUint16(zombieKills);
+    }
 }
 
 function deserializePlayerData(strm: SuroiByteStream): PlayerData {
@@ -292,7 +299,7 @@ function deserializePlayerData(strm: SuroiByteStream): PlayerData {
         blockEmoting
     ] = strm.readBooleanGroup2();
 
-    const [hasInfection/*, hasUpdatedPerks*/] = strm.readBooleanGroup();
+    const [hasInfection, /* hasUpdatedPerks */, hasZombieKills] = strm.readBooleanGroup();
 
     const data: SDeepMutable<PlayerData> = {
         pingSeq: strm.readUint8(),
@@ -455,6 +462,10 @@ function deserializePlayerData(strm: SuroiByteStream): PlayerData {
         data.teamID = strm.readUint8();
     }
 
+    if (hasZombieKills) {
+        data.zombieKills = strm.readUint16();
+    }
+
     return data;
 }
 
@@ -571,6 +582,8 @@ export interface PlayerData {
     perks?: PerkDefinition[]
   //  updatedPerks?: PerkDefinition[]
     teamID?: number
+    /** Zombies the player has killed (u16). Sent when it changes, and never in games without zombies */
+    zombieKills?: number
 }
 
 export interface UpdateDataCommon {
