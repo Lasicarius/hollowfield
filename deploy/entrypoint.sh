@@ -111,54 +111,9 @@ fi
 
 dist="$APP_DIR/client/dist"
 
-# The client's runtime configuration: where its API is, and the community link
-# when one is set. DISCORD_URL must be https with a host and at most a plain path.
-discord_entry=""
-if [ -n "${DISCORD_URL:-}" ]; then
-    discord_pattern='^https://[A-Za-z0-9][A-Za-z0-9.-]{0,252}(:[0-9]{1,5})?(/[A-Za-z0-9._~/-]{0,200})?$'
-    if [[ "$DISCORD_URL" =~ $discord_pattern ]]; then
-        discord_entry=", discordUrl: \"$DISCORD_URL\""
-    else
-        echo "DISCORD_URL is not a plain https:// address; the Discord link is left out" >&2
-    fi
-fi
-cat > "$dist/config.js" <<EOF
-window.__GAME_CONFIG__ = Object.assign({ apiUrl: "$PUBLIC_URL", webUrl: "$PUBLIC_URL"$discord_entry }, window.__GAME_CONFIG__);
-EOF
-
-# Every built page asks search engines not to index it. Only the released site
-# may drop that: the build writes the released host (lower case, no scheme, port
-# or path) into release-host.txt, empty while none is set. When it is the host
-# of PUBLIC_URL, the tag is removed below; anywhere else, or without the file,
-# it stays.
-robots_tag='<meta name="robots" content="noindex">'
-release_host=""
-if [ -f "$dist/release-host.txt" ]; then
-    release_host="$(head -n 1 "$dist/release-host.txt" | tr -d '[:space:]' | tr '[:upper:]' '[:lower:]')"
-fi
-public_host="${PUBLIC_URL#*://}"
-public_host="$(printf '%s' "${public_host%%:*}" | tr '[:upper:]' '[:lower:]')"
-if [ -n "$release_host" ] && [ "$release_host" = "$public_host" ]; then indexed=1; else indexed=0; fi
-
-# Built pages may name their own address as __PUBLIC_URL__ (canonical links,
-# share cards); put the real one in, and drop the noindex tag on the released
-# site. The pages as built are kept aside on the first start, so a later start,
-# with another address or on another host, starts from them again.
-templates="$APP_DIR/client/.html-templates"
-while IFS= read -r -d '' page; do
-    relative="${page#"$dist"/}"
-    template="$templates/$relative"
-    if [ ! -f "$template" ]; then
-        grep -qF -e "__PUBLIC_URL__" -e "$robots_tag" "$page" || continue
-        mkdir -p "$(dirname "$template")"
-        cp "$page" "$template"
-    fi
-    content="$(cat "$template"; printf x)"
-    content="${content%x}"
-    content="${content//__PUBLIC_URL__/$PUBLIC_URL}"
-    if [ "$indexed" = 1 ]; then content="${content//"$robots_tag"/}"; fi
-    printf '%s' "$content" > "$page"
-done < <(find "$dist" -name '*.html' -type f -print0)
+# config.js, the public address in the built pages, and the noindex tag on the
+# released host only (see deploy/prepare-client.sh)
+bash "$APP_DIR/deploy/prepare-client.sh" "$dist"
 
 case "$TRUST_PROXY" in
     0)
@@ -186,9 +141,7 @@ echo "Game sockets:    $GAME_ADDRESS"
 echo "Allowed origins: $ALLOWED_ORIGINS"
 echo "Player address:  $TRUST_PROXY"
 echo "Client build:    $(tr -d '\n ' < "$dist/build.json")"
-echo "Discord link:    $([ -n "$discord_entry" ] && echo "$DISCORD_URL" || echo none)"
 echo "Analytics:       ${ANALYTICS_DB:-off}"
-echo "Indexing:        $([ "$indexed" = 1 ] && echo "allowed ($public_host is the released host)" || echo "off (pages keep noindex)")"
 
 cd "$APP_DIR/server"
 bun src/server.ts &
