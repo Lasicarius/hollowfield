@@ -769,14 +769,17 @@ Client to server; the server acts on it only when `NODE_ENV === "development"` (
 - **Server.** `Player.processInputs` stores the packet's `pingSeq`; `Game.onMessage` calls it only for joined, living players while the game is not over. Every Update's player data carries the stored value, so the same number is echoed on every tick until a newer input arrives. Before any input the echo is 0.
 - **Ping.** `UIManager.updateUI` (`client/src/scripts/managers/uiManager.ts`) looks up `seqsSent[pingSeq]`. If present it records `Date.now() - sentTime` as the ping and clears the slot, so each number is measured once. The value is the round trip plus up to one tick of server wait plus the client's processing delay. Because input is ignored for dead players, the echo stops advancing while spectating and the ping graph stops.
 
-### Measured cost (local)
+### Measured cost
 
-Measured with `tests/src/stressTest.ts` against a production-mode server on a single development machine, clients on the same machine, so the numbers describe message sizes and simulation cost, not network conditions. Tick times are from the game worker's own log. Staging figures should replace these once a staging host exists.
+Measured with `tests/src/stressTest.ts`. Tick times are from the game worker's own log. The first two rows are a production-mode server on a single development machine with the clients on the same machine, so they describe message sizes and simulation cost, not network conditions. The third is the staging container on Railway (shared virtual CPUs) with the clients on another continent.
 
 | Scenario | Clients | Tick, average | Tick, worst | Ticks over the 25 ms budget | Down per client | Up per client | Largest message |
 | --- | --- | --- | --- | --- | --- | --- | --- |
 | `normal` map (1632 units), bots spread out, 110 s | 41 | 0.9 to 1.2 ms | 4.1 ms | 0 | 1.1 to 1.4 kB/s, 38 msg/s | 0.23 to 0.28 kB/s, 25 msg/s | 27,160 B (the Map packet, once) |
 | `melee_madness` map (384 units), everyone in view and fighting, 75 s | 40 falling to 21 | 0.8 to 1.2 ms | 5.4 ms | 0 | 3.3 to 5.7 kB/s, 39 msg/s | 0.25 to 0.29 kB/s, 26 msg/s | 4,145 B |
+| Staging, `normal` map, bots spread out and not fighting, 170 s, over the internet | 40 simulated plus 2 browsers | 2.5 to 3.3 ms | 23.2 ms | 0 | 1.1 to 1.5 kB/s, 38 to 40 msg/s | 0.24 to 0.29 kB/s, 23 to 28 msg/s | 26,789 B (the Map packet, once) |
+
+The staging host's cores are about three times slower than the development machine's for this work, and its worst tick came close to the budget once in 170 seconds with the average at an eighth of it. Anything added to the tick has to be judged on that host, not locally.
 
 These are payload bytes. Each message also costs WebSocket, TLS and TCP/IP framing, roughly 60 to 70 bytes, which at 40 messages a second adds about 2.5 kB/s in each busy direction: more than the payload on a quiet map.
 

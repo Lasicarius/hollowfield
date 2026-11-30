@@ -76,6 +76,15 @@ Nothing else has to be configured on Railway: the container takes its public add
 
 Railway's edge terminates TLS, redirects plain http to https, carries WebSockets, and overwrites the `X-Real-IP` header with the player's address (a value sent by the client does not survive), which is why `TRUST_PROXY` defaults to `x-real-ip` there. Changing a variable restarts the service with the same image and the same client build, so players are not asked to update; a `railway up` builds a new image and a new client build.
 
+**Region.** A new service starts in the workspace's default region. This is a real-time game and every 100 ms of round trip is felt, so put the service near its players:
+
+```sh
+railway status --json | grep -o '"multiRegionConfig":{[^}]*}}'    # where it runs now, by region id
+railway scale southeast-asia=1 <current region id>=0 --service <service>
+```
+
+Run exactly **one** replica. With two, in one region or in two, matchmaking and the game socket land on different containers and nobody can join. Name the region being left by the id the first command prints (for example `sfo`): a short name such as `us-west` can resolve to a different id and leave the old replica running. Check the result in the command's output. The volume moves with the service. Set `REGION_ID` and `REGION_NAME` to what the client's server list should show.
+
 ### Settings
 
 | Variable | Default | Meaning |
