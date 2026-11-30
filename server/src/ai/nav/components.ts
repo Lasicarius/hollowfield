@@ -7,11 +7,19 @@ import { NO_STAIR, type NavGrid } from "./navGrid";
 
     Two nodes have the same component when a walker could get from one to the
     other through doors (and breakable obstacles, for the set built with
-    `breaking`), across stairs. The labels are
-    computed once with the grid. When obstacles change, cells that became passable
-    merge the components around them (a union-find over the labels); cells that
-    became blocked are left as they were. So the labels only ever say "connected"
-    too often, never too rarely: "different components" is always a safe "no path".
+    `breaking`), across stairs. The labels are computed once with the grid.
+
+    Steps are not all two-way: a step onto a stair cell can move the walker to
+    another layer, and the same step back may not return it. A node beside a stair
+    can be left but perhaps never entered, so a plain flood fill would give it a
+    label of its own. After the fill, every step that touches a stair cell joins
+    the labels at its two ends (a union-find over the labels), so the labels are
+    those of the two-way closure of the step graph: they may say "connected" for
+    a pair a one-way stair separates, never "not connected" for a pair a walk joins.
+
+    When obstacles change, cells that became passable merge the components around
+    them; cells that became blocked are left as they were. Both errors go the same
+    way: "different components" is always a safe "no path".
 */
 export class Components {
     /** Component label per node, -1 for a node nobody can stand on. */
@@ -27,6 +35,7 @@ export class Components {
         const start = performance.now();
         this._labels = new Int32Array(grid.layers.length * grid.cells).fill(-1);
         this._labelAll();
+        this._joinStairSteps();
         this.buildTime = performance.now() - start;
     }
 
@@ -98,6 +107,38 @@ export class Components {
                         }
                         queue[tail++] = next;
                     });
+                }
+            }
+        }
+    }
+
+    /** Joins the labels at both ends of every step that starts or ends on a stair cell. */
+    private _joinStairSteps(): void {
+        const { grid } = this;
+        const { width, height, cells, layers } = grid;
+        const labels = this._labels;
+        const done = new Uint8Array(cells);
+        for (const layer of layers) {
+            const stairTo = layer.stairTo;
+            for (let c = 0; c < cells; c++) {
+                if (stairTo[c] === NO_STAIR) continue;
+                const x = c % width;
+                const y = (c - x) / width;
+                // the stair cell and its four neighbours, on every layer
+                for (let d = 0; d < 5; d++) {
+                    const nx = d === 1 ? x + 1 : d === 2 ? x - 1 : x;
+                    const ny = d === 3 ? y + 1 : d === 4 ? y - 1 : y;
+                    if (nx < 0 || ny < 0 || nx >= width || ny >= height) continue;
+                    const nc = ny * width + nx;
+                    if (done[nc]) continue;
+                    done[nc] = 1;
+                    for (let li = 0; li < layers.length; li++) {
+                        const node = li * cells + nc;
+                        if (labels[node] < 0) continue;
+                        this._forNeighbours(li, nc, next => {
+                            if (labels[next] >= 0) this._union(labels[node], labels[next]);
+                        });
+                    }
                 }
             }
         }
