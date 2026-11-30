@@ -7,8 +7,9 @@
  * With no check named, all of them run. `--out` is where the loot table and the debug picture are
  * written (default: a new temporary folder). Exits with 1 if any check fails.
  *
- * - generation: five seeds; no two ground-level buildings overlap, everything is on land and
- *   inside the map, nothing sits in a doorway, and the fixed layout is the same every time.
+ * - generation: five seeds; no two ground-level buildings overlap (walls, roofs and the solid
+ *   things they bring), no street runs under a roof, everything is on land and inside the map,
+ *   nothing sits in a doorway, and the fixed layout is the same every time.
  * - loot: ten matches (`--loot-seeds <n>` for more); loot totalled by building and category;
  *   each building's role holds in every single match, not only in the sum.
  * - gas: 100 seeds stepped through every stage; nested circles, a final point in the core on open ground.
@@ -148,9 +149,10 @@ function doorway(door: AnyObject): RectangleHitbox {
 function layoutSignature(game: AnyObject, server: Server): string {
     const records = server.VillageRecords.get(game.map) ?? [];
     const fixed = records.map(r => `${r.placement.idString}@${r.building.position.x},${r.building.position.y}/${r.building.orientation}/${r.building.layer}`);
-    const wreckIds = new Set<string>([...server.VillageLayout.wrecks, ...server.VillageLayout.dressing].map((w: AnyObject) => w.idString));
+    // The layout's own wrecks and props, told from filler of the same kind by where they stand
+    const fixedAt = new Set<string>([...server.VillageLayout.wrecks, ...server.VillageLayout.dressing].map((w: AnyObject) => `${w.idString}@${w.position.x},${w.position.y}`));
     const wrecks = objectsOf(game, ObjectCategory.Obstacle)
-        .filter(o => wreckIds.has(o.definition.idString) && o.parentBuilding === undefined)
+        .filter(o => fixedAt.has(`${o.definition.idString}@${o.position.x},${o.position.y}`) && o.parentBuilding === undefined)
         .map(o => `${o.definition.idString}@${o.position.x},${o.position.y}/${o.rotation}`)
         .sort();
     // Upstream interiors pick one of several furniture layouts per match; only where each piece sits is fixed
@@ -168,16 +170,36 @@ function checkGeneration(server: Server): void {
         const records: AnyObject[] = server.VillageRecords.get(game.map) ?? [];
         const before = failures;
 
-        // 1. Ground-level buildings do not overlap (the bunker under the church is on another layer)
+        // 1. Ground-level buildings do not overlap (the bunker under the church is on another layer).
+        // A building's footprint is its walls, its roof and every solid thing it brought, yard
+        // props included. Pieces drawn on the ground only (streets, tracks, fields, scorched earth)
+        // may lie under another building's yard, but no street or track runs under walls or a roof.
         const ground = records.filter(r => r.building.layer === Layer.Ground);
-        for (let i = 0; i < ground.length; i++) {
-            for (let j = i + 1; j < ground.length; j++) {
-                // A bridge carries the street, so the two meet at its ends
-                const ids = [ground[i].placement.idString, ground[j].placement.idString];
-                const bridgeAndStreet = ids.includes("village_streets") && (ground[i].building.definition.bridgeHitbox || ground[j].building.definition.bridgeHitbox);
-                if (!bridgeAndStreet && ground[i].building.spawnHitbox.collidesWith(ground[j].building.spawnHitbox)) {
-                    fail(`seed ${seed}: ${ground[i].placement.idString} overlaps ${ground[j].placement.idString}`);
+        const footprint = (r: AnyObject): Hitbox[] => [
+            ...(r.building.hitbox ? [r.building.hitbox] : []),
+            ...(r.building.scopeHitbox ? [r.building.scopeHitbox] : []),
+            ...r.obstacles.filter((o: AnyObject) => o.layer === Layer.Ground && !o.definition.noCollisions && !o.definition.invisible).map((o: AnyObject) => o.hitbox)
+        ];
+        const solid = ground.map(r => ({ r, parts: footprint(r) })).filter(x => x.parts.length > 0 && !x.r.building.definition.bridgeHitbox);
+        for (let i = 0; i < solid.length; i++) {
+            for (let j = i + 1; j < solid.length; j++) {
+                const a = solid[i];
+                const b = solid[j];
+                if (!a.r.building.spawnHitbox.collidesWith(b.r.building.spawnHitbox)) continue;
+                if (a.parts.some(p => b.parts.some(q => p.collidesWith(q)))) {
+                    fail(`seed ${seed}: ${a.r.placement.idString} at ${a.r.building.position.x},${a.r.building.position.y} overlaps ${b.r.placement.idString} at ${b.r.building.position.x},${b.r.building.position.y}`);
                 }
+            }
+        }
+        const roads: Hitbox[] = [...Object.values(server.VillageLayout.streets), ...Object.values(server.VillageLayout.tracks ?? {})] as Hitbox[];
+        for (const { r } of solid) {
+            const under = [...(r.building.hitbox ? [r.building.hitbox] : []), ...(r.building.scopeHitbox ? [r.building.scopeHitbox] : [])];
+            if (roads.some(road => under.some(h => road.collidesWith(h)))) fail(`seed ${seed}: a street or track runs under the walls or roof of ${r.placement.idString} at ${r.building.position.x},${r.building.position.y}`);
+        }
+        // Bridges stand on the creek and do not touch another building's footprint
+        for (const bridge of ground.filter(r => r.building.definition.bridgeHitbox)) {
+            for (const { r } of solid) {
+                if (footprint(r).some(h => h.collidesWith(bridge.building.hitbox))) fail(`seed ${seed}: ${r.placement.idString} overlaps the bridge at ${bridge.building.position.x},${bridge.building.position.y}`);
             }
         }
 

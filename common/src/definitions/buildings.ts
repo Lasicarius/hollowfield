@@ -2015,15 +2015,15 @@ const villageTrack = (x0: number, y0: number, x1: number, y1: number, width: num
  */
 export const VillageTrackLayout = {
     /** From the creek in the north-west across both lanes to the north-east. */
-    north: villageTrack(292, 278, 800, 278, 10),
-    /** From the creek in the south-west across both lanes to the south-east. */
-    south: villageTrack(300, 758, 800, 758, 10),
-    /** North off the north track, into the wood. */
-    spurNorth: villageTrack(440, 230, 440, 278, 8),
-    /** South off the south track, near its east end. */
-    spurSouthEast: villageTrack(780, 758, 780, 790, 8),
-    /** South off the south track, in the middle. */
-    spurSouth: villageTrack(620, 758, 620, 785, 8)
+    north: villageTrack(300, 292, 800, 292, 10),
+    /** From the footbridge over the creek in the south-west across both lanes to the storage yard. */
+    south: villageTrack(286, 758, 800, 758, 10),
+    /** North off the north track, through the wood to the open side of the cabin's yard. */
+    spurNorth: villageTrack(436, 252, 436, 292, 8),
+    /** South off the south track, near its east end, into the storage yard. */
+    spurSouthEast: villageTrack(800, 758, 800, 800, 8),
+    /** South off the south track, in the middle, to the trailers. */
+    spurSouth: villageTrack(620, 758, 620, 774, 8)
 };
 
 const villageStreetColors = {

@@ -61,13 +61,96 @@ export interface VillageBuildingPlacement {
     readonly label?: string
     readonly position: Vector
     readonly orientation: Orientation
+    /** The place outside the core this building belongs to, if any (see `VillageOutskirts`). */
+    readonly place?: string
 }
 
 export interface VillageObstaclePlacement {
     readonly idString: string
     readonly position: Vector
-    /** For obstacles that turn in quarter turns, 0..3; 0 is as drawn (a car pointing east). */
+    /**
+     * For obstacles that turn in quarter turns, 0..3; 0 is as drawn (a car pointing east). For
+     * obstacles that turn freely (trees, rocks, stumps), an angle in radians.
+     */
     readonly rotation: number
+    /** The place outside the core this obstacle belongs to, if any. */
+    readonly place?: string
+}
+
+/**
+ * A place outside the village core: a few buildings, wrecks and props that read as one scene,
+ * with a loot role. Positions in its lists are relative to its centre, so a place can be moved
+ * as a whole by changing `center`.
+ */
+export interface VillagePlaceSpec {
+    /** A short name for checks and tools. */
+    readonly name: string
+    /** The label drawn on the map at the centre, if any. */
+    readonly label?: string
+    readonly center: Vector
+    /** Roughly how far the place reaches from its centre, for tools that ask whether someone is there. */
+    readonly radius: number
+    /** The role its buildings and loot containers roll for; a building may name another. */
+    readonly role: VillageRole
+    readonly buildings?: ReadonlyArray<readonly [idString: string, x: number, y: number, orientation: Orientation, role?: VillageRole]>
+    readonly wrecks?: ReadonlyArray<readonly [idString: string, x: number, y: number, rotation: number]>
+    readonly dressing?: ReadonlyArray<readonly [idString: string, x: number, y: number, rotation: number]>
+    /** Spots on the ground where one find is rolled from the role's table every match. */
+    readonly floorLoot?: ReadonlyArray<readonly [x: number, y: number]>
+}
+
+export interface VillagePlace {
+    readonly name: string
+    readonly label?: string
+    readonly center: Vector
+    readonly radius: number
+    readonly role: VillageRole
+    readonly buildings: readonly VillageBuildingPlacement[]
+    readonly wrecks: readonly VillageObstaclePlacement[]
+    readonly dressing: readonly VillageObstaclePlacement[]
+    readonly floorLoot: readonly Vector[]
+}
+
+/** Turns a place written relative to its centre into map coordinates. */
+function makePlace(spec: VillagePlaceSpec): VillagePlace {
+    const { name, center } = spec;
+    const at = (x: number, y: number): Vector => Vec(center.x + x, center.y + y);
+    return {
+        name,
+        label: spec.label,
+        center,
+        radius: spec.radius,
+        role: spec.role,
+        buildings: (spec.buildings ?? []).map(([idString, x, y, orientation, role]) => ({
+            idString, role: role ?? spec.role, position: at(x, y), orientation, place: name
+        })),
+        wrecks: (spec.wrecks ?? []).map(([idString, x, y, rotation]) => ({ idString, position: at(x, y), rotation, place: name })),
+        dressing: (spec.dressing ?? []).map(([idString, x, y, rotation]) => ({ idString, position: at(x, y), rotation, place: name })),
+        floorLoot: (spec.floorLoot ?? []).map(([x, y]) => at(x, y))
+    };
+}
+
+type Prop = readonly [idString: string, x: number, y: number, rotation: number];
+
+/** Props given in map coordinates, made relative to a place's centre. */
+const relativeTo = (center: Vector, props: readonly Prop[]): Prop[] =>
+    props.map(([idString, x, y, rotation]) => [idString, x - center.x, y - center.y, rotation]);
+
+/**
+ * A straight row of fence pieces from one point to another (map coordinates, along x or y), with
+ * the pieces whose index is in `gaps` left out. Each piece is 8.4 units long; they are spread so
+ * that neighbours do not quite touch.
+ */
+function fenceRow(x0: number, y0: number, x1: number, y1: number, gaps: readonly number[] = []): Prop[] {
+    const along = Math.hypot(x1 - x0, y1 - y0);
+    const pieces = Math.max(1, Math.floor(along / 8.5));
+    const out: Prop[] = [];
+    for (let i = 0; i < pieces; i++) {
+        if (gaps.includes(i)) continue;
+        const t = (i + 0.5) / pieces;
+        out.push(["fence", x0 + (x1 - x0) * t, y0 + (y1 - y0) * t, x0 === x1 ? 1 : 0]);
+    }
+    return out;
 }
 
 /** Loot table for the big containers and floor spots of each role. */
@@ -111,6 +194,307 @@ const smallContainers = new Set([
 const streetOffset = (hitbox: RectangleHitbox): RectangleHitbox => hitbox.transform(CENTER) as RectangleHitbox;
 
 /**
+ * The places around the core, clockwise from the north-west, then the farm's additions. Every
+ * place has at least two ways in and something that can be seen from a distance. The dirt tracks
+ * that join them are in `VillageTrackLayout` (common/src/definitions/buildings.ts).
+ */
+export const VillageOutskirts: readonly VillagePlace[] = [
+    // A fishing hut on the east bank of the creek, its plank jetty on the water, and a footbridge
+    makePlace({
+        name: "creek hut north",
+        center: Vec(290, 232),
+        radius: 40,
+        role: "shack",
+        buildings: [
+            ["river_hut_1", 0, 0, 2],
+            ["small_bridge", -33, -42, 1]
+        ],
+        dressing: [
+            ["lily_pad", -32, 36, 0],
+            ["lily_pad", -35, 49, 2],
+            ["river_rock", -33, 68, 0],
+            ["small_logs_pile", 26, 30, 0],
+            ["regular_crate", 25, -30, 0]
+        ]
+    }),
+    // A hunters' stand where the west lane ends in the north
+    makePlace({
+        name: "lookout",
+        center: Vec(395, 192),
+        radius: 30,
+        role: "cabin",
+        buildings: [
+            ["hunting_stand", 0, 0, 0]
+        ],
+        wrecks: [
+            // Abandoned where the west lane gives out
+            ["wreck_car_burnt", -35, -17, 1]
+        ],
+        dressing: [
+            ["small_logs_pile", 24, 22, 1],
+            ["hatchet_stump", 24, -14, 0],
+            ["bush", -22, -26, 0],
+            ["bush", 26, 4, 0]
+        ],
+        floorLoot: [[-14, 24]]
+    }),
+    // A log cabin with its porch and outhouse in a clearing of the north wood
+    makePlace({
+        name: "cabin",
+        label: "Cabin",
+        center: Vec(488, 210),
+        radius: 65,
+        role: "cabin",
+        buildings: [
+            ["cabin", 0, 0, 0]
+        ],
+        wrecks: [
+            // Left on the north track where the cabin's path leaves it
+            ["wreck_car_1", -14, 87, 0]
+        ],
+        dressing: [
+            // The fire in the clearing west of the cabin's yard, with stumps to sit on
+            ["fire_pit", -70, 50, 0],
+            ["stump", -82, 42, 0],
+            ["stump", -58, 40, 0],
+            ["stump", -70, 64, 0],
+            ["large_logs_pile", 70, 32, 1],
+            ["small_logs_pile", -84, 66, 0],
+            ["regular_crate", -88, 26, 0]
+        ]
+    }),
+    // A small graveyard behind the church: rows of stones and crosses, fenced on three sides
+    makePlace({
+        name: "graveyard",
+        center: Vec(558, 326),
+        radius: 35,
+        role: "shack",
+        dressing: relativeTo(Vec(558, 326), [
+            // The north side, open in the middle towards the track
+            ...fenceRow(528, 304, 553, 304),
+            ...fenceRow(563, 304, 588, 304),
+            ...fenceRow(524, 307, 524, 348),
+            ...fenceRow(592, 307, 592, 348),
+            ...[0, 1, 2].flatMap(row => [0, 1, 2, 3].map((col): Prop => [
+                (row + col) % 2 === 0 ? "gravestone" : "grave_cross",
+                536 + col * 14,
+                314 + row * 13,
+                0
+            ])),
+            ["urn", 530, 344, 0],
+            ["urn", 586, 344, 0],
+            ["dormant_oak_tree", 512, 318, 0],
+            ["dead_pine_tree", 604, 332, 0],
+            ["regular_crate", 600, 352, 0]
+        ])
+    }),
+    // The helicopter, come down across the east lane in a scorched clearing, with a guard post
+    makePlace({
+        name: "crash site",
+        label: "Crash Site",
+        center: Vec(680, 235),
+        radius: 55,
+        role: "military",
+        buildings: [
+            ["village_scorch", 0, 0, 0],
+            ["tent_1", -44, -30, 0]
+        ],
+        wrecks: [
+            ["wreck_helicopter", 4, 1, 0]
+        ],
+        dressing: [
+            ["wreck_tail", -34, 16, 0],
+            ["wreck_rotor", 22, -22, 0],
+            ["sandbags", 0, -53, 0],
+            ["sandbags", -11, -45, 1],
+            ["sandbags", 11, -45, 1],
+            ["ammo_crate", 0, -43, 0],
+            ["ammo_crate", -52, -6, 0],
+            ["humvee", 42, 33, 0],
+            ["dead_pine_tree", -28, 37, 0],
+            ["dead_pine_tree", 36, -39, 0],
+            ["dormant_oak_tree", 55, -8, 0]
+        ],
+        floorLoot: [[-30, -12]]
+    }),
+    // A slate-roofed house on the rise in the north-east, a shed and a fenced yard, the water tower beside it
+    makePlace({
+        name: "hill house",
+        center: Vec(795, 232),
+        radius: 55,
+        role: "house",
+        buildings: [
+            ["village_house_slate", 0, 0, 0],
+            ["shed_2", 56, 4, 0]
+        ],
+        dressing: [
+            ["water_tower", 50, -48, 0],
+            // The yard between the house and the shed, closed to the south but for a gap
+            ...relativeTo(Vec(795, 232), fenceRow(832, 270, 866, 270, [1])),
+            ["barrel", 40, 30, 0]
+        ]
+    }),
+    // A roadblock at the east end of the main street, and the queue of cars that never got through
+    makePlace({
+        name: "checkpoint",
+        label: "Checkpoint",
+        center: Vec(862, 512),
+        radius: 70,
+        role: "military",
+        buildings: [
+            ["container_green_open1", -16, 36, 0],
+            ["porta_potty", 4, 53, 0]
+        ],
+        wrecks: [
+            ["wreck_bus", -140, 5, 0],
+            ["wreck_car_1", -92, -5, 0],
+            ["wreck_van", -62, 6, 0],
+            ["wreck_car_burnt", -36, -5, 0],
+            ["wreck_car_2", -14, 6, 0]
+        ],
+        dressing: [
+            ["barrier", 12, 0, 0],
+            ["sandbags", 3, -24, 0],
+            ["sandbags", 3, 24, 0],
+            ["m1117", -12, -42, 1],
+            ["ammo_crate", 12, -33, 0]
+        ]
+    }),
+    // A storage yard south of the garage: containers, a lorry, a forklift and an oil tank
+    makePlace({
+        name: "yard",
+        label: "Yard",
+        center: Vec(800, 790),
+        radius: 60,
+        role: "yard",
+        buildings: [
+            ["container_red_closed", -52, 0, 0],
+            ["container_yellow_open1", -34, 0, 0],
+            ["container_blue_open2", 34, 0, 0],
+            ["container_white_closed", 52, 0, 0],
+            // A lorry's trailer, its cab in front of it
+            ["truck_container_2", 0, 48, 1]
+        ],
+        wrecks: [
+            ["wreck_car_2", -80, 0, 1]
+        ],
+        dressing: [
+            ["truck_front", -27, 48, 1],
+            ["forklift", 14, -20, 0],
+            ["pallet", -14, -16, 0],
+            ["oil_tank", -52, 48, 1],
+            ...relativeTo(Vec(800, 790), fenceRow(820, 866, 862, 866)),
+            ["regular_crate", 16, 12, 0],
+            ["regular_crate", -16, 14, 0]
+        ]
+    }),
+    // Two mobile homes at an angle to each other around a fire pit
+    makePlace({
+        name: "trailers",
+        label: "Trailers",
+        center: Vec(620, 800),
+        radius: 50,
+        role: "house",
+        buildings: [
+            ["mobile_home", -20, -12, 0],
+            ["mobile_home", 32, 18, 1],
+            ["porta_potty", -50, 28, 0]
+        ],
+        wrecks: [
+            ["wreck_car_2", 18, -30, 0]
+        ],
+        dressing: [
+            ["fire_pit", -2, 32, 0],
+            ["log", -2, 44, 0],
+            ["log", -18, 30, 1],
+            ["trash_can", -4, 2, 0],
+            ["trash_can", 2, 2, 0]
+        ]
+    }),
+    // An ochre-roofed house south of the core, a shed and a vegetable patch, the van in its drive
+    makePlace({
+        name: "south house",
+        center: Vec(470, 805),
+        radius: 50,
+        role: "house",
+        buildings: [
+            ["village_house_ochre", 0, 0, 0],
+            ["shed_3", 65, 8, 0]
+        ],
+        wrecks: [
+            ["wreck_van", 48, -36, 0]
+        ],
+        dressing: [
+            ...relativeTo(Vec(470, 805), [...fenceRow(404, 780, 404, 830), ...fenceRow(406, 834, 430, 834)]),
+            ["bush", -52, -4, 0],
+            ["bush", -54, 12, 0]
+        ]
+    }),
+    // A second fishing hut on the creek in the south, with a footbridge over to the camp
+    makePlace({
+        name: "creek hut south",
+        center: Vec(290, 805),
+        radius: 40,
+        role: "shack",
+        buildings: [
+            ["river_hut_3", 0, 0, 2],
+            // Carries the south track over the creek towards the camp
+            ["small_bridge", -33, -47, 1]
+        ],
+        dressing: [
+            ["river_rock", -34, 46, 0],
+            ["lily_pad", -30, 34, 0],
+            ["regular_crate", 24, 34, 0]
+        ]
+    }),
+    // A camp in the south-west corner: tents around a fire pit, with log seats
+    makePlace({
+        name: "camp",
+        label: "Camp",
+        center: Vec(190, 830),
+        radius: 45,
+        role: "camp",
+        buildings: [
+            ["tent_big_2", 5, -22, 0],
+            ["tent_1", -28, 12, 1],
+            ["tent_2", 32, 18, 0]
+        ],
+        dressing: [
+            ["fire_pit", -1, 15, 0],
+            ["log", -1, 3, 0],
+            ["stump", -12, 26, 0],
+            ["stump", 10, 27, 0],
+            ["campsite_crate", -26, -14, 0],
+            ["bush", -36, -26, 0],
+            ["bush", 50, -18, 0],
+            ["bush", -4, 38, 0]
+        ],
+        floorLoot: [[0, 28]]
+    }),
+    // The farm's additions: the farmhand's trailer, an outhouse, an open hay shed by the silo and the broken-down tractor
+    makePlace({
+        name: "farm",
+        center: Vec(185, 400),
+        radius: 90,
+        role: "farm",
+        buildings: [
+            ["mobile_home", 40, -18, 1, "house"],
+            ["outhouse", 14, -38, 0],
+            // An open hay shed by the silo
+            ["hay_shed_4", 10, -228, 0]
+        ],
+        wrecks: [
+            ["wreck_tractor", -35, 112, 0]
+        ],
+        dressing: [
+            ["regular_crate", 16, -230, 0],
+            ["hay_bale", -9, -164, 1],
+            ["hay_bale", 30, 150, 0]
+        ]
+    })
+];
+
+/**
  * The fixed layout, for this map's generator and for anything else that needs to know where
  * things are (zombie placement, bots, tests).
  */
@@ -148,6 +532,8 @@ export const VillageLayout = {
     /** Ploughed fields north and south of the farm, in map coordinates. */
     fields: VillageFields.map(({ center, width, height }) => RectangleHitbox.fromRect(width, height, Vec.add(CENTER, center))),
 
+    outskirts: VillageOutskirts,
+
     buildings: [
         // The church faces the square from the north; the bunker is under it, on the basement layer.
         { idString: "village_church", role: "church", label: "Church", position: Vec(512, 402), orientation: 0 },
@@ -172,19 +558,22 @@ export const VillageLayout = {
         { idString: "small_bridge", position: CREEK_BRIDGE, orientation: 1 },
         // Streets and fields: ground colour only.
         { idString: "village_streets", position: CENTER, orientation: 0 },
-        { idString: "village_fields", position: CENTER, orientation: 0 }
+        { idString: "village_fields", position: CENTER, orientation: 0 },
+        // The places around the core
+        ...VillageOutskirts.flatMap(place => place.buildings)
     ] satisfies readonly VillageBuildingPlacement[] as readonly VillageBuildingPlacement[],
 
-    /** Wrecked vehicles: cover on the streets, outside the garage and in the fields. */
+    /**
+     * Wrecked vehicles, every one of them (the checks count them): two left in the core, the rest
+     * in the scenes of the places around it.
+     */
     wrecks: [
-        { idString: "wreck_car_1", position: Vec(742, 507), rotation: 0 },
-        { idString: "wreck_van", position: Vec(838, 517), rotation: 0 },
         { idString: "wreck_car_burnt", position: Vec(548, 480), rotation: 1 },
         { idString: "wreck_car_2", position: Vec(360, 650), rotation: 1 },
-        { idString: "wreck_helicopter", position: Vec(700, 830), rotation: 0 }
+        ...VillageOutskirts.flatMap(place => place.wrecks)
     ] satisfies readonly VillageObstaclePlacement[] as readonly VillageObstaclePlacement[],
 
-    /** Fixed dressing that is not cover in the streets: the farm's silo, hay and fences, a police barricade. */
+    /** Fixed props: the farm's silo and hay, a police barricade, and the props of the places around the core. */
     dressing: [
         { idString: "silo", position: Vec(150, 210), rotation: 0 },
         { idString: "hay_bale", position: Vec(215, 238), rotation: 0 },
@@ -192,7 +581,8 @@ export const VillageLayout = {
         { idString: "hay_bale", position: Vec(150, 610), rotation: 0 },
         { idString: "hay_bale", position: Vec(210, 650), rotation: 1 },
         { idString: "sandbags", position: Vec(600, 372), rotation: 0 },
-        { idString: "sandbags", position: Vec(645, 372), rotation: 0 }
+        { idString: "sandbags", position: Vec(645, 372), rotation: 0 },
+        ...VillageOutskirts.flatMap(place => place.dressing)
     ] satisfies readonly VillageObstaclePlacement[] as readonly VillageObstaclePlacement[]
 };
 
@@ -208,6 +598,17 @@ export interface VillagePlaced {
     readonly groundLoot: Array<{ readonly loot: Loot, readonly role: VillageRole }>
 }
 export const VillageRecords = new WeakMap<GameMap, VillagePlaced[]>();
+
+/** The loot of a place outside the core that does not belong to one of its buildings: crates in the open and finds on the ground. */
+export interface VillagePlaceLoot {
+    readonly place: VillagePlace
+    readonly containers: Obstacle[]
+    readonly groundLoot: Loot[]
+}
+export const VillagePlaceRecords = new WeakMap<GameMap, VillagePlaceLoot[]>();
+
+/** Props in the open that hold loot and roll their place's role instead of their own table. */
+const placeContainers = new Set(["regular_crate", "campsite_crate", "ammo_crate", "gun_case"]);
 
 /**
  * Places a building and gives its loot to its role: every container inside it (sub-buildings
@@ -313,10 +714,24 @@ function generateVillage(map: GameMap): void {
     }
     VillageRecords.set(map, records);
 
-    // Wrecks and fixed dressing
-    for (const { idString, position, rotation } of [...VillageLayout.wrecks, ...VillageLayout.dressing]) {
-        map.generateObstacle(idString, position, { rotation, layer: Layer.Ground, scale: 1 });
+    // Wrecks and fixed dressing. Loot crates of a place roll its role.
+    const places = new Map<string, VillagePlaceLoot>(VillageOutskirts.map(place => [place.name, { place, containers: [], groundLoot: [] }]));
+    for (const { idString, position, rotation, place } of [...VillageLayout.wrecks, ...VillageLayout.dressing]) {
+        const obstacle = map.generateObstacle(idString, position, { rotation, layer: Layer.Ground, scale: 1 });
+        const record = place === undefined ? undefined : places.get(place);
+        if (obstacle === undefined || record === undefined || !placeContainers.has(idString)) continue;
+        obstacle.loot = getLootFromTable(game.modeName, VillageRoleTables[record.place.role]);
+        record.containers.push(obstacle);
     }
+    for (const record of places.values()) {
+        for (const position of record.place.floorLoot) {
+            for (const item of getLootFromTable(game.modeName, VillageRoleTables[record.place.role])) {
+                const loot = game.addLoot(item.idString, position, Layer.Ground, { count: item.count, jitterSpawn: false });
+                if (loot) record.groundLoot.push(loot);
+            }
+        }
+    }
+    VillagePlaceRecords.set(map, [...places.values()]);
 
     // Fences along the outer side of the fields
     for (const field of VillageLayout.fields) {
@@ -360,13 +775,14 @@ function generateVillage(map: GameMap): void {
     scatter(map, ["box"], filler.boxes, inCore, 2, 3);
 }
 
-/** Positions of the place labels, as fractions of the map size. */
-const places = VillageLayout.buildings
-    .filter(({ label }) => label !== undefined)
-    .map(({ label, position }) => ({
-        name: label as string,
-        position: Vec(position.x / SIZE, position.y / SIZE)
-    }));
+/** Positions of the place labels, as fractions of the map size: labelled buildings, then labelled places around the core. */
+const places = [
+    ...VillageLayout.buildings.filter(({ label }) => label !== undefined),
+    ...VillageOutskirts.filter(({ label }) => label !== undefined).map(({ label, center }) => ({ label, position: center }))
+].map(({ label, position }) => ({
+    name: label as string,
+    position: Vec(position.x / SIZE, position.y / SIZE)
+}));
 
 export const Village: MapDefinition = {
     width: SIZE,
