@@ -239,6 +239,9 @@ export class GameContainer {
     /** When the game was last handed to a caller or last had a player (`Date.now()`) */
     lastBusy = Date.now();
 
+    /** When the current game was first handed to a party (`Date.now()`); undefined until then */
+    partyHandOutAt?: number;
+
     /** When the worker last sent anything, a heartbeat or a status report (`Date.now()`) */
     lastHeard = Date.now();
 
@@ -429,6 +432,7 @@ export class GameContainer {
         this.teamMode = teamMode;
         this.creating = true;
         this.generation++;
+        this.partyHandOutAt = undefined;
         this._mismatched = false;
         this.lastBusy = Date.now();
         this._watchCreation();
@@ -647,7 +651,13 @@ export class GameManager {
         const game = eligibleGames.length
             ? pickRandomInArray(eligibleGames)
             : await this.newGame(teamMode);
-        if (game) game.lastBusy = Date.now();
+        if (game) {
+            // Handed out: not idle for a while, so the caller can connect. For
+            // parties only within `partyHoldMs` of the first party hand-out.
+            const now = Date.now();
+            if (options.unstarted) game.partyHandOutAt ??= now;
+            if (!options.unstarted || now - (game.partyHandOutAt ?? now) < partyHoldMs) game.lastBusy = now;
+        }
         return game?.id;
     }
 

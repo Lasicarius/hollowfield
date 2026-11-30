@@ -219,7 +219,9 @@ export class CustomTeam {
 
     /**
      * Id of the party's game while that same game still takes joins, so a member
-     * who is slow to follow still gets in; undefined otherwise.
+     * who is slow to follow still gets in; undefined otherwise. Asking does not
+     * keep the game: an unstarted game nobody has connected to goes once it is
+     * idle (see `GameContainer.idle`), and the leader must start again.
      */
     get gameID(): number | undefined {
         const game = this._game;
@@ -232,12 +234,11 @@ export class CustomTeam {
             || container.creating
             || !container.allowJoin
             || container.teamMode !== this.teamMode
+            || container.idle
         ) {
             this._game = undefined;
             return undefined;
         }
-        // Handed to a member who is about to connect: not idle
-        container.lastBusy = Date.now();
         return container.id;
     }
 
