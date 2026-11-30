@@ -7,6 +7,7 @@ import { ShockwaveFilter } from "pixi-filters";
 import { Container, Filter } from "pixi.js";
 import { GameConsole } from "../console/gameConsole";
 import { Game } from "../game";
+import { touchCameraMagnification } from "../utils/cameraFit";
 import { LAYER_TRANSITION_DELAY, PIXI_SCALE } from "../utils/constants";
 import { SuroiSprite } from "../utils/pixi";
 import { type Tween } from "../utils/tween";
@@ -76,7 +77,11 @@ class CameraManagerClass {
         const minDimension = Numeric.min(this.width, this.height);
         const maxDimension = Numeric.max(this.width, this.height);
         const maxScreenDim = Numeric.max(minDimension * (16 / 9), maxDimension);
-        const scale = (maxScreenDim * 0.5) / (this._zoom * PIXI_SCALE);
+        // A touch device shows less of the map, larger (see cameraFit.ts); a desktop is untouched
+        const magnification = InputManager.isMobile
+            ? touchCameraMagnification(GameConsole.getBuiltInCVar("mb_camera_zoom"), minDimension)
+            : 1;
+        const scale = (maxScreenDim * 0.5) / (this._zoom * PIXI_SCALE) * magnification;
 
         this.zoomTween?.kill();
 

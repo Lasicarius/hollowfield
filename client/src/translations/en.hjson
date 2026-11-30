@@ -125,6 +125,7 @@
 // Phone controls
 "settings_fire_distance": "Fire ring (share of the stick)"
 "settings_hud_size": "HUD size"
+"settings_camera_zoom": "Camera zoom (larger, but less of the map)"
 "settings_swap_sides": "Left-handed: swap sides"
 "settings_swapped_sides_info": "Left stick aims and fires, right stick moves; weapons on the left"
 "settings_normal_sides_info": "Left stick moves, right stick aims and fires past the ring"
