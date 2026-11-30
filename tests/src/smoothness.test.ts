@@ -5,8 +5,10 @@ import { describe, expect, test } from "@jest/globals";
 import {
     AutoResolution,
     CountSampler,
+    FrameGate,
     PerfRecorder,
     UpdateGapAverage,
+    frameBudgetMs,
     formatPerfDetails,
     qualityResolution,
     soundsOverLimit,
@@ -164,6 +166,93 @@ describe("AutoResolution", () => {
         expect(low.resolution).toBe(1);
         expect(low.atLowest).toBe(true);
         expect(feed(low, 25, 10)).toEqual([]);
+    });
+});
+
+/**
+ * Runs the automatic resolution as the game does: every animation frame goes through the
+ * frame-rate gate, and each rendered frame is judged against the budget from the gate.
+ * `gapMs` gives the time between animation frames (the display's refresh, or a slow frame).
+ */
+function play(gapMs: (frame: number) => number, seconds: number, capFps = 60): { steps: Array<{ at: number, resolution: number }>, budget: number } {
+    const gate = new FrameGate();
+    gate.setCap(capFps);
+    const auto = new AutoResolution(2);
+    const steps: Array<{ at: number, resolution: number }> = [];
+    let now = 1000;
+    let lastRender: number | undefined;
+    let budget = Number.NaN;
+    for (let frame = 0; now < 1000 + seconds * 1000; frame++) {
+        now += gapMs(frame);
+        if (!gate.shouldRender(now)) continue;
+        if (lastRender !== undefined) {
+            budget = frameBudgetMs(gate.refreshInterval, gate.every, gate.cap);
+            const stepped = auto.addFrame(now - lastRender, budget, now);
+            if (stepped !== undefined) steps.push({ at: now - 1000, resolution: stepped });
+        }
+        lastRender = now;
+    }
+    return { steps, budget };
+}
+
+describe("automatic resolution with the frame-rate gate", () => {
+    test("a phone steadily at 30 fps against the 60 fps cap steps down", () => {
+        const { steps, budget } = play(() => 1000 / 30, 20);
+        expect(budget).toBeCloseTo(1000 / 60, 6);
+        expect(steps.map(s => s.resolution)).toEqual([1.5, 1.25]);
+        expect(steps[0].at).toBeLessThan(5000);
+    });
+
+    test("steady 40 fps and steady 20 fps step down too", () => {
+        expect(play(() => 25, 20).steps.map(s => s.resolution)).toEqual([1.5, 1.25]);
+        expect(play(() => 50, 20).steps.map(s => s.resolution)).toEqual([1.5, 1.25]);
+    });
+
+    test("frames alternating between one and two refreshes (40 fps) step down", () => {
+        expect(play(frame => frame % 2 === 0 ? 1000 / 60 : 2000 / 60, 20).steps.length).toBeGreaterThan(0);
+    });
+
+    test("a 60 Hz display keeping up does not step", () => {
+        expect(play(() => 1000 / 60, 60).steps).toEqual([]);
+    });
+
+    test("a 120 Hz display capped at 60 renders every second refresh and does not step", () => {
+        const { steps, budget } = play(() => 1000 / 120, 60);
+        expect(budget).toBeCloseTo(1000 / 60, 6);
+        expect(steps).toEqual([]);
+    });
+
+    test("a 90 Hz display capped at 60 renders at 45 fps by design and does not step", () => {
+        const { steps, budget } = play(() => 1000 / 90, 60);
+        expect(budget).toBeCloseTo(2000 / 90, 6);
+        expect(steps).toEqual([]);
+    });
+
+    test("a 30 fps cap on a 60 Hz display does not step; under the cap it does", () => {
+        expect(play(() => 1000 / 60, 60, 30).steps).toEqual([]);
+        expect(play(() => 50, 20, 30).steps.length).toBeGreaterThan(0);
+    });
+
+    test("no cap: judged against 60 fps", () => {
+        expect(play(() => 1000 / 60, 30, 0).steps).toEqual([]);
+        expect(play(() => 1000 / 30, 20, 0).steps.length).toBeGreaterThan(0);
+        expect(play(() => 1000 / 120, 30, 0).steps).toEqual([]);
+    });
+});
+
+describe("frameBudgetMs", () => {
+    test("the target, not the measured gap, when no refresh is skipped", () => {
+        expect(frameBudgetMs(1000 / 30, 1, 60)).toBeCloseTo(1000 / 60, 9);
+        expect(frameBudgetMs(undefined, 1, 60)).toBeCloseTo(1000 / 60, 9);
+        expect(frameBudgetMs(1000 / 60, 1, 30)).toBeCloseTo(1000 / 30, 9);
+        expect(frameBudgetMs(1000 / 60, 1, 144)).toBeCloseTo(1000 / 60, 9);
+        expect(frameBudgetMs(1000 / 60, 1, 0)).toBeCloseTo(1000 / 60, 9);
+    });
+
+    test("the skipped refreshes when the cap skips some", () => {
+        expect(frameBudgetMs(1000 / 120, 2, 60)).toBeCloseTo(1000 / 60, 9);
+        expect(frameBudgetMs(1000 / 90, 2, 60)).toBeCloseTo(2000 / 90, 9);
+        expect(frameBudgetMs(1000 / 60, 2, 30)).toBeCloseTo(1000 / 30, 9);
     });
 });
 

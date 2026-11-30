@@ -62,7 +62,7 @@ import { autoPickup, fetchServerData, finalizeUI, resetPlayButtons, setUpUI, tea
 import { EMOTE_SLOTS, FORCE_MOBILE, LAYER_TRANSITION_DELAY, PERK_MESSAGE_FADE_TIME, PIXI_SCALE, UI_DEBUG_MODE } from "./utils/constants";
 import { throwLandingDistance } from "./utils/throwPreview";
 import { DebugRenderer } from "./utils/debugRenderer";
-import { AutoResolution, FrameGate, PerfRecorder, UpdateGapAverage, formatFrameSummary, formatPerfDetails, gateTicker, qualityResolution } from "./utils/frameStats";
+import { AutoResolution, FrameGate, PerfRecorder, UpdateGapAverage, frameBudgetMs, formatFrameSummary, formatPerfDetails, gateTicker, qualityResolution } from "./utils/frameStats";
 import { setUpNetGraph } from "./utils/graph/netGraph";
 import { Identity } from "./utils/identity";
 import { guardBackDuringMatch, releaseBackGuard } from "./utils/backGuard";
@@ -1585,7 +1585,7 @@ export const Game = new (class Game {
         const auto = this._autoResolution ??= new AutoResolution(qualityResolution("sharp", window.devicePixelRatio || 1));
         if (auto.atLowest) return;
         const gate = this._frameGate;
-        const budget = gate.refreshInterval === undefined ? 1000 / 60 : gate.refreshInterval * gate.every;
+        const budget = frameBudgetMs(gate.refreshInterval, gate.every, gate.cap);
         const stepped = auto.addFrame(this.pixi.ticker.elapsedMS, budget, performance.now());
         if (stepped !== undefined) {
             console.log(`Frames ran long: render resolution lowered to ${stepped}`);

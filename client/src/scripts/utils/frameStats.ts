@@ -409,6 +409,27 @@ export function soundsUnusedSince(sounds: readonly HeldSound[], since: number): 
     return sounds.filter(sound => !sound.playing && sound.lastUsed < since).map(sound => sound.id);
 }
 
+/** The frame rate the automatic render quality aims for when nothing lower is asked. */
+export const TARGET_FPS = 60;
+
+/**
+ * The time a rendered frame may take, judged against what the frame rate should be rather
+ * than what it is: on a phone that is slow on every frame, the measured refresh interval
+ * is itself the slow frame time, and a budget taken from it would never find a frame long.
+ *
+ * When the frame-rate cap skips refreshes (`refreshesPerFrame` above 1), the display is
+ * known to be faster than the cap, and the budget is those refreshes (45 fps on a 90 Hz
+ * display capped at 60). Otherwise the target is the cap, at most {@link TARGET_FPS}
+ * (no cap: {@link TARGET_FPS}).
+ */
+export function frameBudgetMs(refreshIntervalMs: number | undefined, refreshesPerFrame: number, capFps: number): number {
+    if (refreshIntervalMs !== undefined && refreshIntervalMs > 0 && refreshesPerFrame > 1) {
+        return refreshIntervalMs * refreshesPerFrame;
+    }
+    const target = Number.isFinite(capFps) && capFps > 0 ? Math.min(capFps, TARGET_FPS) : TARGET_FPS;
+    return 1000 / target;
+}
+
 /** The render-quality setting with touch controls (`mb_render_quality`). */
 export type RenderQuality = "auto" | "sharp" | "balanced" | "fast";
 
@@ -433,8 +454,8 @@ export function qualityResolution(quality: RenderQuality, devicePixelRatio: numb
  * is worse than one that stays soft.
  *
  * A second is slow when its frames took on average more than 1.2 times the frame budget
- * (the display's refresh interval times the refreshes per frame of the frame-rate cap):
- * at a 60 fps target, under 50 fps. Pauses (over a second: the page was hidden) end a run.
+ * ({@link frameBudgetMs}): at a 60 fps target, under 50 fps. Pauses (over a second: the
+ * page was hidden) end a run.
  */
 export class AutoResolution {
     static readonly STEPS = [2, 1.5, 1.25] as const;
