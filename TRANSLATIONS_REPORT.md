@@ -30,7 +30,6 @@ This file is a report of all errors and missing keys in the translation files of
 - Key `settings_cooler_weapon_gas` is not defined
 - Key `settings_record_res` is not defined
 - Key `settings_alt_texture_loading` is not defined
-- Key `settings_hide_qq` is not defined
 - Key `settings_show_inout` is not defined
 - Key `settings_weapon_compare` is not defined
 - Key `settings_weapon_compare_condensed` is not defined
@@ -101,9 +100,8 @@ This file is a report of all errors and missing keys in the translation files of
 - Key `create_team_force_start` is not defined
 - Key `create_team_ready` is not defined
 - Key `create_team_not_ready` is not defined
-- Key `partners` is not defined
+- Key `report_instructions` is not defined
 - Key `username_placeholder` is not defined
-- Key `msg_contact` is not defined
 - Key `power_vest` is not defined
 - Key `power_helmet` is not defined
 - Key `power_pack` is not defined
@@ -221,6 +219,7 @@ This file is a report of all errors and missing keys in the translation files of
 ### Undefined Keys
 
 - Key `msg_punishment_noname_reason` is not defined
+- Key `msg_punishment_vpn_reason` is not defined
 - Key `bindings_fullscreen` is not defined
 - Key `recording` is not defined
 - Key `settings_explosion_shockwaves` is not defined
@@ -228,7 +227,6 @@ This file is a report of all errors and missing keys in the translation files of
 - Key `settings_blood_splatter` is not defined
 - Key `settings_cooler_weapon_gas` is not defined
 - Key `settings_record_res` is not defined
-- Key `settings_hide_qq` is not defined
 - Key `settings_weapon_compare` is not defined
 - Key `settings_weapon_compare_condensed` is not defined
 - Key `settings_lock_joysticks` is not defined
@@ -249,7 +247,7 @@ This file is a report of all errors and missing keys in the translation files of
 - Key `kf_disconnected` is not defined
 - Key `tt_desc` is not defined
 - Key `vaccine_syringe_desc` is not defined
-- Key `msg_contact` is not defined
+- Key `report_instructions` is not defined
 - Key `power_vest` is not defined
 - Key `power_helmet` is not defined
 - Key `power_pack` is not defined
@@ -312,7 +310,6 @@ This file is a report of all errors and missing keys in the translation files of
 - Key `settings_ambient_particles` is not defined
 - Key `settings_record_res` is not defined
 - Key `settings_alt_texture_loading` is not defined
-- Key `settings_hide_qq` is not defined
 - Key `settings_show_inout` is not defined
 - Key `settings_weapon_compare` is not defined
 - Key `settings_weapon_compare_condensed` is not defined
@@ -371,9 +368,8 @@ This file is a report of all errors and missing keys in the translation files of
 - Key `create_team_force_start` is not defined
 - Key `create_team_ready` is not defined
 - Key `create_team_not_ready` is not defined
-- Key `partners` is not defined
+- Key `report_instructions` is not defined
 - Key `username_placeholder` is not defined
-- Key `msg_contact` is not defined
 - Key `power_vest` is not defined
 - Key `power_helmet` is not defined
 - Key `power_pack` is not defined
@@ -491,6 +487,7 @@ This file is a report of all errors and missing keys in the translation files of
 ### Undefined Keys
 
 - Key `msg_punishment_noname_reason` is not defined
+- Key `msg_punishment_vpn_reason` is not defined
 - Key `warning_hw_accel_1` is not defined
 - Key `warning_hw_accel_2` is not defined
 - Key `warning_hw_accel_link` is not defined
@@ -504,7 +501,6 @@ This file is a report of all errors and missing keys in the translation files of
 - Key `settings_blood_splatter` is not defined
 - Key `settings_cooler_weapon_gas` is not defined
 - Key `settings_record_res` is not defined
-- Key `settings_hide_qq` is not defined
 - Key `settings_show_inout` is not defined
 - Key `settings_weapon_compare` is not defined
 - Key `settings_weapon_compare_condensed` is not defined
@@ -540,9 +536,8 @@ This file is a report of all errors and missing keys in the translation files of
 - Key `km_saw_down_you` is not defined
 - Key `tt_desc` is not defined
 - Key `vaccine_syringe_desc` is not defined
-- Key `partners` is not defined
+- Key `report_instructions` is not defined
 - Key `username_placeholder` is not defined
-- Key `msg_contact` is not defined
 - Key `power_vest` is not defined
 - Key `power_helmet` is not defined
 - Key `power_pack` is not defined
@@ -667,6 +662,7 @@ This file is a report of all errors and missing keys in the translation files of
 
 - Key `msg_error_kicked_team` is not defined
 - Key `msg_punishment_noname_reason` is not defined
+- Key `msg_punishment_vpn_reason` is not defined
 - Key `warning_hw_accel_1` is not defined
 - Key `warning_hw_accel_2` is not defined
 - Key `warning_hw_accel_link` is not defined
@@ -681,7 +677,6 @@ This file is a report of all errors and missing keys in the translation files of
 - Key `settings_cooler_weapon_gas` is not defined
 - Key `settings_record_res` is not defined
 - Key `settings_alt_texture_loading` is not defined
-- Key `settings_hide_qq` is not defined
 - Key `settings_show_inout` is not defined
 - Key `settings_weapon_compare` is not defined
 - Key `settings_weapon_compare_condensed` is not defined
@@ -730,9 +725,8 @@ This file is a report of all errors and missing keys in the translation files of
 - Key `vaccine_syringe_desc` is not defined
 - Key `create_team_force_start` is not defined
 - Key `create_team_not_ready` is not defined
-- Key `partners` is not defined
+- Key `report_instructions` is not defined
 - Key `username_placeholder` is not defined
-- Key `msg_contact` is not defined
 - Key `power_vest` is not defined
 - Key `power_helmet` is not defined
 - Key `power_pack` is not defined
@@ -1001,12 +995,12 @@ This file is a report of all errors and missing keys in the translation files of
 ### Undefined Keys
 
 - Key `msg_punishment_noname_reason` is not defined
+- Key `msg_punishment_vpn_reason` is not defined
 - Key `contact` is not defined
 - Key `settings_explosion_shockwaves` is not defined
 - Key `settings_bullet_trail_bloom` is not defined
 - Key `settings_blood_splatter` is not defined
 - Key `settings_cooler_weapon_gas` is not defined
-- Key `settings_hide_qq` is not defined
 - Key `settings_weapon_compare` is not defined
 - Key `settings_weapon_compare_condensed` is not defined
 - Key `settings_shake_to_reload` is not defined
@@ -1023,7 +1017,7 @@ This file is a report of all errors and missing keys in the translation files of
 - Key `kf_disconnected` is not defined
 - Key `km_saw_kill_you` is not defined
 - Key `km_saw_down_you` is not defined
-- Key `msg_contact` is not defined
+- Key `report_instructions` is not defined
 - Key `power_vest` is not defined
 - Key `power_helmet` is not defined
 - Key `power_pack` is not defined
@@ -1080,14 +1074,15 @@ This file is a report of all errors and missing keys in the translation files of
 ### Undefined Keys
 
 - Key `msg_punishment_noname_reason` is not defined
+- Key `msg_punishment_vpn_reason` is not defined
 - Key `settings_explosion_shockwaves` is not defined
 - Key `settings_bullet_trail_bloom` is not defined
 - Key `settings_blood_splatter` is not defined
 - Key `settings_cooler_weapon_gas` is not defined
-- Key `settings_hide_qq` is not defined
 - Key `settings_weapon_compare` is not defined
 - Key `settings_weapon_compare_condensed` is not defined
 - Key `kf_disconnected` is not defined
+- Key `report_instructions` is not defined
 - Key `plumpkin_shuffle` is not defined
 - Key `plumpkin_shuffle_desc` is not defined
 - Key `eternal_magnetism` is not defined
@@ -1099,7 +1094,7 @@ This file is a report of all errors and missing keys in the translation files of
 - Key `plumpkin_blessing` is not defined
 - Key `plumpkin_blessing_desc` is not defined
 
-## 🇫🇮 suomi (58% Complete) - fi.hjson
+## 🇫🇮 suomi (57% Complete) - fi.hjson
 
 ### Invalid Keys
 
@@ -1110,6 +1105,7 @@ This file is a report of all errors and missing keys in the translation files of
 
 - Key `msg_error_kicked_team` is not defined
 - Key `msg_punishment_noname_reason` is not defined
+- Key `msg_punishment_vpn_reason` is not defined
 - Key `msg_punishment_warn_agreement` is not defined
 - Key `warning_hw_accel_1` is not defined
 - Key `warning_hw_accel_2` is not defined
@@ -1125,7 +1121,6 @@ This file is a report of all errors and missing keys in the translation files of
 - Key `settings_cooler_weapon_gas` is not defined
 - Key `settings_record_res` is not defined
 - Key `settings_alt_texture_loading` is not defined
-- Key `settings_hide_qq` is not defined
 - Key `settings_show_inout` is not defined
 - Key `settings_weapon_compare` is not defined
 - Key `settings_weapon_compare_condensed` is not defined
@@ -1178,9 +1173,8 @@ This file is a report of all errors and missing keys in the translation files of
 - Key `vaccine_syringe_desc` is not defined
 - Key `create_team_force_start` is not defined
 - Key `create_team_not_ready` is not defined
-- Key `partners` is not defined
+- Key `report_instructions` is not defined
 - Key `username_placeholder` is not defined
-- Key `msg_contact` is not defined
 - Key `power_vest` is not defined
 - Key `power_helmet` is not defined
 - Key `power_pack` is not defined
@@ -1302,12 +1296,12 @@ This file is a report of all errors and missing keys in the translation files of
 ### Undefined Keys
 
 - Key `msg_punishment_noname_reason` is not defined
+- Key `msg_punishment_vpn_reason` is not defined
 - Key `contact` is not defined
 - Key `settings_explosion_shockwaves` is not defined
 - Key `settings_bullet_trail_bloom` is not defined
 - Key `settings_blood_splatter` is not defined
 - Key `settings_cooler_weapon_gas` is not defined
-- Key `settings_hide_qq` is not defined
 - Key `settings_weapon_compare` is not defined
 - Key `settings_weapon_compare_condensed` is not defined
 - Key `settings_shake_to_reload` is not defined
@@ -1324,7 +1318,7 @@ This file is a report of all errors and missing keys in the translation files of
 - Key `km_saw_down_you` is not defined
 - Key `tt_desc` is not defined
 - Key `vaccine_syringe_desc` is not defined
-- Key `msg_contact` is not defined
+- Key `report_instructions` is not defined
 - Key `power_vest` is not defined
 - Key `power_helmet` is not defined
 - Key `power_pack` is not defined
@@ -1363,14 +1357,15 @@ This file is a report of all errors and missing keys in the translation files of
 ### Undefined Keys
 
 - Key `msg_punishment_noname_reason` is not defined
+- Key `msg_punishment_vpn_reason` is not defined
 - Key `settings_explosion_shockwaves` is not defined
 - Key `settings_bullet_trail_bloom` is not defined
 - Key `settings_blood_splatter` is not defined
 - Key `settings_cooler_weapon_gas` is not defined
-- Key `settings_hide_qq` is not defined
 - Key `settings_weapon_compare` is not defined
 - Key `settings_weapon_compare_condensed` is not defined
 - Key `kf_disconnected` is not defined
+- Key `report_instructions` is not defined
 - Key `plumpkin_shuffle` is not defined
 - Key `plumpkin_shuffle_desc` is not defined
 - Key `eternal_magnetism` is not defined
@@ -1415,7 +1410,6 @@ This file is a report of all errors and missing keys in the translation files of
 - Key `settings_ambient_particles` is not defined
 - Key `settings_record_res` is not defined
 - Key `settings_alt_texture_loading` is not defined
-- Key `settings_hide_qq` is not defined
 - Key `settings_show_inout` is not defined
 - Key `settings_weapon_compare` is not defined
 - Key `settings_weapon_compare_condensed` is not defined
@@ -1476,9 +1470,8 @@ This file is a report of all errors and missing keys in the translation files of
 - Key `create_team_force_start` is not defined
 - Key `create_team_ready` is not defined
 - Key `create_team_not_ready` is not defined
-- Key `partners` is not defined
+- Key `report_instructions` is not defined
 - Key `username_placeholder` is not defined
-- Key `msg_contact` is not defined
 - Key `power_vest` is not defined
 - Key `power_helmet` is not defined
 - Key `power_pack` is not defined
@@ -1595,12 +1588,12 @@ This file is a report of all errors and missing keys in the translation files of
 ### Undefined Keys
 
 - Key `msg_punishment_noname_reason` is not defined
+- Key `msg_punishment_vpn_reason` is not defined
 - Key `contact` is not defined
 - Key `settings_explosion_shockwaves` is not defined
 - Key `settings_bullet_trail_bloom` is not defined
 - Key `settings_blood_splatter` is not defined
 - Key `settings_cooler_weapon_gas` is not defined
-- Key `settings_hide_qq` is not defined
 - Key `settings_weapon_compare` is not defined
 - Key `settings_weapon_compare_condensed` is not defined
 - Key `settings_shake_to_reload` is not defined
@@ -1617,9 +1610,8 @@ This file is a report of all errors and missing keys in the translation files of
 - Key `kf_disconnected` is not defined
 - Key `km_saw_kill_you` is not defined
 - Key `km_saw_down_you` is not defined
-- Key `partners` is not defined
+- Key `report_instructions` is not defined
 - Key `username_placeholder` is not defined
-- Key `msg_contact` is not defined
 - Key `power_vest` is not defined
 - Key `power_helmet` is not defined
 - Key `power_pack` is not defined
@@ -1714,7 +1706,6 @@ This file is a report of all errors and missing keys in the translation files of
 - Key `settings_ambient_particles` is not defined
 - Key `settings_record_res` is not defined
 - Key `settings_alt_texture_loading` is not defined
-- Key `settings_hide_qq` is not defined
 - Key `settings_show_inout` is not defined
 - Key `settings_weapon_compare` is not defined
 - Key `settings_weapon_compare_condensed` is not defined
@@ -1776,9 +1767,8 @@ This file is a report of all errors and missing keys in the translation files of
 - Key `create_team_force_start` is not defined
 - Key `create_team_ready` is not defined
 - Key `create_team_not_ready` is not defined
-- Key `partners` is not defined
+- Key `report_instructions` is not defined
 - Key `username_placeholder` is not defined
-- Key `msg_contact` is not defined
 - Key `power_vest` is not defined
 - Key `power_helmet` is not defined
 - Key `power_pack` is not defined
@@ -2130,7 +2120,8 @@ This file is a report of all errors and missing keys in the translation files of
 
 ### Undefined Keys
 
-- Key `settings_hide_qq` is not defined
+- Key `msg_punishment_vpn_reason` is not defined
+- Key `report_instructions` is not defined
 
 ## 🇱🇹 Lietuvių (55% Complete) - lt.hjson
 
@@ -2163,7 +2154,6 @@ This file is a report of all errors and missing keys in the translation files of
 - Key `settings_ambient_particles` is not defined
 - Key `settings_record_res` is not defined
 - Key `settings_alt_texture_loading` is not defined
-- Key `settings_hide_qq` is not defined
 - Key `settings_show_inout` is not defined
 - Key `settings_weapon_compare` is not defined
 - Key `settings_weapon_compare_condensed` is not defined
@@ -2222,9 +2212,8 @@ This file is a report of all errors and missing keys in the translation files of
 - Key `create_team_force_start` is not defined
 - Key `create_team_ready` is not defined
 - Key `create_team_not_ready` is not defined
-- Key `partners` is not defined
+- Key `report_instructions` is not defined
 - Key `username_placeholder` is not defined
-- Key `msg_contact` is not defined
 - Key `power_vest` is not defined
 - Key `power_helmet` is not defined
 - Key `power_pack` is not defined
@@ -2363,7 +2352,6 @@ This file is a report of all errors and missing keys in the translation files of
 - Key `settings_ambient_particles` is not defined
 - Key `settings_record_res` is not defined
 - Key `settings_alt_texture_loading` is not defined
-- Key `settings_hide_qq` is not defined
 - Key `settings_show_inout` is not defined
 - Key `settings_weapon_compare` is not defined
 - Key `settings_weapon_compare_condensed` is not defined
@@ -2422,9 +2410,8 @@ This file is a report of all errors and missing keys in the translation files of
 - Key `create_team_force_start` is not defined
 - Key `create_team_ready` is not defined
 - Key `create_team_not_ready` is not defined
-- Key `partners` is not defined
+- Key `report_instructions` is not defined
 - Key `username_placeholder` is not defined
-- Key `msg_contact` is not defined
 - Key `power_vest` is not defined
 - Key `power_helmet` is not defined
 - Key `power_pack` is not defined
@@ -2541,15 +2528,16 @@ This file is a report of all errors and missing keys in the translation files of
 ### Undefined Keys
 
 - Key `msg_punishment_noname_reason` is not defined
+- Key `msg_punishment_vpn_reason` is not defined
 - Key `settings_explosion_shockwaves` is not defined
 - Key `settings_bullet_trail_bloom` is not defined
 - Key `settings_blood_splatter` is not defined
 - Key `settings_cooler_weapon_gas` is not defined
-- Key `settings_hide_qq` is not defined
 - Key `settings_weapon_compare` is not defined
 - Key `settings_weapon_compare_condensed` is not defined
 - Key `bindings_use_consumable vaccine_syringe` is not defined
 - Key `kf_disconnected` is not defined
+- Key `report_instructions` is not defined
 - Key `power_vest` is not defined
 - Key `power_helmet` is not defined
 - Key `power_pack` is not defined
@@ -2579,7 +2567,7 @@ This file is a report of all errors and missing keys in the translation files of
 - Key `plumpkin_blessing` is not defined
 - Key `plumpkin_blessing_desc` is not defined
 
-## 🇵🇱 Polski (58% Complete) - pl.hjson
+## 🇵🇱 Polski (57% Complete) - pl.hjson
 
 ### Invalid Keys
 
@@ -2590,6 +2578,7 @@ This file is a report of all errors and missing keys in the translation files of
 
 - Key `msg_error_kicked_team` is not defined
 - Key `msg_punishment_noname_reason` is not defined
+- Key `msg_punishment_vpn_reason` is not defined
 - Key `msg_punishment_warn_agreement` is not defined
 - Key `warning_hw_accel_1` is not defined
 - Key `warning_hw_accel_2` is not defined
@@ -2605,7 +2594,6 @@ This file is a report of all errors and missing keys in the translation files of
 - Key `settings_cooler_weapon_gas` is not defined
 - Key `settings_record_res` is not defined
 - Key `settings_alt_texture_loading` is not defined
-- Key `settings_hide_qq` is not defined
 - Key `settings_show_inout` is not defined
 - Key `settings_weapon_compare` is not defined
 - Key `settings_weapon_compare_condensed` is not defined
@@ -2658,9 +2646,8 @@ This file is a report of all errors and missing keys in the translation files of
 - Key `vaccine_syringe_desc` is not defined
 - Key `create_team_force_start` is not defined
 - Key `create_team_not_ready` is not defined
-- Key `partners` is not defined
+- Key `report_instructions` is not defined
 - Key `username_placeholder` is not defined
-- Key `msg_contact` is not defined
 - Key `power_vest` is not defined
 - Key `power_helmet` is not defined
 - Key `power_pack` is not defined
@@ -2768,7 +2755,7 @@ This file is a report of all errors and missing keys in the translation files of
 - Key `overdrive` is not defined
 - Key `overdrive_desc` is not defined
 
-## 🎀 Cute Engwish (62% Complete) - qen.hjson
+## 🎀 Cute Engwish (61% Complete) - qen.hjson
 
 ### Invalid Keys
 
@@ -2779,6 +2766,7 @@ This file is a report of all errors and missing keys in the translation files of
 
 - Key `msg_error_kicked_team` is not defined
 - Key `msg_punishment_noname_reason` is not defined
+- Key `msg_punishment_vpn_reason` is not defined
 - Key `contact` is not defined
 - Key `bindings_fullscreen` is not defined
 - Key `recording` is not defined
@@ -2788,7 +2776,6 @@ This file is a report of all errors and missing keys in the translation files of
 - Key `settings_cooler_weapon_gas` is not defined
 - Key `settings_record_res` is not defined
 - Key `settings_alt_texture_loading` is not defined
-- Key `settings_hide_qq` is not defined
 - Key `settings_lock_joysticks` is not defined
 - Key `settings_switch_joysticks` is not defined
 - Key `settings_left_joystick_color` is not defined
@@ -2830,9 +2817,8 @@ This file is a report of all errors and missing keys in the translation files of
 - Key `vaccine_syringe_desc` is not defined
 - Key `create_team_force_start` is not defined
 - Key `create_team_not_ready` is not defined
-- Key `partners` is not defined
+- Key `report_instructions` is not defined
 - Key `username_placeholder` is not defined
-- Key `msg_contact` is not defined
 - Key `power_vest` is not defined
 - Key `power_helmet` is not defined
 - Key `power_pack` is not defined
@@ -2947,15 +2933,16 @@ This file is a report of all errors and missing keys in the translation files of
 ### Undefined Keys
 
 - Key `msg_punishment_noname_reason` is not defined
+- Key `msg_punishment_vpn_reason` is not defined
 - Key `settings_explosion_shockwaves` is not defined
 - Key `settings_bullet_trail_bloom` is not defined
 - Key `settings_blood_splatter` is not defined
 - Key `settings_cooler_weapon_gas` is not defined
-- Key `settings_hide_qq` is not defined
 - Key `settings_weapon_compare` is not defined
 - Key `settings_weapon_compare_condensed` is not defined
 - Key `bindings_use_consumable vaccine_syringe` is not defined
 - Key `kf_disconnected` is not defined
+- Key `report_instructions` is not defined
 - Key `power_vest` is not defined
 - Key `power_helmet` is not defined
 - Key `power_pack` is not defined
@@ -2985,7 +2972,7 @@ This file is a report of all errors and missing keys in the translation files of
 - Key `plumpkin_blessing` is not defined
 - Key `plumpkin_blessing_desc` is not defined
 
-## 🇷🇺 Русский (90% Complete) - ru.hjson
+## 🇷🇺 Русский (89% Complete) - ru.hjson
 
 ### Invalid Keys
 
@@ -2997,12 +2984,12 @@ This file is a report of all errors and missing keys in the translation files of
 ### Undefined Keys
 
 - Key `msg_punishment_noname_reason` is not defined
+- Key `msg_punishment_vpn_reason` is not defined
 - Key `contact` is not defined
 - Key `settings_explosion_shockwaves` is not defined
 - Key `settings_bullet_trail_bloom` is not defined
 - Key `settings_blood_splatter` is not defined
 - Key `settings_cooler_weapon_gas` is not defined
-- Key `settings_hide_qq` is not defined
 - Key `settings_show_inout` is not defined
 - Key `settings_weapon_compare` is not defined
 - Key `settings_weapon_compare_condensed` is not defined
@@ -3020,7 +3007,7 @@ This file is a report of all errors and missing keys in the translation files of
 - Key `km_saw_down_you` is not defined
 - Key `tt_desc` is not defined
 - Key `vaccine_syringe_desc` is not defined
-- Key `msg_contact` is not defined
+- Key `report_instructions` is not defined
 - Key `barrel_explosion` is not defined
 - Key `stove_explosion` is not defined
 - Key `fireplace_explosion` is not defined
@@ -3054,11 +3041,11 @@ This file is a report of all errors and missing keys in the translation files of
 ### Undefined Keys
 
 - Key `msg_punishment_noname_reason` is not defined
+- Key `msg_punishment_vpn_reason` is not defined
 - Key `settings_explosion_shockwaves` is not defined
 - Key `settings_bullet_trail_bloom` is not defined
 - Key `settings_blood_splatter` is not defined
 - Key `settings_cooler_weapon_gas` is not defined
-- Key `settings_hide_qq` is not defined
 - Key `settings_weapon_compare` is not defined
 - Key `settings_weapon_compare_condensed` is not defined
 - Key `settings_shake_delay` is not defined
@@ -3066,7 +3053,7 @@ This file is a report of all errors and missing keys in the translation files of
 - Key `bindings_use_consumable vaccine_syringe` is not defined
 - Key `kf_impact_of` is not defined
 - Key `kf_disconnected` is not defined
-- Key `msg_contact` is not defined
+- Key `report_instructions` is not defined
 - Key `power_vest` is not defined
 - Key `power_helmet` is not defined
 - Key `power_pack` is not defined
@@ -3109,7 +3096,7 @@ This file is a report of all errors and missing keys in the translation files of
 - Key `plumpkin_blessing_desc` is not defined
 - Key `experimental_forcefield_desc` is not defined
 
-## 🇹🇷 Turkısh (68% Complete) - tr.hjson
+## 🇹🇷 Turkısh (67% Complete) - tr.hjson
 
 ### Invalid Keys
 
@@ -3121,12 +3108,12 @@ This file is a report of all errors and missing keys in the translation files of
 
 - Key `msg_error_kicked_team` is not defined
 - Key `msg_punishment_noname_reason` is not defined
+- Key `msg_punishment_vpn_reason` is not defined
 - Key `contact` is not defined
 - Key `settings_explosion_shockwaves` is not defined
 - Key `settings_bullet_trail_bloom` is not defined
 - Key `settings_blood_splatter` is not defined
 - Key `settings_cooler_weapon_gas` is not defined
-- Key `settings_hide_qq` is not defined
 - Key `settings_weapon_compare` is not defined
 - Key `settings_weapon_compare_condensed` is not defined
 - Key `settings_shake_to_reload` is not defined
@@ -3148,9 +3135,8 @@ This file is a report of all errors and missing keys in the translation files of
 - Key `vaccine_syringe_desc` is not defined
 - Key `create_team_force_start` is not defined
 - Key `create_team_not_ready` is not defined
-- Key `partners` is not defined
+- Key `report_instructions` is not defined
 - Key `username_placeholder` is not defined
-- Key `msg_contact` is not defined
 - Key `power_vest` is not defined
 - Key `power_helmet` is not defined
 - Key `power_pack` is not defined
@@ -3257,7 +3243,7 @@ This file is a report of all errors and missing keys in the translation files of
 - Key `overdrive` is not defined
 - Key `overdrive_desc` is not defined
 
-## 🇹🇼 中文（繁體） (98% Complete) - tw.hjson
+## 🇹🇼 中文（繁體） (97% Complete) - tw.hjson
 
 ### Invalid Keys
 
@@ -3481,15 +3467,16 @@ This file is a report of all errors and missing keys in the translation files of
 ### Undefined Keys
 
 - Key `msg_punishment_noname_reason` is not defined
+- Key `msg_punishment_vpn_reason` is not defined
 - Key `settings_explosion_shockwaves` is not defined
 - Key `settings_bullet_trail_bloom` is not defined
 - Key `settings_blood_splatter` is not defined
 - Key `settings_cooler_weapon_gas` is not defined
-- Key `settings_hide_qq` is not defined
 - Key `settings_weapon_compare` is not defined
 - Key `settings_weapon_compare_condensed` is not defined
 - Key `kf_impact_of` is not defined
 - Key `kf_disconnected` is not defined
+- Key `report_instructions` is not defined
 
 ## 🇻🇳 Tiếng Việt (83% Complete) - vi.hjson
 
@@ -3501,12 +3488,12 @@ This file is a report of all errors and missing keys in the translation files of
 ### Undefined Keys
 
 - Key `msg_punishment_noname_reason` is not defined
+- Key `msg_punishment_vpn_reason` is not defined
 - Key `contact` is not defined
 - Key `settings_explosion_shockwaves` is not defined
 - Key `settings_bullet_trail_bloom` is not defined
 - Key `settings_blood_splatter` is not defined
 - Key `settings_cooler_weapon_gas` is not defined
-- Key `settings_hide_qq` is not defined
 - Key `settings_weapon_compare` is not defined
 - Key `settings_weapon_compare_condensed` is not defined
 - Key `settings_shake_to_reload` is not defined
@@ -3522,7 +3509,7 @@ This file is a report of all errors and missing keys in the translation files of
 - Key `kf_disconnected` is not defined
 - Key `km_saw_kill_you` is not defined
 - Key `km_saw_down_you` is not defined
-- Key `msg_contact` is not defined
+- Key `report_instructions` is not defined
 - Key `power_vest` is not defined
 - Key `power_helmet` is not defined
 - Key `power_pack` is not defined
@@ -3572,7 +3559,7 @@ This file is a report of all errors and missing keys in the translation files of
 - Key `overdrive` is not defined
 - Key `overdrive_desc` is not defined
 
-## 🇨🇳 中文（简体） (99% Complete) - zh.hjson
+## 🇨🇳 中文（简体） (98% Complete) - zh.hjson
 
 ### Invalid Keys
 
@@ -3792,9 +3779,11 @@ This file is a report of all errors and missing keys in the translation files of
 
 ### Undefined Keys
 
+- Key `msg_punishment_vpn_reason` is not defined
 - Key `settings_explosion_shockwaves` is not defined
 - Key `settings_bullet_trail_bloom` is not defined
 - Key `settings_blood_splatter` is not defined
 - Key `settings_cooler_weapon_gas` is not defined
 - Key `kf_disconnected` is not defined
+- Key `report_instructions` is not defined
 

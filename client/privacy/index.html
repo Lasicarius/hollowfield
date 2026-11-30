@@ -5,26 +5,24 @@
     <meta charset="UTF-8">
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
 
-    <meta name="title" content="Suroi - Privacy Policy">
-    <meta name="description" content="Miss surviv.io and Surviv Reloaded? Suroi is an open-source 2D battle royale game inspired by surviv.io. Work in progress.">
+    <title>%BRAND_NAME% - Privacy Policy</title>
+    <meta name="title" content="%BRAND_NAME% - Privacy Policy">
+    <meta name="description" content="%BRAND_DESCRIPTION%">
     <meta name="keywords" content="battle royale, io game, browser game, open source">
+    <meta name="theme-color" content="%BRAND_THEME_COLOR%">
 
-    <meta property="og:title" content="Suroi - Privacy Policy">
-    <meta property="og:description" content="Miss surviv.io and Surviv Reloaded? Suroi is an open-source 2D battle royale game inspired by surviv.io. Work in progress.">
+    <meta property="og:type" content="website">
+    <meta property="og:title" content="%BRAND_NAME% - Privacy Policy">
+    <meta property="og:description" content="%BRAND_DESCRIPTION%">
+    <meta property="og:site_name" content="%BRAND_NAME%">
 
-    <title>Suroi - Privacy Policy</title>
-
-    <link rel="icon" type="image/x-icon" href="./favicon.ico">
-    <link rel="icon" type="image/svg+xml" sizes="any" href="../img/logos/suroi_favicon.svg">
-
-    <link rel="icon" type="image/x-icon" sizes="16x16" href="../img/logos/suroi_favicon_16x16.png">
-    <link rel="icon" type="image/x-icon" sizes="32x32" href="../img/logos/suroi_favicon_32x32.png">
-    <link rel="icon" type="image/x-icon" sizes="96x96" href="../img/logos/suroi_favicon_96x96.png">
+    <link rel="icon" type="image/svg+xml" sizes="any" href="../img/brand/emblem.svg">
+    <link rel="icon" type="image/png" sizes="192x192" href="../img/brand/icon-192.png">
   </head>
   <body>
     <div id="splash-logo">
       <a href="../" title="Play Game (Return Home)">
-        <img src="../img/logos/suroi_beta.svg" alt="Suroi logo" draggable="false">
+        <span class="brand-wordmark">%BRAND_NAME%</span>
       </a>
     </div>
     <div id="news-page-wrapper">
@@ -35,30 +33,28 @@
         </h1>
         <div id="news-articles">
           <article class="splash-news-entry" style="line-height: 1.5">
-            <p style="margin-top: 0">This privacy policy for Suroi (“we”, “us”, or “our”), describes how and why we might access, collect, store, use, and/or share your personal information when you use our services, including when you visit our website or use our mobile apps.</p>
+            <p style="margin-top: 0"><strong>This policy covers the current test build and may change.</strong></p>
 
-            <strong>1. Information We Collect and How We Use It</strong>
-            <p>When you use Suroi, we may collect certain personal information, including your IP address and username. This information is used solely to deter cheating, and is not sold or shared with any third party in any way except as outlined in this policy.</p>
+            <strong>1. What the game server sees</strong>
+            <p>%BRAND_NAME% runs on a server operated by whoever hosts it. When you play, that server sees:</p>
+            <ul>
+              <li>your IP address, used to limit how many connections and games one address can open (rate limiting) and, where the host has set them up, to enforce bans. It is not written to the match results log;</li>
+              <li>the nickname, skin, badge and emotes you choose, which other players in the same match also see;</li>
+              <li>a random anonymous player ID. The server issues it the first time you open the game, your browser keeps it, and it is sent each time you join a match. It is not linked to an account, an e-mail address or a name.</li>
+            </ul>
+            <p>The server does not ask for an account, an e-mail address or a real name.</p>
 
-            <p>We share your IP address with a third-party service known as proxycheck.io, for purposes of VPN and proxy detection. For more information on how proxycheck.io uses your IP address, refer to <a href="https://proxycheck.io/gdpr/" target="_blank">their privacy policy.</a></p>
+            <strong>2. What the server keeps</strong>
+            <p>For each match the server writes one line per player to a results log: the anonymous player ID, the nickname, the kind of device and input used (for example "web-mobile" and "touch"), the version of the game, and the result (placement, kills, damage, time alive, how the match ended for you and, if another player eliminated you, that player's anonymous ID). The log is used to balance the game and to count how many people play. The server's operational log records the same results, and the IP address of a connection that runs into a rate limit.</p>
 
-            <strong>2. Information Security</strong>
-            <p>We take all reasonable and necessary measures, and make use of technologies like encryption to ensure your personal information is protected.</p>
+            <strong>3. What stays in your browser</strong>
+            <p>Your settings, keybinds, nickname and the anonymous player ID are saved in your browser's local storage on your own device. Clearing your browser's site data removes them; you then get a new anonymous ID the next time you open the game.</p>
 
-            <strong>3. Request to Download or Delete Your Data</strong>
-            <p>To request a copy of your personal information, or request that it be deleted, please contact us at <a href="mailto:support@suroi.io">support@suroi.io.</a></p>
+            <strong>4. No ads, no trackers</strong>
+            <p>This build contains no advertising, no third-party analytics and no third-party tracking scripts, and sets no cookies.</p>
 
-            <strong>4. Cookie Policy</strong>
-            <p>Suroi does not currently make use of cookies, web beacons or other tracking technologies.</p>
-
-            <strong>5. Children’s Privacy</strong>
-            <p>We do not knowingly collect information from children under the age of 13. If we discover that we have collected data from a child under 13, we will delete this data as soon as possible.</p>
-
-            <strong>6. Updates to This Privacy Policy</strong>
-            <p>We may update this privacy policy from time to time. We recommend that you review this page periodically for any changes.</p>
-
-            <strong>7. How to Contact Us</strong>
-            <p style="margin-bottom: 0">If you have any questions or concerns about this privacy policy, please contact us at <a href="mailto:support@suroi.io">support@suroi.io.</a></p>
+            <strong>5. Source code</strong>
+            <p>The game is free software. You can check what the client and server do in the <a href="%BRAND_REPO_URL%" target="_blank" rel="noopener noreferrer">source code</a>.</p>
           </article>
         </div>
       </div>
@@ -69,20 +65,12 @@
         <i class="fa-solid fa-caret-down"></i>
       </button>
       <div class="dropdown-content">
-        <a href="/" rel="noopener noreferrer">
+        <a href="../" rel="noopener noreferrer">
           Play Game
           <i class="fa-solid fa-arrow-up-right-from-square"></i>
         </a>
-        <a href="https://wiki.suroi.io" rel="noopener noreferrer">
-          Wiki
-          <i class="fa-solid fa-arrow-up-right-from-square"></i>
-        </a>
-        <a href="/proxy.txt" rel="noopener noreferrer">
-          Proxies
-          <i class="fa-solid fa-arrow-up-right-from-square"></i>
-        </a>
-        <a href="/leaderboard/" rel="noopener noreferrer">
-          Leaderboard
+        <a href="%BRAND_REPO_URL%" target="_blank" rel="noopener noreferrer">
+          Source Code
           <i class="fa-solid fa-arrow-up-right-from-square"></i>
         </a>
       </div>

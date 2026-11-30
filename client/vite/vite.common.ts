@@ -7,6 +7,8 @@ import { newsPosts } from "./plugins/news-posts-plugin";
 import { translations } from "./plugins/translations-plugin";
 import { imageSpritesheet } from "./plugins/image-spritesheet-plugin";
 import { audioSpritesheet } from "./plugins/audio-spritesheet-plugin";
+import { brand } from "./plugins/brand-plugin";
+import { buildInfo } from "./plugins/build-info-plugin";
 
 const commonConfig: UserConfig = {
     server: {
@@ -19,15 +21,16 @@ const commonConfig: UserConfig = {
     },
     build: {
         chunkSizeWarningLimit: 2000,
-        sourcemap: true,
+        // Source maps carry the whole original source; opt in with SOURCEMAP=true.
+        sourcemap: process.env.SOURCEMAP === "true",
         rollupOptions: {
+            // The building editor (editor/index.html) is a developer tool: the dev
+            // server still serves it at /editor/, but production builds leave it out.
             input: {
                 main: resolve(__dirname, "../index.html"),
-                changelog: resolve(__dirname, "../changelog/index.html"),
                 news: resolve(__dirname, "../news/index.html"),
                 rules: resolve(__dirname, "../rules/index.html"),
-                privacy: resolve(__dirname, "../privacy/index.html"),
-                editor: resolve(__dirname, "../editor/index.html")
+                privacy: resolve(__dirname, "../privacy/index.html")
             },
             output: {
                 assetFileNames(assetInfo) {
@@ -55,6 +58,7 @@ const commonConfig: UserConfig = {
     },
 
     plugins: [
+        brand(),
         svelte({
             compilerOptions: {
                 warningFilter(warning) {
@@ -67,6 +71,7 @@ const commonConfig: UserConfig = {
         //     test: /\.(svg)$/i,
         //     logStats: false
         // }),
+        buildInfo(),
         imageSpritesheet(),
         audioSpritesheet(),
         newsPosts(),

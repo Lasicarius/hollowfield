@@ -1,7 +1,7 @@
 {
   "name": "suroi",
   "version": "0.30.5",
-  "description": "An open-source 2D battle royale game inspired by surviv.io.",
+  "description": "A post-apocalyptic, open-source 2D battle royale for the browser, based on Suroi.",
   "scripts": {
     "build:client": "cd client && bun build:client",
     "start": "cd server && bun .",
@@ -15,6 +15,7 @@
     "lint:check": "bunx --bun biome lint",
     "validateDefinitions": "cd tests && bun validateDefinitions",
     "validateSvgs": "cd tests && bun validateSvgs",
+    "assetMap": "cd tests && bun src/assetMap.ts",
     "fullReinstall": "rm -r bun.lock node_modules server/node_modules && bun install",
     "fullReinstallWin": "del /f /s /q bun.lock node_modules\\* server\\node_modules\\* & bun install"
   },
@@ -23,7 +24,9 @@
     "typescript",
     "battle-royale",
     "io-game",
-    "pixijs"
+    "pixijs",
+    "post-apocalyptic",
+    "browser-game"
   ],
   "license": "GPL-3.0",
   "devDependencies": {

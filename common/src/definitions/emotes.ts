@@ -1,3 +1,4 @@
+import { Brand } from "../brand";
 import { DefinitionType, ObjectDefinitions, type ObjectDefinition } from "../utils/objectDefinitions";
 import { BadgeDefinition } from "./badges";
 import { Ammos } from "./items/ammos";
@@ -35,6 +36,11 @@ export const isEmoteBadge = (badge: BadgeDefinition | string): boolean => {
 export const getBadgeIdString = (badge: BadgeDefinition | string): string => {
     const bdg = typeof badge === "string" ? badge : badge.idString;
     return isEmoteBadge(badge) ? bdg.slice(4) : bdg;
+};
+
+const emoteDisplayNames: Readonly<Record<string, string>> = {
+    "Suroi Logo": `${Brand.name} Logo`,
+    "Suroi General Chat": "General Chat"
 };
 
 export const Emotes = new ObjectDefinitions<EmoteDefinition>([
@@ -158,8 +164,10 @@ export const Emotes = new ObjectDefinitions<EmoteDefinition>([
         ]
     }).flatMap(([category, names]) =>
         names.map(name => ({
+            // The id comes from the original name and is frozen (sprite frame
+            // name, wire index). Only the label players read is ours.
             idString: name.toLowerCase().split(" ").join("_"),
-            name,
+            name: emoteDisplayNames[name] ?? name,
             defType: DefinitionType.Emote as const,
             category: parseInt(category)
         })

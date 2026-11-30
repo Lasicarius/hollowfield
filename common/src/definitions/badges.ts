@@ -1,3 +1,4 @@
+import { Brand } from "../brand";
 import { DefinitionType, ObjectDefinitions, type ObjectDefinition } from "../utils/objectDefinitions";
 
 export interface BadgeDefinition extends ObjectDefinition {
@@ -5,9 +6,14 @@ export interface BadgeDefinition extends ObjectDefinition {
     readonly roles?: readonly string[]
 }
 
-const badge = (name: string, roles?: string[]): BadgeDefinition => ({
+/**
+ * The id of a badge is derived from the first argument and must not change:
+ * it is the sprite frame name and its position in this list is what goes on
+ * the wire. `displayName` is only what players read.
+ */
+const badge = (name: string, roles?: string[], displayName = name): BadgeDefinition => ({
     idString: `bdg_${name.toLowerCase().split(" ").join("_")}`,
-    name,
+    name: displayName,
     defType: DefinitionType.Badge,
     roles
 });
@@ -32,9 +38,9 @@ export const Badges = new ObjectDefinitions<BadgeDefinition>([
     badge("AEGIS Logo"),
     badge("Flint Logo"),
     badge("NSD Logo"),
-    badge("Suroi Logo"),
+    badge("Suroi Logo", undefined, `${Brand.name} Logo`),
     badge("Duel"),
     badge("Fire"),
     badge("Colon Three"),
-    badge("Suroi General Chat")
+    badge("Suroi General Chat", undefined, "General Chat")
 ]);

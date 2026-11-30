@@ -6,6 +6,7 @@ import fm from "front-matter";
 import { marked } from "marked";
 import { readDirectory } from "../../../common/src/utils/readDirectory";
 import { humanDate } from "../../src/scripts/utils/misc";
+import { replaceBrandPlaceholders } from "./brand-plugin";
 
 const PLUGIN_NAME = "vite-news-posts-plugin";
 const VIRTUAL_MODULE_ID = "virtual:news-posts";
@@ -43,7 +44,8 @@ async function processPosts(): Promise<void> {
         // sort by version
         .sort((a, b) => makeSortable(b).localeCompare(makeSortable(a)));
     for (const file of files) {
-        const post = fm(readFileSync(path.resolve(POSTS_DIR, file), "utf8"));
+        // Posts may use the same %BRAND_...% placeholders as the HTML pages.
+        const post = fm(replaceBrandPlaceholders(readFileSync(path.resolve(POSTS_DIR, file), "utf8"), file));
         const attributes = post.attributes as NewsPost;
 
         for (const field of REQUIRED_FIELDS) {
@@ -114,6 +116,8 @@ export function newsPosts(): Plugin[] {
         {
             name: `${PLUGIN_NAME}:transform`,
             transformIndexHtml(html) {
+                // Zero posts is valid: the panel then says so instead of failing.
+                if (posts.length === 0) return html.replace("%NEWS%", "<p>No news yet.</p>");
                 const postsHtml = posts.slice(0, 5).map(post => `
                     <article class="splash-news-entry">
                         <div class="news-date">${humanDate(post.date)}</div>

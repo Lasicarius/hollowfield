@@ -1,3 +1,4 @@
+import { Brand, type BrandLinkName } from "@common/brand";
 import { GameConstants, InputActions, ObjectCategory, SpectateActions, TeamMode } from "@common/constants";
 import { Badges, type BadgeDefinition } from "@common/definitions/badges";
 import { EmoteCategory, Emotes, getBadgeIdString, isEmoteBadge, type EmoteDefinition } from "@common/definitions/emotes";
@@ -17,7 +18,8 @@ import { pickRandomInArray } from "@common/utils/random";
 import { sound } from "@pixi/sound";
 import $ from "jquery";
 import { Color, ColorMatrixFilter, isWebGLSupported, isWebGPUSupported } from "pixi.js";
-import { Config, type Region, type ServerInfo } from "./config";
+import { platformTag } from "@common/handshake";
+import { ClientConfig, type GetGameResponse, type Region, type ServerInfo } from "./config";
 import { GameConsole } from "./console/gameConsole";
 import { defaultClientCVars, type CVarTypeMapping } from "./console/variables";
 import { Game } from "./game";
@@ -29,13 +31,15 @@ import { UIManager } from "./managers/uiManager";
 import { body, createDropdown } from "./uiHelpers";
 import { EMOTE_SLOTS, UI_DEBUG_MODE } from "./utils/constants";
 import { Crosshairs, getCrosshair } from "./utils/crosshairs";
+import { Identity } from "./utils/identity";
 import { html, requestFullscreen } from "./utils/misc";
 import { spritesheetLoadPromise } from "./utils/pixi";
+import { Store, StoreKeys } from "./utils/storage";
+import { mustUpdate, ownVersion } from "./utils/updateScreen";
 import { TRANSLATIONS, translate } from "./utils/translations/translations";
 import type { TranslationKeys } from "./utils/translations/typings";
 import { CameraManager } from "./managers/cameraManager";
 import { isMobile } from "pixi.js";
-import pkg from "../../../package.json";
 
 interface RegionInfo extends Region {
     readonly playerCount?: number
@@ -58,7 +62,11 @@ enum hideUnlessPresent {
 
 let selectedRegion: RegionInfo | undefined;
 
-const regionInfo: Record<string, RegionInfo> = Config.regions;
+/** Regions as listed by the API, filled in by {@link fetchServerData}. */
+const regionInfo: Record<string, RegionInfo> = {};
+
+/** The region of the API server the client started from; the fallback choice. */
+let defaultRegionID = "";
 
 export let teamSocket: WebSocket | undefined;
 let teamID: string | undefined | null;
@@ -81,7 +89,7 @@ export function resetPlayButtons(): void { // TODO Refactor this method to use u
     if (buttonsLocked) return;
 
     const ui = UIManager.ui;
-    const { teamMode, nextTeamMode, nextMode } = selectedRegion ?? regionInfo[Config.defaultRegion];
+    const { teamMode, nextTeamMode, nextMode } = selectedRegion ?? regionInfo[defaultRegionID] ?? {};
 
     ui.splashOptions.removeClass("loading");
     ui.loaderText.text("");
@@ -114,7 +122,7 @@ export function resetPlayButtons(): void { // TODO Refactor this method to use u
 
     ui.nextModeMsg.toggle(nextMode !== undefined);
     // biome-ignore lint/style/noNonNullAssertion: nextMode must be set here
-    ui.nextModeIcon.css("background-image", `url(${Modes[nextMode!]?.playButtonImage ?? "./img/game/emotes/suroi_logo.svg"})`);
+    ui.nextModeIcon.css("background-image", `url(${Modes[nextMode!]?.playButtonImage ?? "./img/brand/emblem.svg"})`);
 }
 
 let forceReload = false;
@@ -125,58 +133,94 @@ export function reloadPage(): void {
 
 export async function fetchServerData(): Promise<void> {
     const ui = UIManager.ui;
-    const regionMap = Object.entries(regionInfo);
     const serverList = $<HTMLUListElement>("#server-list");
+
+    type ServerInfoResponse = ServerInfo & { readonly punishment?: PunishmentMessage };
+
+    const loadServerInfo = async(apiUrl: string, label: string, checkPunishments: boolean): Promise<ServerInfoResponse | undefined> => {
+        for (let attempts = 0; attempts < 3; attempts++) {
+            console.log(`Loading server info for ${label}: ${apiUrl} (attempt ${attempts + 1} of 3)`);
+            try {
+                const response = await fetch(
+                    `${apiUrl}/api/serverInfo${checkPunishments ? "?checkPunishments=true" : ""}`,
+                    { credentials: "omit", cache: "no-store", signal: AbortSignal.timeout(10000) }
+                );
+                const info = await response.json() as ServerInfoResponse;
+                if (info?.protocolVersion !== undefined) return info;
+            } catch (e) {
+                console.error(`Error loading server info for ${label}. Details:`, e);
+            }
+        }
+        console.error(`Unable to load server info for ${label} after 3 attempts`);
+    };
+
+    ui.loaderText.text(translate("loading_fetching_data"));
+
+    // The client knows one address, the API it was configured with. That server
+    // says which protocol and build it accepts and which regions exist.
+    if (!ClientConfig.apiUrl) {
+        console.error("No API address configured. Set apiUrl in config.js or build with VITE_API_URL.");
+        ui.loaderText.text(translate("loading_fetching_data_failed"));
+        return;
+    }
+
+    const selectedRegionID = GameConsole.getBuiltInCVar("cv_region");
+    const pingStartTime = Date.now();
+    const bootstrap = await loadServerInfo(ClientConfig.apiUrl, "the configured API", true);
+    if (!bootstrap) {
+        ui.loaderText.text(translate("loading_fetching_data_failed"));
+        return;
+    }
+
+    // First version check: a stale cached client finds out here, before it can try to join
+    if (mustUpdate(bootstrap)) return;
+
+    // Ask for an anonymous identity in the background; joining does not wait for it
+    void Identity.ensure(ClientConfig.apiUrl);
+
+    defaultRegionID = bootstrap.region;
+    for (const region of bootstrap.regions ?? []) {
+        regionInfo[region.id] = { ...region };
+    }
+    const regionMap = Object.entries(regionInfo);
 
     // Load server list
     const regionUICache: Record<string, JQuery<HTMLLIElement>> = {};
 
-    for (const [regionID, { flag }] of regionMap) {
-        serverList.append(
-            regionUICache[regionID] = $<HTMLLIElement>(`
-                <li class="server-list-item" data-region="${regionID}">
-                    <span class="server-name">${flag ?? ""}${translate(`region_${regionID}` as TranslationKeys)}</span>
-                    <span style="margin-left: auto">
-                      <img src="./img/misc/player_icon.svg" width="16" height="16" alt="Player count">
-                      <span class="server-player-count">-</span>
-                    </span>
-                </li>
-            `)
-        );
+    for (const [regionID, { flag, name }] of regionMap) {
+        const item = regionUICache[regionID] = $<HTMLLIElement>(`
+            <li class="server-list-item" data-region="${regionID}">
+                <span class="server-name"></span>
+                <span style="margin-left: auto">
+                  <img src="./img/misc/player_icon.svg" width="16" height="16" alt="Player count">
+                  <span class="server-player-count">-</span>
+                </span>
+            </li>
+        `);
+        // Region names come from the server, so they are set as text, never as HTML
+        item.find(".server-name").text(`${flag ?? ""}${name}`);
+        serverList.append(item);
     }
 
-    ui.loaderText.text(translate("loading_fetching_data"));
-    const selectedRegionID = GameConsole.getBuiltInCVar("cv_region");
-    const regionPromises = Object.entries(regionMap).map(async([_, [regionID, region]]) => {
+    const regionPromises = regionMap.map(async([regionID, region]) => {
         const listItem = regionUICache[regionID];
 
-        const pingStartTime = Date.now();
+        const isBootstrap = regionID === bootstrap.region;
+        const startTime = isBootstrap ? pingStartTime : Date.now();
+        const info = isBootstrap
+            ? bootstrap
+            : await loadServerInfo(region.apiUrl, `region ${regionID}`, regionID === selectedRegionID);
 
-        type ServerInfoResponse = ServerInfo & { readonly punishment?: PunishmentMessage };
-        let info: ServerInfoResponse | undefined;
-
-        for (let attempts = 0; attempts < 3; attempts++) {
-            console.log(`Loading server info for region ${regionID}: ${region.mainAddress} (attempt ${attempts + 1} of 3)`);
-            try {
-                const response = await fetch(`${region.mainAddress}/api/serverInfo${regionID === selectedRegionID ? "?checkPunishments=true" : ""}`, { signal: AbortSignal.timeout(10000) });
-                info = await response.json() as ServerInfoResponse;
-                if (info) break;
-            } catch (e) {
-                console.error(`Error loading server info for region ${regionID}. Details:`, e);
-            }
-        }
-
-        if (!info) {
-            console.error(`Unable to load server info for region ${regionID} after 3 attempts`);
-            return;
-        }
+        if (!info) return;
 
         if (info.protocolVersion !== GameConstants.protocolVersion) {
             console.error(`Protocol version mismatch for region ${regionID}. Expected ${GameConstants.protocolVersion} (ours), got ${info.protocolVersion} (theirs)`);
+            delete regionInfo[regionID];
+            listItem.remove();
             return;
         }
 
-        if (info.punishment) {
+        if (info.punishment && (regionID === selectedRegionID || (isBootstrap && !selectedRegionID))) {
             const punishment = info.punishment;
             const reportID = punishment.reportID ?? "No report ID provided.";
 
@@ -195,10 +239,11 @@ export async function fetchServerData(): Promise<void> {
         }
 
         const now = Date.now();
+        const { regions: _regions, region: _region, punishment: _punishment, ...details } = info;
         regionInfo[regionID] = {
             ...region,
-            ...info,
-            ping: now - pingStartTime,
+            ...details,
+            ping: now - startTime,
             retrievedTime: now
         };
 
@@ -244,21 +289,21 @@ export async function fetchServerData(): Promise<void> {
     const playerCount = $<HTMLSpanElement>("#server-player-count");
     const updateServerSelectors = (): void => {
         if (!selectedRegion) { // Handle invalid region
-            selectedRegion = regionInfo[Config.defaultRegion];
+            selectedRegion = regionInfo[defaultRegionID];
             GameConsole.setBuiltInCVar("cv_region", "");
         }
+        if (!selectedRegion) return; // No region answered; nothing to show
 
         Game.modeName = selectedRegion.mode ?? GameConstants.defaultMode;
 
-        const region = GameConsole.getBuiltInCVar("cv_region") || Config.defaultRegion;
-        serverName.text(`${selectedRegion.flag ?? ""}${translate(`region_${region}` as TranslationKeys)}`);
+        serverName.text(`${selectedRegion.flag ?? ""}${selectedRegion.name}`);
         playerCount.text(selectedRegion.playerCount ?? "-");
         // $("#server-ping").text(selectedRegion.ping && selectedRegion.ping > 0 ? selectedRegion.ping : "-");
         updateSwitchTime();
         resetPlayButtons();
     };
 
-    selectedRegion = regionInfo[GameConsole.getBuiltInCVar("cv_region") ?? Config.defaultRegion];
+    selectedRegion = regionInfo[GameConsole.getBuiltInCVar("cv_region") || defaultRegionID];
     updateServerSelectors();
 
     serverList.children("li.server-list-item").on("click", function(this: HTMLLIElement) {
@@ -291,16 +336,14 @@ export async function fetchServerData(): Promise<void> {
 // Take the stuff that needs fetchServerData out of setUpUI and put it here
 // biome-ignore lint/suspicious/useAwait: there's a lot going on in this function
 export async function finalizeUI(): Promise<void> {
-    const { mode: { specialLogo, playButtonImage, canvasFilters }, modeName } = Game;
+    const { mode: { playButtonImage, canvasFilters }, modeName } = Game;
 
     const _modeName = Modes[modeName].similarTo ?? modeName;
 
-    // Change the menu based on the mode.
-    $("#splash-ui").css("background-image", `url(./img/backgrounds/menu/${modeName}.png)`);
-
-    if (specialLogo) {
-        $("#splash-logo").children("img").attr("src", `./img/logos/suroi_beta_${_modeName}.svg`);
-    }
+    // Menu backdrop: a flat brand colour. The logo is a text wordmark (index.html), so it needs no per-mode swap.
+    const splashUi = $("#splash-ui").css("background-color", Brand.backgroundColor);
+    // Hook: a screenshot at public/img/backgrounds/menu.jpg, if present, is drawn over the colour.
+    const menuBackground = new Image(); menuBackground.onload = () => splashUi.css("background-image", `url(${menuBackground.src})`); menuBackground.src = "./img/backgrounds/menu.jpg";
 
     if (playButtonImage) {
         const playButtons = [$("#btn-play-solo"), $("#btn-play-duo"), $("#btn-play-squad")];
@@ -399,90 +442,25 @@ export async function setUpUI(): Promise<void> {
 
     const marqueeContent = $(".marquee-content");
     const marqueeTexts = [
-        "Fat free!",
-        "Gluten free!",
-        "Tell your friends!",
-        "Support queer rights!",
-        "Support open source software!",
-        "Ad-free!",
+        "Stay out of the gas!",
+        "Loot first, ask questions later!",
+        "Check every cellar!",
+        "Board up the windows!",
+        "Nobody is coming to rescue you!",
+        "Keep your bandages close!",
+        "The field remembers!",
+        "Last one standing leaves!",
+        "Listen for footsteps!",
         "Free and open source!",
-        "Supported by donations!",
-        "Still in beta!",
-        'This is called a "marquee"!',
-        "Accounts before GTA 6!",
-        "Circles shooting circles since 2023!",
-        "Established 2023!",
-        `${new Date().getFullYear() - 2023} years and counting!`,
-        "Suroi Sundays!",
-        "We're back, baby!",                              // Title of the first ever Suroi news post
-        "Feeling gassy!",                                 // Former title of a Suroi news post
-        "Now featuring Fireball and Blueberry Smoothie!", // Skins previously rejected from Suroi for "not fitting the art style"
-        "Probably not copyright infringing!",             // Suroi's predecessor, Surviv Reloaded, was taken down for copyright infringement
-        "Dr. Giggletouch wuz here",                       // My (AnnihilatingFox) in game name :P
-        "Is this thing on?",
-        '<span style="background-image: linear-gradient(to right, red, orange, yellow, green, blue, indigo, violet); color: transparent; -webkit-background-clip: text;">rainbows are cool</span>',
-        "Does anyone even read these?",
-        "These are harder to come up with than you might think!",
-        "Now in color!",
-        `Version ${pkg.version}!`,
-        "Now in 2D!",
-        "It's not over yet!",
-        "Stay positive!",
-        "Woo, Linux!",
-        "Woo, Inkscape!", // Open source vector graphics software used to make most of Suroi's art
-        "Also try Minecraft!",                                          // Game: Terraria
-        "Also try Terraria!",                                           // Game: Minecraft
-        "I've come to make an announcement!",                           // Meme: Eggman's Announcement
-        "Sorry Link, I don't give credit!",                             // Meme: Morshu
-        "'Tis but a scratch!",                                          // Show: Monty Python and the Holy Grail
-        "9 + 10 = 21!",                                                 // Meme: 9 + 10 = 21/You stupid
-        "Never gonna give you up!",                                     // Song: Rick Astley - Never Gonna Give You Up
-        "When you need foundation repair, you want foundation repair!", // YouTube: cs188 - [YTP] No one needs foundation repair
-        "Did I ever tell you what the definition of insanity is?",      // Game: Far Cry 3
-        "Wake up, Mr. Freeman!",                                        // Game: Half-Life 2 (Intro)
-        "Galunga!",                                                     // Game: Half-Life 2 (Spoken by Vortigaunts)
-        "Nobody hurt me!",                                              // Book: Homer - Odyssey
-        "Mayonnaise is not an instrument!",                             // Meme: SpongeBob
-        "Please let this be a normal field trip...",                    // Song: Magic School Bus theme
-        "Stacy's mom has got it goin' on!",                             // Song: Fountains of Wayne - Stacy's Mom
-        "Michaelsoft Binbows!",                                         // Meme: Defunct Japanese computer repair store
-        "You're gonna have a bad time!",                                // Game: Undertale
-        "Bendgate!",                                                    // Issue affecting iPhone 6
-        "Taste of blood!",                                              // Game: Portal
-        "Frankenturrets!",                                              // Game: Portal 2
-        "I am not a moron!",                                            // Game: Portal 2
-        "I can't believe you've done this!",                            // Meme
-        "My new band is called Syskill!",                               // Meme: Catch the Ice Dude
-        "Are you sure?",                                                // Show: Invincible
-        "Living in an Amish paradise!",                                 // Song: "Weird Al" Yankovic - Amish Paradise
-        "Rip and tear!",                                                // Game: Doom
-        "Microslop!",                                                   // Derogatory name for Microsoft
-        "Do you know da wae?",                                          // Meme: Ugandan Knuckles
-        // Deltarune Chapter 5 Flowery voice clips
-        "Sustingus!",
-        "Heh, it's my jarona!",
-        "Sorry to keep you waiting!",
-        "Flowery!",
-        "Hey guys! I think I found a glue!",
-        "All according to plant!",
-        "Leaf it to me!",
-        "Here I come, San Frandiscooo!",
-        "Flowers blooms in your heart!",
-        "Hey boys!",
-        "Sorry about that, little guy!",
-        "Sorry to keep a lady in waiting!",
-        "Hey there, little guy!",
-        "Glue!",
-        "I'm sorry once again, I kept a lady in waiting!",
-        "LEND ME YOUR POWER!",
-        "Jarona!",
-        "With your powers combined... OMEGA FLOWERY!",
-        "Hahahahaflowershahahaha!",
-        // End Deltarune Chapter 5 Flowery voice clips
+        "No ads, no trackers!"
     ];
     const updateMarquee = () => marqueeContent.html(pickRandomInArray(marqueeTexts));
     updateMarquee();
     marqueeContent.on("click", updateMarquee);
+
+    // Shown in the corner of the splash screen. When someone reports a problem,
+    // this is what tells us which build and protocol their copy is.
+    $("#splash-version-text").text(`build ${ClientConfig.buildId} · protocol ${GameConstants.protocolVersion}`);
 
     const params = new URLSearchParams(window.location.search);
 
@@ -491,8 +469,8 @@ export async function setUpUI(): Promise<void> {
         (() => {
             const region = params.get("region");
             params.delete("region");
-            if (region === null) return;
-            if (!Object.hasOwn(Config.regions, region)) return;
+            if (region === null || !/^[A-Za-z0-9_-]{1,32}$/.test(region)) return;
+            // The region list arrives later from the API; an unknown id falls back to the default there
             GameConsole.setBuiltInCVar("cv_region", region);
         })();
     }
@@ -513,20 +491,24 @@ export async function setUpUI(): Promise<void> {
 
     createDropdown("#language-dropdown");
 
-    const qq = $<HTMLButtonElement>(".btn-qq")
-    // Hide the QQ social media button
-    addCheckboxListener(
-        "#toggle-hide-qq",
-        "cv_hide_qq_social",
-        value => {
-            qq.toggle(!value);
-        }
-    );
-    const isChinese = GameConsole.getBuiltInCVar("cv_language") === "zh" || navigator.languages.includes("zh-CN");
-    qq.toggle(isChinese && !GameConsole.getBuiltInCVar("cv_hide_qq_social"));
-
-    // Hide option to hide qq if the language is not Chinese
-    $(".checkbox-setting").has("#toggle-hide-qq").toggle(isChinese);
+    // Social buttons: one per non-empty entry of Brand.links; the row stays hidden when all are empty.
+    const socialIcons: Record<BrandLinkName, string> = {
+        discord: "fa-brands fa-discord",
+        telegram: "fa-brands fa-telegram",
+        youtube: "fa-brands fa-youtube",
+        wiki: "fa-solid fa-book",
+        donate: "fa-solid fa-heart"
+    };
+    const socials = $("#splash-socials");
+    for (const [name, url] of Object.entries(Brand.links) as [BrandLinkName, string][]) {
+        if (url === "") continue;
+        socials.append(
+            $<HTMLAnchorElement>("<a class=\"btn btn-darken brand-social\" target=\"_blank\" rel=\"noopener noreferrer\"></a>")
+                .attr({ href: url, title: name })
+                .append($("<i></i>").addClass(socialIcons[name]))
+        );
+    }
+    socials.toggle(socials.children().length > 0);
 
     ui.lockedInfo.on("click", () => ui.lockedTooltip.fadeToggle(250));
 
@@ -542,16 +524,31 @@ export async function setUpUI(): Promise<void> {
         ui.loaderText.text(translate("loading_finding_game"));
         // ui.cancelFindingGame.css("display", "");
 
-        type GetGameResponse = { success: true, gameID: number, mode: ModeName } | { success: false };
+        // Second version check, before every match: the client states its
+        // versions and the server answers with the ones it accepts, so a client
+        // that went stale while the page was open is told to update here
+        // instead of failing inside the join.
+        const query = new URLSearchParams({
+            protocol: ownVersion.protocolVersion.toString(),
+            build: ownVersion.buildId,
+            platform: platformTag(ClientConfig.platform)
+        });
+        if (teamID) query.set("teamID", teamID);
+
         let response: GetGameResponse | undefined;
         try {
             const [res] = await Promise.all([
-                fetch(`${selectedRegion.mainAddress}/api/getGame${teamID ? `?teamID=${teamID}` : ""}`),
+                fetch(`${selectedRegion.apiUrl}/api/getGame?${query.toString()}`, { credentials: "omit", cache: "no-store" }),
                 spritesheetLoadPromise()
             ]);
-            if (res.ok) response = await res.json() as GetGameResponse;
+            response = await res.json() as GetGameResponse;
         } catch (e) {
             console.error("Error finding game. Details:", e);
+        }
+
+        if (mustUpdate(response)) {
+            Game.connecting = false;
+            return;
         }
 
         if (!response?.success) {
@@ -562,7 +559,7 @@ export async function setUpUI(): Promise<void> {
             return;
         }
 
-        if (response?.mode !== Game.modeName) {
+        if (response.mode !== Game.modeName) {
             alert(`Mode mismatch: expected ${Game.modeName}, but server is on ${response.mode}`);
             location.reload();
             return;
@@ -595,7 +592,8 @@ export async function setUpUI(): Promise<void> {
             }
         }
 
-        Game.connect(`${selectedRegion.gameAddress.replace("<gameID>", (response.gameID + selectedRegion.offset).toString())}/play?${params.toString()}`);
+        // The game's address comes from the API. The client never builds it.
+        Game.connect(`${response.address.replace(/\/+$/, "")}/play?${params.toString()}`);
         ui.splashMsg.hide();
 
         // Check again because there is a small chance that the create-team-menu element won't hide.
@@ -672,7 +670,7 @@ export async function setUpUI(): Promise<void> {
             }
         }
 
-        teamSocket = new WebSocket(`${selectedRegion.mainAddress.replace("http", "ws")}/team?${params.toString()}`);
+        teamSocket = new WebSocket(`${selectedRegion.apiUrl.replace(/^http/, "ws")}/team?${params.toString()}`);
 
         const updateTeamStartButton = (isLeader: boolean, ready: boolean, forceStart: boolean): void => {
             let str: TranslationKeys;
@@ -695,7 +693,9 @@ export async function setUpUI(): Promise<void> {
                     globalReady = false;
                     window.location.hash = `#${teamID}`;
 
-                    ui.createTeamUrl.val(`${window.location.origin}/?region=${GameConsole.getBuiltInCVar("cv_region")}#${teamID}`);
+                    // Invite links must open the web game. Inside a native shell the page's own
+                    // origin is not a public address, so the configured web address wins.
+                    ui.createTeamUrl.val(`${ClientConfig.webUrl || window.location.origin}/?region=${GameConsole.getBuiltInCVar("cv_region") || defaultRegionID}#${teamID}`);
 
                     ui.createTeamAutoFill.prop("checked", data.autoFill);
                     ui.createTeamLock.prop("checked", data.locked);
@@ -923,82 +923,6 @@ export async function setUpUI(): Promise<void> {
 
     const usernameField = $<HTMLInputElement>("#username-input");
 
-    const youtubers = [
-        {
-            name: "Sapphire",
-            link: "https://www.youtube.com/channel/UCvsD5KTuL6aXFmiPFHLNq0g"
-        },
-        {
-            name: "End",
-            link: "https://www.youtube.com/channel/UCUEZCfGgTurhTqerJjIaFTQ"
-        },
-        {
-            name: "TEAMFIGHTER 27",
-            link: "https://www.youtube.com/channel/UCJF75th14wo3O4YvH8GfFXw"
-        },
-        {
-            name: "Red King Gaming",
-            link: "https://www.youtube.com/channel/UCr7jJLYLU9mCBVfL5rmpvXg"
-        },
-        {
-            name: "Viiper",
-            link: "https://www.youtube.com/channel/UCey8-fJfkF7UFYdWBcegzWA"
-        },
-        {
-            name: "123OP",
-            link: "https://www.youtube.com/@123op."
-        },
-        {
-            name: "PacifistX",
-            link: "https://www.youtube.com/@PacifstX"
-        },
-        {
-            name: "Pablo_Fan_",
-            link: "https://www.youtube.com/@Pablo_Fan_"
-        },
-        {
-            name: "this.is.gls_",
-            link: "https://www.youtube.com/@this.is.gls_"
-        },
-        {
-            name: "dReammakers.",
-            link: "https://www.youtube.com/channel/UCLid-yvmRUmpA5NBP34SOug"
-        },
-        {
-            name: "at6030",
-            link: "https://www.youtube.com/@aat6030"
-        }
-    ];
-    const youtuber = pickRandomInArray(youtubers);
-    $("#youtube-featured-name").text(youtuber.name);
-    $("#youtube-featured-content").attr("href", youtuber.link).removeAttr("target");
-
-    const streamers = [
-        {
-            name: "MikeMotions",
-            link: "https://www.twitch.tv/mikemotions"
-        },
-        {
-            name: "conduketive",
-            link: "https://www.twitch.tv/conduketive"
-        },
-        {
-            name: "youraopp",
-            link: "https://www.twitch.tv/youraopp"
-        },
-        {
-            name: "bcdf92",
-            link: "https://www.twitch.tv/bcdf92"
-        },
-        {
-            name: "bedbests",
-            link: "https://www.twitch.tv/bedbests"
-        }
-    ];
-    const streamer = pickRandomInArray(streamers);
-    $("#twitch-featured-name").text(streamer.name);
-    $("#twitch-featured-content").attr("href", streamer.link).removeAttr("target");
-
     const toggleRotateMessage = (): JQuery =>
         $("#splash-rotate-message").toggle(
             window.innerWidth < window.innerHeight
@@ -1136,15 +1060,16 @@ export async function setUpUI(): Promise<void> {
 
     $<HTMLButtonElement>("#close-report").on("click", () => ui.reportingModal.fadeOut(250));
 
-    const partnersModal = $("#partners-modal");
+    const creditsModal = $("#credits-modal");
 
-    $("#partners-link").on("click", () => {
-        if (partnersModal.is(":visible")) return;
+    $("#credits-link").on("click", e => {
+        e.preventDefault();
+        if (creditsModal.is(":visible")) return;
         $(".dialog").fadeOut(250);
-        partnersModal.fadeToggle(250);
+        creditsModal.fadeToggle(250);
     });
 
-    $("#close-partners").on("click", () => partnersModal.fadeOut(250));
+    $("#close-credits").on("click", () => creditsModal.fadeOut(250));
 
     const role = GameConsole.getBuiltInCVar("dv_role");
 
@@ -2068,7 +1993,7 @@ export async function setUpUI(): Promise<void> {
                 return;
             }
 
-            localStorage.setItem("suroi_config", input);
+            Store.set(StoreKeys.settings, input);
             alert("Settings loaded successfully.");
             window.location.reload();
         } catch (_) {
@@ -2078,11 +2003,11 @@ export async function setUpUI(): Promise<void> {
 
     // Copy settings to clipboard
     $("#export-settings-btn").on("click", () => {
-        const exportedSettings = localStorage.getItem("suroi_config");
+        const exportedSettings = Store.get(StoreKeys.settings);
         const error = (): void => {
             alert(
                 "Unable to copy settings. To export settings manually, open the dev tools with Ctrl+Shift+I (Cmd+Opt+I on Mac) "
-                + "and, after typing in the following, copy the result manually: localStorage.getItem(\"suroi_config\")"
+                + `and, after typing in the following, copy the result manually: localStorage.getItem("${Brand.slug}:${StoreKeys.settings}")`
             );
         };
         if (exportedSettings === null) {
@@ -2101,7 +2026,7 @@ export async function setUpUI(): Promise<void> {
     $("#reset-settings-btn").on("click", () => {
         if (!confirm("This option will reset all settings and reload the page. Continue?")) return;
         if (!confirm("Are you sure? This action cannot be undone.")) return;
-        localStorage.removeItem("suroi_config");
+        Store.remove(StoreKeys.settings);
         window.location.reload();
     });
 
@@ -2541,12 +2466,16 @@ export async function setUpUI(): Promise<void> {
     });
 
     continueBtn.on("click", async() => {
-        await fetch(`https://api.suroi.io/acknowledgeWarning`, { method: "DELETE" });
+        // Only a server with a moderation API records the acknowledgement; otherwise just close the dialog.
+        const moderationApi = import.meta.env.VITE_MODERATION_API_URL as string | undefined;
+        if (moderationApi) {
+            await fetch(`${moderationApi.replace(/\/+$/, "")}/acknowledgeWarning`, { method: "DELETE" }).catch(console.error);
+        }
         ui.warningModal.hide();
     });
 
     // Makes social buttons unclickable for 1.5 seconds after disconnecting, to prevent accidental clicks
-    $(".btn-social").on("click", e => {
+    $(".brand-social").on("click", e => {
         if (lastDisconnectTime && Date.now() - lastDisconnectTime < 1500) {
             e.preventDefault();
         }

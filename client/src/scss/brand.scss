@@ -1,0 +1,63 @@
+// Brand elements: the text wordmark, the credits dialog and the social buttons.
+// Colours come from palette.scss by name so a palette retune carries through.
+@use "palette.scss";
+
+// The splash logo is live text (Brand.name, filled in by the brand Vite plugin),
+// drawn flat: solid fill and a thick dark outline, no gradients or shadows.
+.brand-wordmark {
+    margin: 0;
+
+    font-family: "Inter", sans-serif;
+    font-weight: 700;
+    font-size: clamp(40px, 7vw, 96px);
+    line-height: 1.1;
+    letter-spacing: 0.04em;
+    text-transform: uppercase;
+    text-align: center;
+    white-space: nowrap;
+    user-select: none;
+
+    color: palette.$light;
+    -webkit-text-stroke: 0.2em palette.$dark;
+    paint-order: stroke fill;
+
+    a > & {
+        cursor: pointer;
+    }
+}
+
+#splash-logo a {
+    text-decoration: none;
+}
+
+#credits-modal {
+    background-color: palette.$bg;
+    max-width: 600px;
+}
+
+#credits-body {
+    padding: 0.25rem 1rem 1rem 1rem;
+    line-height: 1.5;
+
+    a {
+        color: palette.$light;
+    }
+}
+
+#splash-socials:empty {
+    display: none !important;
+}
+
+.brand-social {
+    display: inline-flex;
+    justify-content: center;
+    align-items: center;
+
+    height: 45px;
+    min-width: 45px;
+
+    font-size: 22px;
+    color: palette.$light;
+    background-color: palette.$secondary;
+    border-radius: 12px;
+}

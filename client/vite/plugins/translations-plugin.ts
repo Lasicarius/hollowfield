@@ -10,6 +10,7 @@ import { readdirSync } from "node:fs";
 import { readFile, writeFile } from "node:fs/promises";
 import path from "node:path";
 import type { Plugin } from "vite";
+import { Brand } from "../../../common/src/brand";
 
 const PLUGIN_NAME = "vite-translations-plugin";
 
@@ -47,6 +48,55 @@ function calculateValidRatio(keys: string[], validKeys: readonly string[]): numb
     return keys.filter(key => validKeys.includes(key)).length / validKeys.length;
 }
 
+/*
+ * Branding of translation strings.
+ *
+ * The language files come from upstream and name it about a hundred times. Rather
+ * than editing every file (and conflicting with every upstream merge), each value is
+ * rewritten here as the files are loaded:
+ *
+ * 1. Keys in DROPPED_KEYS (upstream-only features: featured creators, partners, the
+ *    QQ toggle) are removed from every language.
+ * 2. Keys in OVERRIDDEN_KEYS carried upstream URLs or contacts. Their English text is
+ *    replaced with a neutral one and the other languages drop the key, so the client
+ *    falls back to that English text.
+ * 3. Every remaining mention of the upstream name becomes Brand.name.
+ * 4. A value that still mentions upstream, its domain or any URL fails the build, so
+ *    a string added by an upstream merge cannot reach the client unnoticed.
+ */
+const DROPPED_KEYS = ["featured_youtubr", "featured_streamr", "partners", "msg_contact", "settings_hide_qq"];
+
+const OVERRIDDEN_KEYS: Readonly<Record<string, string>> = {
+    msg_punishment_vpn_reason: "VPNs and proxies are not allowed on this server. Please disable your VPN or proxy to play.",
+    report_instructions: "<p>Player reports are not available on this server yet.</p>"
+};
+
+const upstreamName = Brand.upstream.name;
+const UPSTREAM_NAME_PATTERN = new RegExp(`${upstreamName}(?:\\.io)?`, "gi");
+const FORBIDDEN_PATTERN = new RegExp(`${upstreamName}|surviv|hasanger|https?://|www\\.|ko-?fi|discord`, "i");
+
+function brandTranslations(language: string, content: Record<string, string>): Record<string, string> {
+    const result: Record<string, string> = {};
+    for (const [key, value] of Object.entries(content)) {
+        if (DROPPED_KEYS.includes(key)) continue;
+
+        let text = value;
+        if (key in OVERRIDDEN_KEYS) {
+            if (language !== REFERENCE_LANGUAGE) continue;
+            text = OVERRIDDEN_KEYS[key];
+        }
+
+        if (typeof text === "string" && !METADATA_KEYS.includes(key)) {
+            text = text.replace(UPSTREAM_NAME_PATTERN, Brand.name);
+            if (FORBIDDEN_PATTERN.test(text)) {
+                throw new Error(`[${PLUGIN_NAME}] ${language}.hjson, key "${key}" still points at upstream or a URL: ${text}. Add it to DROPPED_KEYS or OVERRIDDEN_KEYS.`);
+            }
+        }
+        result[key] = text;
+    }
+    return result;
+}
+
 export interface TranslationManifest {
     readonly name: string
     readonly flag: string
@@ -70,12 +120,12 @@ This file is a report of all errors and missing keys in the translation files of
 
 `;
 
-    const ValidKeys: readonly string[] = Object.keys(parse(readFileSync(`${LANGUAGES_DIRECTORY + REFERENCE_LANGUAGE}.hjson`, "utf8")) as Record<string, unknown>)
+    const ValidKeys: readonly string[] = Object.keys(brandTranslations(REFERENCE_LANGUAGE, parse(readFileSync(`${LANGUAGES_DIRECTORY + REFERENCE_LANGUAGE}.hjson`, "utf8")) as Record<string, string>))
         .filter(keyFilter);
 
     for (const filename of files) {
         const language = filename.slice(0, -".hjson".length);
-        const content = parse(await readFile(LANGUAGES_DIRECTORY + filename, "utf8")) as Record<string, string>;
+        const content = brandTranslations(language, parse(await readFile(LANGUAGES_DIRECTORY + filename, "utf8")) as Record<string, string>);
 
         manifest[language] = {
             name: content.name,

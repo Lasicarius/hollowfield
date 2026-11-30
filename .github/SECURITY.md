@@ -1,7 +1,7 @@
 # Security Policy
 
 ## Supported Versions
-The current version of Suroi is the only one actively supported. Any security vulnerabilities discovered must be reproducible in the latest version.
+Only the latest version on the default branch is supported. A vulnerability must be reproducible there.
 
 ## Reporting a Vulnerability
-To report a vulnerability, contact us directly on [Discord](https://discord.suroi.io). Please do not publicly report any critical security issues.
+Report vulnerabilities privately with the "Report a vulnerability" button on this repository's Security tab. If the button is not there, open an issue that says only that you have a security report and asks for a private channel. Please do not put details of a security problem in a public issue.
