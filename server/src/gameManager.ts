@@ -71,6 +71,20 @@ function isStoppedMessage(message: unknown): boolean {
 }
 
 /**
+ * Sent by a game process when a socket let in with a party key opens (`open`
+ * true) and when it closes, so the party's lobby knows whether the member it was
+ * given to is in the match or has left it
+ */
+interface KeyUseMessage { readonly type: "keyUse", readonly key: string, readonly open: boolean }
+
+function isKeyUse(message: unknown): message is KeyUseMessage {
+    return typeof message === "object" && message !== null
+        && (message as { type?: unknown }).type === "keyUse"
+        && typeof (message as { key?: unknown }).key === "string"
+        && typeof (message as { open?: unknown }).open === "boolean";
+}
+
+/**
  * Sent by every game process every `Supervision.heartbeatMs`, from a timer of
  * its own: a process whose event loop is stuck stops sending it.
  */
@@ -315,6 +329,13 @@ export class GameContainer {
                 return;
             }
 
+            if (isKeyUse(message)) {
+                this.spentKeys.add(message.key);
+                if (message.open) this.keysInUse.add(message.key);
+                else this.keysInUse.delete(message.key);
+                return;
+            }
+
             // An analytics event is handed to the primary's store, never merged
             // into the game's status
             if (isWorkerEvent(message)) {
@@ -452,12 +473,19 @@ export class GameContainer {
         this.generation++;
         this.partyHandOutAt = undefined;
         this._handOuts.length = 0;
+        this.spentKeys.clear();
+        this.keysInUse.clear();
         this._data = { ...this._data, reserved: 0, accepted: 0 };
         this._mismatched = false;
         this.lastBusy = Date.now();
         this._watchCreation();
         this.sendMessage({ type: WorkerMessages.NewGame, teamMode });
     }
+
+    /** Party keys the current game has let a socket in with (reported by its process) */
+    readonly spentKeys = new Set<string>();
+    /** Of those, the keys whose socket is still open */
+    readonly keysInUse = new Set<string>();
 
     /**
      * Lets the holders of `keys` into the current game with the party code
@@ -943,6 +971,8 @@ if (!Cluster.isPrimary) {
         closing: boolean
         /** Set when the socket is accepted only to be closed at once with this code and reason */
         refusal?: { readonly code: DisconnectCode, readonly reason: string }
+        /** The party key this socket was let in with */
+        partyKey?: string
     }
 
     /** Closes a game socket that sent more than the limits allow, with a reason a player can read. */
@@ -1072,7 +1102,8 @@ if (!Cluster.isPrimary) {
                     frameBudgetAt: Date.now(),
                     errors: 0,
                     closing: false,
-                    refusal
+                    refusal,
+                    partyKey: refusal === undefined ? key : undefined
                 };
 
                 // The socket counts against its address from the moment the upgrade
@@ -1098,6 +1129,11 @@ if (!Cluster.isPrimary) {
                         spendKey(false);
                     }
                     return new Response("Expected a WebSocket upgrade", { status: 426 });
+                }
+                // The lobby learns the key is used, and later when its socket closes: a
+                // member who left the match before it began needs a new one
+                if (refusal === undefined && key !== undefined) {
+                    process.send?.({ type: "keyUse", key, open: true } satisfies KeyUseMessage);
                 }
             }
         },
@@ -1173,6 +1209,8 @@ if (!Cluster.isPrimary) {
                 socket.data.inFlightIn?.releaseJoin(socket.data);
 
                 if (player) game.removePlayer(player);
+                const { partyKey } = socket.data;
+                if (partyKey !== undefined) process.send?.({ type: "keyUse", key: partyKey, open: false } satisfies KeyUseMessage);
                 // Counted when the upgrade was accepted, under whatever address it had
                 simultaneousConnections?.decrement(ip);
             }

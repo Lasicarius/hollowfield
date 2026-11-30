@@ -204,9 +204,11 @@ function newPartyKey(): string {
  * The leader's Start waits for members whose pages are still loading what a
  * match needs (they say so with `Loaded`), for at most `parties.readyWait`
  * seconds; Start again starts at once. Each member is sent a key of their own
- * to the match, which the game accepts once. A lobby that loses its leader, or
- * its last member, keeps that place for `parties.keepPlaceFor` seconds for the
- * same player (by verified anonymous id) to come back to.
+ * to the match, which the game accepts once; a Start while that match has not
+ * begun starts nothing new (see `_topUp`). A lobby that loses its leader, or its
+ * last member, or any member while the Start waits, keeps that place for
+ * `parties.keepPlaceFor` seconds for the same player (by verified anonymous id)
+ * to come back to.
  */
 export class CustomTeam {
     /** Length of a lobby code; codes use `a-z` and `0-9` */
@@ -236,6 +238,8 @@ export class CustomTeam {
 
     /** Called once the lobby has nobody left, not even a kept place; the server then forgets it */
     onEmpty?: (team: CustomTeam) => void;
+    /** Called when a member's page goes or comes back, so the server can tell whether anyone is here (`present`) */
+    onPresence?: (team: CustomTeam) => void;
 
     /** The party's game, remembered while it takes joins */
     private _game?: { readonly container: GameContainer, readonly generation: number };
@@ -307,6 +311,7 @@ export class CustomTeam {
     addPlayer(player: CustomTeamPlayer): void {
         this.players.push(player);
         this._welcome(player);
+        this.onPresence?.(this);
     }
 
     /**
@@ -319,6 +324,7 @@ export class CustomTeam {
         player.away = false;
         player.socket = socket;
         this._welcome(player);
+        this.onPresence?.(this);
     }
 
     private _welcome(player: CustomTeamPlayer): void {
@@ -335,9 +341,10 @@ export class CustomTeam {
     }
 
     /**
-     * A member's socket closed. A lost page of the leader, or of the last member
-     * here, keeps its place for `parties.keepPlaceFor` seconds when the member has
-     * an anonymous id to come back with; anything else removes the member.
+     * A member's socket closed. A lost page of the leader, of the last member here,
+     * or of any member while the leader's Start waits (a slow page reloading), keeps
+     * its place for `parties.keepPlaceFor` seconds when the member has an anonymous
+     * id to come back with; anything else removes the member.
      */
     memberLeft(player: CustomTeamPlayer, kind: LeaveKind): void {
         if (this._disposed || !this.players.includes(player) || player.away) return;
@@ -345,7 +352,7 @@ export class CustomTeam {
 
         const keep = kind === "lost"
             && player.playerId !== undefined
-            && (player.isLeader || this.present.length === 1);
+            && (player.isLeader || this.present.length === 1 || this._wait !== undefined);
         if (!keep) {
             this.removePlayer(player, kind);
             return;
@@ -360,6 +367,7 @@ export class CustomTeam {
         // Nobody can start for a leader who is not here
         if (player.isLeader) this._endWait();
         this._publishPlayerUpdate();
+        this.onPresence?.(this);
     }
 
     /**
@@ -391,6 +399,7 @@ export class CustomTeam {
 
         if (this._wait !== undefined && (!this.players[0] || this.players[0].away)) this._endWait();
         this._publishPlayerUpdate();
+        this.onPresence?.(this);
         this._startIfEveryoneLoaded();
     }
 
@@ -467,7 +476,11 @@ export class CustomTeam {
                 break;
             }
             case CustomTeamMessages.Start: {
-                if (player.isLeader && this.forceStart) {
+                if (this._gameNotBegun() !== undefined) {
+                    // The party's match was started and has not begun: a Start again
+                    // (a double tap, a stray message) starts nothing new
+                    this._topUp(player);
+                } else if (player.isLeader && this.forceStart) {
                     if (this._wait !== undefined) {
                         // Start again while waiting: start now, whoever is still loading
                         this._endWait();
@@ -489,9 +502,49 @@ export class CustomTeam {
         }
     }
 
-    /** Members here whose pages said they are still loading */
+    /**
+     * Members still loading: those here whose pages said so, and those whose page
+     * is gone for a moment (a reload), whose place is kept
+     */
     private _notLoaded(): number {
-        return this.present.filter(p => p.loaded === false).length;
+        return this.players.filter(p => p.away || p.loaded === false).length;
+    }
+
+    /** The party's game, while it takes joins and its match has not begun */
+    private _gameNotBegun(): GameContainer | undefined {
+        if (this.gameID === undefined || this._game === undefined) return undefined;
+        const { container } = this._game;
+        return container.started ? undefined : container;
+    }
+
+    /**
+     * A Start while the party's match has not begun: keys only for the members
+     * here who have none (they joined the lobby after the start), and a new one
+     * for the member who sent it if they used theirs and have left the match
+     * since (before it began). Nobody else is sent anything: their keys stay
+     * valid, so no place is held twice.
+     */
+    private _topUp(sender: CustomTeamPlayer): void {
+        const container = this._gameNotBegun();
+        if (container === undefined) return;
+        const fresh = this.present.filter(member => {
+            const key = this._keys.get(member);
+            return key === undefined
+                || (member === sender && container.spentKeys.has(key) && !container.keysInUse.has(key));
+        });
+        if (!fresh.length) return;
+
+        const keys: string[] = [];
+        for (const member of fresh) {
+            const key = newPartyKey();
+            keys.push(key);
+            this._keys.set(member, key);
+            if (member.playerId !== undefined) this._keysById.set(member.playerId, key);
+        }
+        container.admitParty(this.id, keys);
+        for (const member of fresh) {
+            member.sendMessage({ type: CustomTeamMessages.Started, key: this._keys.get(member) });
+        }
     }
 
     private _beginWait(): void {
