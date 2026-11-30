@@ -2,14 +2,17 @@
  * Headless checks for the `village` map. Builds the map in-process (no server, no sockets) and
  * checks what a person would otherwise have to look for in the game.
  *
- *     cd tests && bun src/villageCheck.ts [generation] [loot] [art] [spawns] [picture] [--out <dir>]
+ *     cd tests && bun src/villageCheck.ts [generation] [loot] [gas] [reach] [art] [spawns] [picture] [--out <dir>] [--loot-seeds <n>]
  *
  * With no check named, all of them run. `--out` is where the loot table and the debug picture are
  * written (default: a new temporary folder). Exits with 1 if any check fails.
  *
  * - generation: five seeds; no two ground-level buildings overlap, everything is on land and
  *   inside the map, nothing sits in a doorway, and the fixed layout is the same every time.
- * - loot: five matches; loot totalled by building and category; each building's role holds.
+ * - loot: ten matches (`--loot-seeds <n>` for more); loot totalled by building and category;
+ *   each building's role holds in every single match, not only in the sum.
+ * - gas: 100 seeds stepped through every stage; nested circles, a final point in the core on open ground.
+ * - reach: five seeds; a flood fill of the ground floor reaches both sides of every door.
  * - art: every frame the village's buildings and obstacles can ask for is in the normal sheets.
  * - spawns: 210 edge spawns land in the band, on land, clear of every object, spaced apart.
  * - picture: a top-down SVG of the generated map (hitboxes, floors, streets, rivers, labels,
@@ -20,7 +23,7 @@ import { existsSync, mkdirSync, mkdtempSync, writeFileSync } from "fs";
 import { tmpdir } from "os";
 import path from "path";
 import { dedupeByFrame, expandManifest, frameName, manifestPath } from "../../client/vite/plugins/art-overlay";
-import { GameConstants, Layer, ObjectCategory } from "../../common/src/constants";
+import { GameConstants, GasState, Layer, Layers, ObjectCategory } from "../../common/src/constants";
 import { Platform } from "../../common/src/handshake";
 import { Buildings, type BuildingDefinition } from "../../common/src/definitions/buildings";
 import { Tier } from "../../common/src/definitions/items/guns";
@@ -39,8 +42,11 @@ const SEEDS = [1, 2, 3, 4, 5];
 const args = process.argv.slice(2);
 const outIndex = args.indexOf("--out");
 const OUT = outIndex >= 0 ? path.resolve(args[outIndex + 1]) : mkdtempSync(path.join(tmpdir(), "village-"));
-const wanted = args.filter((a, i) => !a.startsWith("--") && (outIndex < 0 || i !== outIndex + 1));
+const wanted = args.filter((a, i) => !a.startsWith("--") && !args[i - 1]?.startsWith("--"));
 const runs = (name: string): boolean => wanted.length === 0 || wanted.includes(name);
+const seedsIndex = args.indexOf("--loot-seeds");
+/** The loot roles are checked in each of these matches; `--loot-seeds <n>` checks seeds 1..n instead. */
+const LOOT_SEEDS = Array.from({ length: seedsIndex >= 0 ? Number(args[seedsIndex + 1]) : 10 }, (_, i) => i + 1);
 
 let failures = 0;
 const fail = (message: string): void => {
@@ -195,8 +201,8 @@ function checkGeneration(server: Server): void {
         // 3. Nothing stands in a doorway. Upstream furniture next to its own building's doors is
         // upstream's design and is only counted; anything else (filler, wrecks, another building,
         // and anything in the church) is a failure.
-        const ownerOf = new Map<AnyObject, string>();
-        for (const r of records) for (const o of r.obstacles) ownerOf.set(o, r.placement.idString);
+        const builtBy = new Map<AnyObject, string>();
+        for (const r of records) for (const o of r.obstacles) builtBy.set(o, r.placement.idString);
         let upstreamNotes = 0;
         const obstacles = objectsOf(game, ObjectCategory.Obstacle).filter(o => o.layer === Layer.Ground);
         for (const door of obstacles.filter(o => o.definition.isDoor)) {
@@ -206,13 +212,13 @@ function checkGeneration(server: Server): void {
                 const d = o.definition;
                 if (d.isDoor || d.isWall || d.isWindow || d.isStair || d.invisible || d.noCollisions) continue;
                 if (!o.hitbox.collidesWith(way)) continue;
-                const doorOwner = ownerOf.get(door);
-                const owner = ownerOf.get(o);
-                if (owner !== undefined && owner === doorOwner && doorOwner !== "village_church") {
+                const doorHolder = builtBy.get(door);
+                const holder = builtBy.get(o);
+                if (holder !== undefined && holder === doorHolder && doorHolder !== "village_church") {
                     upstreamNotes++;
                     continue;
                 }
-                fail(`seed ${seed}: ${d.idString} (${owner ?? "filler"}) blocks a door of ${doorOwner ?? "?"} at ${door.position.x.toFixed(1)},${door.position.y.toFixed(1)}`);
+                fail(`seed ${seed}: ${d.idString} (${holder ?? "filler"}) blocks a door of ${doorHolder ?? "?"} at ${door.position.x.toFixed(1)},${door.position.y.toFixed(1)}`);
             }
         }
 
@@ -259,63 +265,99 @@ function tallyItem(tally: Tally, idString: string, count: number): void {
 }
 
 const goodGuns = (t: Tally): number => t["gun S"] + t["gun A"] + t["gun B"];
+const bestGuns = (t: Tally): number => t["gun S"] + t["gun A"];
+
+/**
+ * Loot of one generated match by building: everything inside every loot-bearing obstacle a
+ * building brought (re-rolled or not, gun mounts included) and everything on its floor. The
+ * church's basement is counted as the bunker.
+ */
+function matchLoot(server: Server, seed: number): { tallies: Map<string, Tally>, roles: Map<string, string> } {
+    const game = buildGame(server, seed);
+    const records: AnyObject[] = server.VillageRecords.get(game.map) ?? [];
+    const tallies = new Map<string, Tally>();
+    const roles = new Map<string, string>();
+    const houseIndex = new Map<string, number>();
+    for (const r of records) {
+        if (r.placement.role === undefined) continue;
+        let name = r.placement.label ?? r.placement.idString;
+        if (r.placement.role === "house") {
+            const n = houseIndex.get(r.placement.idString) ?? 0;
+            houseIndex.set(r.placement.idString, n + 1);
+            name = `house ${r.placement.idString}${n ? ` ${n + 1}` : ""}`;
+        }
+        const isBunker = (layer: number): boolean => r.placement.role === "church" && layer <= Layer.Basement;
+        const add = (layer: number, idString: string, count: number): void => {
+            const key = isBunker(layer) ? "Bunker" : name;
+            if (!tallies.has(key)) tallies.set(key, emptyTally());
+            roles.set(key, isBunker(layer) ? "bunker" : r.placement.role);
+            tallyItem(tallies.get(key) as Tally, idString, count);
+        };
+        for (const obstacle of r.obstacles) {
+            if (!obstacle.definition.hasLoot) continue;
+            for (const item of obstacle.loot ?? []) add(obstacle.layer, item.idString, item.count);
+        }
+        for (const { loot } of r.groundLoot) add(loot.layer, loot.definition.idString, loot.count);
+    }
+    return { tallies, roles };
+}
 
 function checkLoot(server: Server): void {
-    console.log("\n== loot roles (five matches)");
-    const totals = new Map<string, Tally>();
+    console.log(`\n== loot roles (${LOOT_SEEDS.length} matches, each role checked in every match)`);
+    const matches = LOOT_SEEDS.map(seed => matchLoot(server, seed));
     const roleOf = new Map<string, string>();
-    for (const seed of SEEDS) {
-        const game = buildGame(server, seed);
-        const records: AnyObject[] = server.VillageRecords.get(game.map) ?? [];
-        const houseIndex = new Map<string, number>();
-        for (const r of records) {
-            if (r.placement.role === undefined) continue;
-            let name = r.placement.label ?? r.placement.idString;
-            if (r.placement.role === "house") {
-                const n = houseIndex.get(r.placement.idString) ?? 0;
-                houseIndex.set(r.placement.idString, n + 1);
-                name = `house ${r.placement.idString}${n ? ` ${n + 1}` : ""}`;
-            }
-            const add = (key: string, role: string, idString: string, count: number): void => {
-                if (!totals.has(key)) totals.set(key, emptyTally());
-                roleOf.set(key, role);
-                tallyItem(totals.get(key) as Tally, idString, count);
-            };
-            for (const { obstacle, role } of r.containers) {
-                const key = role === "bunker" ? "Bunker" : name;
-                for (const item of obstacle.loot) add(key, role === "scraps" ? r.placement.role : role, item.idString, item.count);
-            }
-            for (const { loot, role } of r.groundLoot) {
-                const key = role === "bunker" ? "Bunker" : name;
-                add(key, role, loot.definition.idString, loot.count);
-            }
-        }
-    }
+    for (const m of matches) for (const [k, v] of m.roles) roleOf.set(k, v);
+    const names = [...roleOf.keys()];
+    const at = (i: number, n: string): Tally => matches[i].tallies.get(n) ?? emptyTally();
 
-    const names = [...totals.keys()];
+    const totals = new Map<string, Tally>(names.map(n => [n, emptyTally()]));
+    for (let i = 0; i < matches.length; i++) {
+        for (const n of names) for (const c of CATEGORIES) (totals.get(n) as Tally)[c] += at(i, n)[c];
+    }
     const width = Math.max(...names.map(n => n.length)) + 2;
+    const range = (n: string, c: Category): string => {
+        const values = matches.map((_, i) => at(i, n)[c]);
+        return `${Math.min(...values)}..${Math.max(...values)}`;
+    };
+    const header = "".padEnd(width) + CATEGORIES.map(c => c.padStart(12)).join("");
     const lines = [
-        `Loot by building, summed over ${SEEDS.length} generated matches (inside containers and on the floor)`,
-        "".padEnd(width) + CATEGORIES.map(c => c.padStart(12)).join(""),
-        ...names.map(n => n.padEnd(width) + CATEGORIES.map(c => String((totals.get(n) as Tally)[c]).padStart(12)).join(""))
+        `Loot by building, summed over ${matches.length} generated matches (inside containers and on the floor)`,
+        header,
+        ...names.map(n => n.padEnd(width) + CATEGORIES.map(c => String((totals.get(n) as Tally)[c]).padStart(12)).join("")),
+        "",
+        "Per match, lowest..highest",
+        header,
+        ...names.map(n => n.padEnd(width) + CATEGORIES.map(c => range(n, c).padStart(12)).join(""))
     ];
     const table = lines.join("\n");
     console.log(table);
     mkdirSync(OUT, { recursive: true });
     writeFileSync(path.join(OUT, "village-loot.txt"), `${table}\n`);
 
-    const t = (n: string): Tally => totals.get(n) ?? emptyTally();
-    const others = (n: string): string[] => names.filter(x => x !== n);
+    /** The building must have strictly more than every rival in every match. */
     const mostOf = (n: string, what: string, f: (t: Tally) => number, except: string[] = []): void => {
-        const rivals = others(n).filter(x => !except.includes(x));
-        const best = rivals.reduce((m, x) => Math.max(m, f(t(x))), 0);
-        const top = rivals.find(x => f(t(x)) === best);
-        if (f(t(n)) > best) pass(`${n} has the most ${what}: ${f(t(n))} (next: ${top} ${best})`);
-        else fail(`${n} should have the most ${what}: ${f(t(n))}, but ${top} has ${best}`);
+        const rivals = names.filter(x => x !== n && !except.includes(x));
+        let worst = Infinity;
+        let worstText = "";
+        let lost = 0;
+        for (let i = 0; i < matches.length; i++) {
+            const mine = f(at(i, n));
+            const top = rivals.reduce((b, x) => (f(at(i, x)) > f(at(i, b)) ? x : b), rivals[0]);
+            const theirs = f(at(i, top));
+            if (mine <= theirs) lost++;
+            if (mine - theirs < worst) {
+                worst = mine - theirs;
+                worstText = `seed ${LOOT_SEEDS[i]}: ${mine} vs ${top} ${theirs}`;
+            }
+        }
+        if (lost === 0) pass(`${n} has the most ${what} in all ${matches.length} matches (closest: ${worstText})`);
+        else fail(`${n} should have the most ${what} in every match, but not in ${lost} of ${matches.length} (worst ${worstText})`);
     };
 
-    mostOf("Police Station", "S/A/B guns", goodGuns);
-    mostOf("Bunker", "S/A/B guns of all but the police station", goodGuns, ["Police Station"]);
+    mostOf("Police Station", "S/A-tier guns", bestGuns);
+    mostOf("Police Station", "S/A/B-tier guns", goodGuns);
+    mostOf("Bunker", "S/A/B-tier guns of all but the police station", goodGuns, ["Police Station"]);
+    mostOf("Bunker", "S/A-tier guns of all but the police station", bestGuns, ["Police Station"]);
     mostOf("Clinic", "healing items", x => x.healing);
     mostOf("Garage", "armor and helmets", x => x.armor);
     mostOf("General Store", "ammunition", x => x["ammo rounds"]);
@@ -323,9 +365,163 @@ function checkLoot(server: Server): void {
     mostOf("Farm", "shotguns", x => x.shotguns);
     mostOf("Farm", "melee weapons", x => x.melee);
     for (const n of names.filter(x => roleOf.get(x) === "house")) {
-        const high = t(n)["gun S"] + t(n)["gun A"] + t(n)["gun B"];
-        if (high === 0) pass(`${n}: low-tier guns only (${t(n)["gun C"] + t(n)["gun D"]} C/D)`);
+        const high = matches.reduce((sum, _, i) => sum + goodGuns(at(i, n)), 0);
+        if (high === 0) pass(`${n}: low-tier guns only (${(totals.get(n) as Tally)["gun C"] + (totals.get(n) as Tally)["gun D"]} C/D)`);
         else fail(`${n}: ${high} S/A/B guns in a house`);
+    }
+}
+
+// ---------------------------------------------------------------------------------------------
+// Gas
+// ---------------------------------------------------------------------------------------------
+
+/**
+ * Steps the gas through every stage, without playing, for many seeds: each circle lies inside the
+ * one before, the last one closes on the final point, and that point is in the village core on
+ * open ground (no water, and a player standing there touches no wall, roof or blocking obstacle).
+ */
+function checkGas(server: Server): void {
+    const count = 100;
+    console.log(`\n== gas (${count} seeds, stepped stage by stage)`);
+    const core = server.VillageLayout.core;
+    const before = failures;
+    const body = 2.25;
+    for (let seed = 1; seed <= count; seed++) {
+        const game = buildGame(server, 1000 + seed);
+        const gas = game.gas;
+        const final = gas.finalPosition;
+        if (!final) {
+            fail(`seed ${seed}: the gas has no final point`);
+            continue;
+        }
+        const circles = [{ x: gas.currentPosition.x, y: gas.currentPosition.y, r: gas.currentRadius }];
+        const log = console.log;
+        console.log = () => { /* every stage is logged */ };
+        try {
+            for (let i = 0; i < 64 && gas.stage < gas.stages.length - 1; i++) {
+                gas.advanceGasStage();
+                if (gas.state === GasState.Waiting) circles.push({ x: gas.newPosition.x, y: gas.newPosition.y, r: gas.newRadius });
+            }
+        } finally {
+            console.log = log;
+        }
+        for (let i = 1; i < circles.length; i++) {
+            const a = circles[i - 1];
+            const b = circles[i];
+            const gap = Math.hypot(b.x - a.x, b.y - a.y) + b.r - a.r;
+            if (gap > 1e-6) fail(`seed ${seed}: circle ${i} pokes ${gap.toFixed(3)} outside the one before`);
+        }
+        const last = circles[circles.length - 1];
+        if (last.r !== 0 || Math.hypot(last.x - final.x, last.y - final.y) > 1e-6) fail(`seed ${seed}: the last circle (${last.x.toFixed(1)},${last.y.toFixed(1)} radius ${last.r}) is not the final point`);
+        if (!core.isPointInside(final)) {
+            fail(`seed ${seed}: the final point ${final.x.toFixed(1)},${final.y.toFixed(1)} is outside the village core`);
+        }
+        const probe = new CircleHitbox(body, Vec(final.x, final.y));
+        if (game.map.isInWater(final)) fail(`seed ${seed}: the final point is in water`);
+        for (const o of game.grid.intersectsHitbox(probe)) {
+            if (o.layer !== Layer.Ground) continue;
+            const where = `${final.x.toFixed(1)},${final.y.toFixed(1)}`;
+            if (o.isBuilding && (o.scopeHitbox?.collidesWith(probe) || o.hitbox?.collidesWith(probe))) fail(`seed ${seed}: the final point ${where} is in or under ${o.definition.idString}`);
+            if (o.isObstacle && o.collidable && !o.dead && o.hitbox.collidesWith(probe)) fail(`seed ${seed}: the final point ${where} is inside ${o.definition.idString}`);
+        }
+    }
+    if (failures === before) pass(`${count} seeds: every circle inside the one before, the last on the final point, always in the core and on open ground`);
+}
+
+// ---------------------------------------------------------------------------------------------
+// Walking
+// ---------------------------------------------------------------------------------------------
+
+/**
+ * A flood fill of the ground floor on a one-unit grid for a player-sized circle, from the square:
+ * both sides of every ground-floor door of a village building can be walked up to, and almost all
+ * open land is one connected area.
+ */
+function checkReach(server: Server): void {
+    console.log("\n== walking (flood fill of the ground floor, seeds 1-5)");
+    const radius = 2.3;
+    for (const seed of SEEDS) {
+        const game = buildGame(server, seed);
+        const before = failures;
+        const size = game.map.width;
+        const edge = game.map.oceanSize + game.map.beachSize;
+        const blocks = (o: AnyObject): boolean => {
+            if (o.dead) return false;
+            if (o.isObstacle) return o.layer === Layer.Ground && !o.definition.isDoor && o.collidable && !o.definition.noCollisions;
+            if (o.isBuilding) return o.hitbox !== undefined && (o.layer === Layer.Ground || o.definition.collideWithLayers === Layers.All);
+            return false;
+        };
+        const blocked = new Uint8Array(size * size);
+        for (let i = 0; i < size; i++) {
+            for (let j = 0; j < size; j++) {
+                const x = i + 0.5;
+                const y = j + 0.5;
+                if (x < edge || y < edge || x > size - edge || y > size - edge) {
+                    blocked[i * size + j] = 1;
+                    continue;
+                }
+                const body = new CircleHitbox(radius, Vec(x, y));
+                for (const o of game.grid.intersectsHitbox(body)) {
+                    if (blocks(o) && o.hitbox.collidesWith(body)) {
+                        blocked[i * size + j] = 1;
+                        break;
+                    }
+                }
+            }
+        }
+        const seen = new Uint8Array(size * size);
+        const start = Math.floor(server.VillageLayout.center.x) * size + Math.floor(server.VillageLayout.center.y);
+        const queue = [start];
+        seen[start] = 1;
+        while (queue.length) {
+            const c = queue.pop() as number;
+            const i = Math.floor(c / size);
+            const j = c % size;
+            for (const [di, dj] of [[1, 0], [-1, 0], [0, 1], [0, -1]]) {
+                const ii = i + di;
+                const jj = j + dj;
+                if (ii < 0 || jj < 0 || ii >= size || jj >= size) continue;
+                const k = ii * size + jj;
+                if (seen[k] || blocked[k]) continue;
+                seen[k] = 1;
+                queue.push(k);
+            }
+        }
+        const reached = (x: number, y: number): boolean => {
+            for (let dx = -1; dx <= 1; dx++) {
+                for (let dy = -1; dy <= 1; dy++) {
+                    const i = Math.floor(x + dx);
+                    const j = Math.floor(y + dy);
+                    if (i >= 0 && j >= 0 && i < size && j < size && seen[i * size + j]) return true;
+                }
+            }
+            return false;
+        };
+        let doors = 0;
+        for (const r of server.VillageRecords.get(game.map) ?? []) {
+            for (const o of r.obstacles) {
+                if (!o.definition.isDoor || o.layer !== Layer.Ground) continue;
+                doors++;
+                const box = (o.hitbox as Hitbox).toRectangle();
+                const cx = (box.min.x + box.max.x) / 2;
+                const cy = (box.min.y + box.max.y) / 2;
+                const wide = box.max.x - box.min.x > box.max.y - box.min.y;
+                const sides = wide ? [[cx, cy - 4], [cx, cy + 4]] : [[cx - 4, cy], [cx + 4, cy]];
+                for (const [x, y] of sides) {
+                    if (!reached(x, y)) fail(`seed ${seed}: one side of a door of ${r.placement.idString} at ${cx.toFixed(1)},${cy.toFixed(1)} cannot be walked up to`);
+                }
+            }
+        }
+        let free = 0;
+        let got = 0;
+        for (let k = 0; k < size * size; k++) {
+            if (blocked[k]) continue;
+            free++;
+            if (seen[k]) got++;
+        }
+        const share = got / free;
+        if (share < 0.995) fail(`seed ${seed}: only ${(share * 100).toFixed(2)}% of the open land can be walked to from the square`);
+        if (failures === before) pass(`seed ${seed}: both sides of all ${doors} ground-floor doors can be walked up to; ${(share * 100).toFixed(2)}% of the open land is connected`);
     }
 }
 
@@ -642,6 +838,8 @@ async function main(): Promise<void> {
     const server = await loadServer();
     if (runs("generation")) checkGeneration(server);
     if (runs("loot")) checkLoot(server);
+    if (runs("gas")) checkGas(server);
+    if (runs("reach")) checkReach(server);
     if (runs("art")) checkArt(server);
     if (runs("spawns")) checkSpawns(server);
     if (runs("picture")) picture(server);
