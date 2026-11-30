@@ -193,6 +193,8 @@ const twoFrames = (): Promise<void> => new Promise(resolve => requestAnimationFr
  */
 export function startShellBoot(source: {
     painted(): Promise<void>
+    /** The page's inline loading screen already posted `painted` (it can, before any module runs) */
+    readonly paintedSent?: boolean
     onProgress(listener: (fraction: number, label: string) => void): () => void
 }): { ready(): Promise<void> } {
     installShellApi();
@@ -215,7 +217,7 @@ export function startShellBoot(source: {
 
     void source.painted().then(() => {
         sentPainted = true;
-        post({ type: "painted" });
+        if (!source.paintedSent) post({ type: "painted" });
         const waiting = pendingBoot.pop();
         if (waiting !== undefined && !stopped) {
             lastSent = waiting;
@@ -235,7 +237,7 @@ export function startShellBoot(source: {
             unsubscribe();
             if (!sentPainted) {
                 sentPainted = true;
-                post({ type: "painted" });
+                if (!source.paintedSent) post({ type: "painted" });
             }
             // The full bar, if the throttle held it back
             if (latest !== undefined && lastSent?.progress !== latest.progress) post({ type: "boot", ...latest });

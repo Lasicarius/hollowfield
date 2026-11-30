@@ -210,7 +210,7 @@ describe("app shell bridge", () => {
     test("calls made before anyone listens reach listeners that come later", () => {
         const page = globalThis as unknown as { window?: unknown };
         page.window ??= globalThis;
-        const queued: Array<[string, unknown]> = [["lifecycle", "background"], ["openInvite", { region: "eu", code: "ABCD" }], ["power", { lowPower: true }]];
+        const queued: [string, unknown][] = [["lifecycle", "background"], ["openInvite", { region: "eu", code: "ABCD" }], ["power", { lowPower: true }]];
         (globalThis as unknown as { __shell: unknown }).__shell = { q: queued };
         installShellApi();
         const shell = (globalThis as unknown as { __shell: { openInvite(i: unknown): void, lifecycle(s: string): void } }).__shell;

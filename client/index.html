@@ -139,7 +139,6 @@
         background: #ece6d6;
         transform: scaleX(0);
         transform-origin: left center;
-        transition: transform 200ms linear;
       }
 
       #boot-label {
@@ -454,6 +453,11 @@
           lastAlive = contentAt;
           frames(function () {
             isPainted = true;
+            // An app shell waits for this to show the page: tell it now, not when the scripts run
+            try {
+              var shell = window.webkit && window.webkit.messageHandlers && window.webkit.messageHandlers.shell;
+              if (shell) { shell.postMessage({ type: "painted" }); api.paintedSent = true; }
+            } catch (error) { /* not in an app shell */ }
             for (var w = 0; w < paintedWaiters.length; w++) paintedWaiters[w]();
             paintedWaiters = [];
           });
@@ -541,6 +545,7 @@
           recover: recover,
           onRetry: null,
           taken: false,
+          paintedSent: false,
           texts: function (values) {
             for (var key in values) if (values[key]) texts[key] = values[key];
             retry.textContent = texts.retry;

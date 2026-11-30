@@ -276,6 +276,8 @@ export interface InlineBootScreen {
     recover?(): void
     /** Called by the Retry button and when the browser comes back online; reloads when unset */
     onRetry?: () => void
+    /** True when the screen itself already told an app shell it was painted */
+    paintedSent?: boolean
     /** Set by this module when it takes over the bar from the screen's own early count */
     taken?: boolean
     /** Replaces the screen's built-in English sentences once translations are in */
@@ -699,6 +701,9 @@ class BootClass {
         }
         if (reloadIfIdle && !this.menuShown) location.reload();
     }
+
+    /** True when the loading screen already sent `painted` to an app shell itself. */
+    get paintedSent(): boolean { return this.screen?.paintedSent === true; }
 
     /** The screen has been drawn (two animation frames after it became visible). */
     painted(): Promise<void> {
