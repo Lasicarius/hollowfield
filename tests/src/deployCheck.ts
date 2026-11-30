@@ -16,7 +16,7 @@ import { WebSocket } from "ws";
 import { Brand, releaseHost, unfilledBrandSettings } from "../../common/src/brand";
 import { GameConstants } from "../../common/src/constants";
 import { Skins } from "../../common/src/definitions/items/skins";
-import { DisconnectCode, Platform, platformTag } from "../../common/src/handshake";
+import { buildTime, DisconnectCode, Platform, platformTag } from "../../common/src/handshake";
 import { JoinPacket } from "../../common/src/packets/joinPacket";
 import { PacketType, type PacketDataIn, type PacketDataOut } from "../../common/src/packets/packet";
 import { PacketStream } from "../../common/src/packets/packetStream";
@@ -74,6 +74,33 @@ async function get(path: string, init: RequestInit = {}): Promise<Reply> {
 }
 
 const cacheControl = (reply: Reply): string => reply.headers.get("cache-control") ?? "(none)";
+
+/**
+ * The run-time configuration a script sets, run against a stand-in window:
+ * config.js itself, or the inline copy the start script writes into a page.
+ */
+function configFrom(script: string): Record<string, unknown> | undefined {
+    try {
+        const window: { __GAME_CONFIG__?: Record<string, unknown> } = {};
+        new Function("window", script)(window);
+        return window.__GAME_CONFIG__;
+    } catch {
+        return undefined;
+    }
+}
+
+/** The configuration inline in a page, when the start script put it there */
+function inlineConfig(html: string): Record<string, unknown> | undefined {
+    const script = /<script>(window\.__GAME_CONFIG__[^<]*)<\/script>/.exec(html)?.[1];
+    return script === undefined ? undefined : configFrom(script);
+}
+
+/** The Content-Encoding a file is sent with when the client accepts only `encoding`. */
+async function encodingFor(path: string, encoding: string): Promise<string> {
+    const response = await fetch(`${base}${path}`, { headers: { "Accept-Encoding": encoding }, decompress: false } as RequestInit);
+    await response.arrayBuffer();
+    return response.headers.get("content-encoding") ?? "none";
+}
 
 // ------------------------------------------------------------------ sockets
 
@@ -176,6 +203,7 @@ interface ServerInfo {
     clientBuildId?: string
     enforceClientBuild?: boolean
     region?: string
+    regions?: { id: string, apiUrl: string }[]
     playerCount?: number
     mode?: string
     teamMode?: number
@@ -219,8 +247,13 @@ async function checkPages(mainPage: Reply): Promise<void> {
             reply.status === 200 && reply.text.includes(`<title>${Brand.name}`),
             `status ${reply.status}`
         );
-        const config = /<script[^>]+src="([^"]*config\.js)"/.exec(reply.text)?.[1] ?? "";
-        check(`${path} loads the runtime configuration from the root`, new URL(config, `${base}${path}`).pathname === "/config.js", `src="${config}"`);
+        const config = /<script[^>]+src="([^"]*config\.js)"/.exec(reply.text)?.[1];
+        const inline = inlineConfig(reply.text);
+        check(
+            `${path} carries the runtime configuration (inline, or loaded from the root)`,
+            config === undefined ? inline?.apiUrl === base : new URL(config, `${base}${path}`).pathname === "/config.js",
+            config === undefined ? `inline: ${JSON.stringify(inline)}` : `src="${config}"`
+        );
     }
 
     const absolute = (url: string | undefined): boolean => url !== undefined && /^https?:\/\/[^/]+\//.test(url) && !url.includes("__PUBLIC_URL__");
@@ -317,11 +350,19 @@ async function main(): Promise<void> {
     check("the page loads", page.status === 200 && (page.headers.get("content-type") ?? "").includes("text/html"), `status ${page.status}`);
     check("the page is revalidated on every load", cacheControl(page).includes("no-cache"), `Cache-Control: ${cacheControl(page)}`);
     check("the page carries the game's name", page.text.includes(`<title>${Brand.name}`), "the <title> does not start with the name in common/src/brand.ts");
-    check("the page loads the runtime configuration", /<script[^>]+src="\.?\/?config\.js"/.test(page.text));
+    const pageConfig = inlineConfig(page.text);
+    check("the page carries the runtime configuration (inline, or the config.js tag)",
+        pageConfig !== undefined || /<script[^>]+src="\.?\/?config\.js"/.test(page.text));
 
     const configJs = await get("/config.js");
+    const fileConfig = configFrom(configJs.text);
     check("config.js is served and never cached", configJs.status === 200 && cacheControl(configJs).includes("no-store"), `status ${configJs.status}, Cache-Control: ${cacheControl(configJs)}`);
-    check("config.js points the client at this address", configJs.text.includes(`apiUrl: "${base}"`), configJs.text.trim().slice(0, 200));
+    check("config.js points the client at this address", fileConfig?.apiUrl === base, configJs.text.trim().slice(0, 200));
+    if (pageConfig !== undefined) {
+        check("the inline configuration is the same as config.js", JSON.stringify(pageConfig) === JSON.stringify(fileConfig),
+            `${JSON.stringify(pageConfig)} vs ${JSON.stringify(fileConfig)}`);
+    }
+    console.log(`        (web address ${String(fileConfig?.webUrl ?? "?")}; fallback regions ${JSON.stringify(fileConfig?.regions ?? "none")})`);
 
     const buildJson = await get("/build.json");
     const build = buildJson.json<{ buildId?: string }>()?.buildId ?? "";
@@ -331,6 +372,13 @@ async function main(): Promise<void> {
     if (hashed) {
         const asset = await get(`/${hashed}`);
         check("hashed files are cached for good", asset.status === 200 && cacheControl(asset).includes("immutable"), `${hashed}: status ${asset.status}, Cache-Control: ${cacheControl(asset)}`);
+        // Compressed once when the image is built: Brotli where the module is
+        // loaded, gzip otherwise; never sent uncompressed to a browser that accepts both
+        const brotli = await encodingFor(`/${hashed}`, "br");
+        const gzip = await encodingFor(`/${hashed}`, "gzip");
+        check("hashed text files are sent compressed (gzip, and Brotli where the module is loaded)", gzip === "gzip" && (brotli === "br" || brotli === "none"),
+            `Accept-Encoding br -> ${brotli}, gzip -> ${gzip}`);
+        console.log(`        (${hashed}: br -> ${brotli}, gzip -> ${gzip})`);
     } else {
         check("hashed files are cached for good", false, "found no script or style reference in the page");
     }
@@ -359,10 +407,27 @@ async function main(): Promise<void> {
     );
     check("the server requires the client build that is being served", info.clientBuildId === build && info.enforceClientBuild === true, `server wants "${info.clientBuildId}" (enforced: ${info.enforceClientBuild}), build.json says "${build}"`);
 
+    const regions = info.regions ?? [];
+    check("serverInfo lists this server first, at this address", regions[0]?.id === info.region && regions[0]?.apiUrl === base, JSON.stringify(regions));
+    for (const other of regions.slice(1)) {
+        // A page from this address must be able to measure and use every other region
+        const pong = await get(`${other.apiUrl}/api/ping`, { headers: { Origin: base } });
+        check(`region ${other.id} (${other.apiUrl}) answers /api/ping for this page's origin`,
+            pong.status === 204 && pong.headers.get("access-control-allow-origin") === base,
+            `status ${pong.status}, Access-Control-Allow-Origin: ${pong.headers.get("access-control-allow-origin") ?? "(none)"}`);
+    }
+
+    const ping = await get("/api/ping", { headers: { Origin: base } });
+    check("/api/ping answers 204, never cached, with Timing-Allow-Origin for this origin",
+        ping.status === 204 && ping.text === "" && cacheControl(ping) === "no-store" && ping.headers.get("timing-allow-origin") === base,
+        `status ${ping.status}, Cache-Control: ${cacheControl(ping)}, Timing-Allow-Origin: ${ping.headers.get("timing-allow-origin") ?? "(none)"}`);
+
     const healthReply = await get("/api/health");
-    const health = healthReply.json<{ ok?: boolean, build?: string | null }>() ?? {};
+    const health = healthReply.json<{ ok?: boolean, build?: string | null, identity?: string }>() ?? {};
     check("health answers 200 with ok true", healthReply.status === 200 && health.ok === true, `status ${healthReply.status}: ${healthReply.text.slice(0, 200)}`);
     check("health reports the build that is being served", health.build === build && build !== "", `health says "${health.build}", build.json says "${build}"`);
+    check("health shows the identity secret's fingerprint (compare it across regions)", /^[0-9a-f]{8}$/.test(health.identity ?? ""), `identity: ${health.identity ?? "(none)"}`);
+    console.log(`        (identity fingerprint ${health.identity ?? "?"})`);
 
     const foreign = await get("/api/serverInfo", { headers: { Origin: foreignOrigin } });
     check("another site's origin is refused", foreign.status === 403, `status ${foreign.status}`);
@@ -372,6 +437,16 @@ async function main(): Promise<void> {
 
     const outdated = (await get(query(GameConstants.protocolVersion, "an-older-build"), { headers: { Origin: base } })).json<GetGame>() ?? {};
     check("an outdated client build is told to update", outdated.success === false && outdated.reason === "update_required" && outdated.mismatch === "build", JSON.stringify(outdated));
+
+    const time = buildTime(build);
+    if (time !== undefined) {
+        const commit = build.slice(0, build.lastIndexOf("-"));
+        const older = (await get(query(GameConstants.protocolVersion, `${commit}-${time - 3600}`), { headers: { Origin: base } })).json<GetGame>() ?? {};
+        check("a build an hour older is told to update", older.mismatch === "build", JSON.stringify(older));
+        const newer = (await get(query(GameConstants.protocolVersion, `${commit}-${time + 3600}`), { headers: { Origin: base } })).json<GetGame>() ?? {};
+        check("a build an hour newer is let in (a region updated before this one)",
+            newer.success === true || newer.reason === "no_game_available", JSON.stringify(newer));
+    }
 
     const wrongProtocol = (await get(query(1, build), { headers: { Origin: base } })).json<GetGame>() ?? {};
     check("a wrong protocol version is told to update", wrongProtocol.success === false && wrongProtocol.reason === "update_required" && wrongProtocol.mismatch === "protocol", JSON.stringify(wrongProtocol));

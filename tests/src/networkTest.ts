@@ -375,6 +375,15 @@ async function main(): Promise<void> {
         check("a player without a token is logged with a null id",
             lines.some(line => line.name === "keys" && line.playerId === null), JSON.stringify(lines.map(line => [line.name, line.playerId])));
         check("no IP address is written to the match log", !matchLogText(a.matchLog).includes("127.0.0.1"));
+        check("each line has the connection's median round trip (rttMs: whole ms, or null before the first ping)",
+            lines.every(line => "rttMs" in line && (line.rttMs === null || Number.isInteger(line.rttMs))),
+            JSON.stringify(lines.map(line => [line.name, line.rttMs])));
+
+        console.log("\nLatency probe");
+        const ping = await fetch(`${a.apiUrl}/api/ping`, { headers: { origin: "https://anywhere.example" } });
+        check("GET /api/ping answers 204 with no body and is never cached",
+            ping.status === 204 && (await ping.text()) === "" && ping.headers.get("cache-control") === "no-store"
+            && ping.headers.get("timing-allow-origin") === "*");
     } finally {
         await a.stop();
     }
