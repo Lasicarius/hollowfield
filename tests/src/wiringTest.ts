@@ -19,12 +19,15 @@
       limits  analytics off, no stats secret; the per-address limits of
               deploy/server.config.json
       off     analytics off, with a stats secret
+      signals analytics on; stopped by a signal sent to every process at
+              once, as systemd and Ctrl+C in a terminal do
 
     Run with: cd tests && bun src/wiringTest.ts
     Exits non-zero if any check fails.
 */
 
 import { Database } from "bun:sqlite";
+import { execFileSync } from "node:child_process";
 import { existsSync, mkdtempSync, readdirSync, readFileSync, writeFileSync } from "node:fs";
 import { connect as connectTcp } from "node:net";
 import { tmpdir } from "node:os";
@@ -80,7 +83,11 @@ interface TestServer {
     readonly dir: string
     readonly configPath: string
     readonly matchLog: string
+    /** Process id of the primary */
+    readonly pid: number
     output(): string
+    /** Process ids of the primary's game processes running now */
+    workerPids(): number[]
     stop(): Promise<void>
 }
 
@@ -146,7 +153,16 @@ async function startServer(name: string, port: number, config: Record<string, un
         dir,
         configPath,
         matchLog,
+        pid: child.pid,
         output: () => output,
+        workerPids() {
+            try {
+                return execFileSync("pgrep", ["-P", String(child.pid)], { encoding: "utf8" })
+                    .trim().split("\n").map(Number).filter(pid => pid > 0);
+            } catch {
+                return [];
+            }
+        },
         async stop() {
             child.kill("SIGTERM");
             await child.exited;
@@ -707,6 +723,53 @@ async function analyticsOn(): Promise<void> {
     }
 }
 
+async function signals(): Promise<void> {
+    console.log("\nA stop signal sent to the game processes as well as the primary");
+    for (const [signal, client] of [["SIGTERM", 60], ["SIGINT", 61]] as const) {
+        const dbPath = join(mkdtempSync(join(tmpdir(), "wiringtest-db-")), "analytics.db");
+        // A stats secret too short to be safe: the stats page stays off, with a warning
+        const server = await startServer(`signal-${signal}`, 18530, { maxGames: 1 }, { ANALYTICS_DB: dbPath, STATS_SECRET: "only-19-characters!" });
+        try {
+            if (signal === "SIGTERM") {
+                const stats = await fetch(`${server.apiUrl}/api/stats`, { headers: { ...basic("only-19-characters!"), ...from(client) } });
+                check("a STATS_SECRET shorter than 20 characters leaves the stats page off (404), with a warning",
+                    stats.status === 404 && /\[WARNING\].*Stats page: off, because STATS_SECRET is shorter than 20 characters/.test(server.output()),
+                    `${stats.status} ${server.output().split("\n").filter(line => line.includes("Stats page")).join(" | ")}`);
+            }
+            const token = await newToken(server, client);
+            const pid = token.split(".")[1];
+            const game = await getGame(server, client);
+            const player = await joinedPlayer(game.address ?? "", client, { name: "signalled", playerToken: token });
+            await sleep(500);
+            const workers = server.workerPids();
+            // As systemd stops a unit (every process of it) and Ctrl+C a terminal's process group
+            for (const target of [server.pid, ...workers]) process.kill(target, signal);
+            const exited = await Promise.race([server.stop().then(() => true), sleep(10000).then(() => false)]);
+            const events = existsSync(dbPath) ? storedEvents(dbPath).filter(event => event.pid === pid) : [];
+            check(`${signal} to the primary and its game process together: the match still ends with a result for the player in it`,
+                player.joined && exited && events.some(event => event.kind === "match_start")
+                && events.filter(event => event.kind === "match_end").length === 1
+                && matchLogLines(server).some(line => line.playerId === pid),
+                `exited ${exited}, events ${JSON.stringify(events.map(event => event.kind))}, log lines ${matchLogLines(server).length}`);
+            check(`${signal}: no game process is left running and none died early`,
+                workers.length === 1 && await until(() => workers.every(w => !processAlive(w)), 3000)
+                && !/worker exited \(SIG/.test(server.output()),
+                server.output().split("\n").filter(line => line.includes("worker exited")).join(" | "));
+        } finally {
+            await server.stop();
+        }
+    }
+}
+
+function processAlive(pid: number): boolean {
+    try {
+        process.kill(pid, 0);
+        return true;
+    } catch {
+        return false;
+    }
+}
+
 async function analyticsOff(): Promise<void> {
     console.log("\nAnalytics off (no ANALYTICS_DB), stats secret set");
     const server = await startServer("off", 18520, { maxGames: 2 }, { STATS_SECRET: statsSecret });
@@ -1169,6 +1232,7 @@ async function main(): Promise<void> {
         await analyticsOn();
         await analyticsOff();
         await limits();
+        await signals();
     } finally {
         for (const server of running) await server.stop().catch(() => undefined);
     }

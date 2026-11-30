@@ -145,6 +145,21 @@ const pausedAfterMs = 1000;
 export const idleSlotReuseMs = 15000;
 
 /**
+ * How long after a game is first handed to a party later party hand-outs still
+ * count as use, in milliseconds. A second party sent to the same unstarted game
+ * gets its own time to connect within it; after it, only a connected player
+ * keeps the game from being idle, so pressing Start again and again cannot hold
+ * an empty game for ever.
+ */
+export const partyHoldMs = 30000;
+
+/**
+ * Longest a game process waits, after a stop signal, for the primary to end its
+ * match and stop it, in milliseconds. Above the primary's own grace on shutdown.
+ */
+const workerSignalGraceMs = 5000;
+
+/**
  * Largest frame a game socket may send, in bytes. The client writes every
  * packet into a 1024-byte buffer and sends one packet per frame; the largest it
  * sends is its join packet, about 115 bytes with every field at its longest.
@@ -759,6 +774,24 @@ if (!Cluster.isPrimary) {
         game.error("An unhandled promise rejection occurred. Details:", reason);
     });
 
+    // A stop signal for the whole process group (Ctrl+C in a terminal, systemd
+    // stopping a unit) reaches this process as well as the primary. While the
+    // primary is there it ends the match first (`Shutdown`, so every player in
+    // it gets a result) and then stops this process: the signal waits for that,
+    // for at most `workerSignalGraceMs`. Once the match was ended, or without a
+    // primary, a signal ends the process at once. (The process also ends when
+    // its channel to the primary closes.)
+    let shutdownDone = false;
+    let signalled = false;
+    const onStopSignal = (): void => {
+        if (shutdownDone || !process.connected) process.exit(0);
+        if (signalled) return;
+        signalled = true;
+        setTimeout(() => process.exit(0), workerSignalGraceMs);
+    };
+    process.on("SIGTERM", onStopSignal);
+    process.on("SIGINT", onStopSignal);
+
     // Tells the primary this process is alive, from a timer of its own: a stuck
     // event loop stops it, and the primary then kills the process
     setInterval(() => {
@@ -807,6 +840,10 @@ if (!Cluster.isPrimary) {
                 try {
                     process.send?.(stoppedMessage);
                 } catch { /* the primary is gone already */ }
+                shutdownDone = true;
+                // Asked to stop by a signal already: the primary stops this
+                // process next; leave on our own shortly if it does not
+                if (signalled) setTimeout(() => process.exit(0), 1000);
                 break;
             }
             case WorkerMessages.PartyPlaces: {
