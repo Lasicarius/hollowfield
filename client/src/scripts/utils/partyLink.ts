@@ -1,6 +1,6 @@
 /**
  * Party codes, invite links and retry timing: plain functions with no access to the
- * page, so they can be tested on their own (`tests/src/partyLinkTest.ts`).
+ * page, so they can be tested on their own (`tests/src/partyLink.test.ts`).
  *
  * An invite link is `<web address>/?region=<region id>#<code>`. The server issues
  * codes of 6 characters from `a-z0-9`; the client accepts 4 to 8 letters and digits
@@ -117,4 +117,58 @@ export function deferred<T>(): Deferred<T> {
     });
     promise.catch(() => { /* see above */ });
     return { promise, resolve, reject };
+}
+
+/**
+ * Whether the team panel has anything to show. The server's list of teammates holds
+ * the player too (or the watched player), so a team of one sends a list of one.
+ */
+export function hasTeammates(teammates: ReadonlyArray<{ readonly id: number }>, ownId: number | undefined): boolean {
+    return teammates.some(teammate => teammate.id !== ownId);
+}
+
+/**
+ * Attempts to open a lobby. Opening waits for the player token first; the lobby can
+ * be closed, and opened again, during that wait. Each attempt gets a number, and only
+ * the newest one that was not closed may go on to open its socket.
+ */
+export class LobbyAttempts {
+    private _current = 0;
+    private _opening = false;
+
+    /** True while the newest attempt is waiting to open its socket. */
+    get opening(): boolean { return this._opening; }
+
+    /** A new attempt starts waiting; any older one is stale from now on. */
+    begin(): number {
+        this._opening = true;
+        return ++this._current;
+    }
+
+    /** The lobby was closed during the wait: the waiting attempt must not open. */
+    cancel(): void {
+        this._current++;
+        this._opening = false;
+    }
+
+    /** Called when an attempt's wait is over: true when it may open its socket. */
+    finish(attempt: number): boolean {
+        if (attempt !== this._current) return false;
+        this._opening = false;
+        return true;
+    }
+}
+
+/**
+ * What a late answer about a refused lobby may do. The menu is usable as soon as the
+ * lobby is refused, and asking why takes a moment: by then the player may have tapped
+ * Play (`joining`), be in a match, or have opened another lobby.
+ */
+export function refusalOutcome(state: {
+    readonly lobbyOpen: boolean
+    readonly joining: boolean
+    readonly inMatch: boolean
+}): "menu" | "message" | "none" {
+    if (state.lobbyOpen || state.inMatch) return "none";
+    return state.joining ? "message" : "menu";
 }

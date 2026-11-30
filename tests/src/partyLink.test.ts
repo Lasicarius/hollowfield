@@ -5,13 +5,16 @@ import { describe, expect, test } from "@jest/globals";
 import {
     addressWithParty,
     deferred,
+    hasTeammates,
     inviteLink,
+    LobbyAttempts,
     isPartyCode,
     lobbyRefusal,
     MATCHMAKING_RETRY_DELAYS,
     matchmakingRetryDelay,
     partyCodeFromHash,
-    partyCodeFromText
+    partyCodeFromText,
+    refusalOutcome
 } from "../../client/src/scripts/utils/partyLink";
 
 describe("party codes", () => {
@@ -131,5 +134,60 @@ describe("deferred", () => {
         const b = deferred<string>();
         b.reject(new Error("no lobby"));
         await expect(b.promise).rejects.toThrow("no lobby");
+    });
+});
+
+describe("the team panel", () => {
+    test("a team of one has no panel: the server's list holds the player", () => {
+        expect(hasTeammates([{ id: 7 }], 7)).toBe(false);
+        expect(hasTeammates([], 7)).toBe(false);
+    });
+
+    test("anyone else in the list shows it", () => {
+        expect(hasTeammates([{ id: 7 }, { id: 9 }], 7)).toBe(true);
+        // watching a bot: the list is the bot's team, and the bot is the one watched
+        expect(hasTeammates([{ id: 12 }], 12)).toBe(false);
+        expect(hasTeammates([{ id: 12 }], undefined)).toBe(true);
+    });
+});
+
+describe("opening a lobby", () => {
+    test("an attempt closed while it waits does not open a socket when it resumes", () => {
+        const attempts = new LobbyAttempts();
+        const first = attempts.begin();
+        expect(attempts.opening).toBe(true);
+
+        attempts.cancel(); // the lobby is closed with X during the wait
+        expect(attempts.opening).toBe(false);
+
+        const second = attempts.begin(); // and Play with friends is tapped again
+        expect(attempts.finish(first)).toBe(false); // the first wait ends: stale
+        expect(attempts.opening).toBe(true); // the second is still waiting
+        expect(attempts.finish(second)).toBe(true);
+        expect(attempts.opening).toBe(false);
+    });
+
+    test("a closed attempt stays closed even with no new one", () => {
+        const attempts = new LobbyAttempts();
+        const only = attempts.begin();
+        attempts.cancel();
+        expect(attempts.finish(only)).toBe(false);
+        expect(attempts.opening).toBe(false);
+    });
+});
+
+describe("a late answer about a refused lobby", () => {
+    test("on an idle menu it brings the menu back with the message", () => {
+        expect(refusalOutcome({ lobbyOpen: false, joining: false, inMatch: false })).toBe("menu");
+    });
+
+    test("while a match is being joined it only shows the message", () => {
+        expect(refusalOutcome({ lobbyOpen: false, joining: true, inMatch: false })).toBe("message");
+    });
+
+    test("in a match, or with another lobby open, it does nothing", () => {
+        expect(refusalOutcome({ lobbyOpen: false, joining: false, inMatch: true })).toBe("none");
+        expect(refusalOutcome({ lobbyOpen: false, joining: true, inMatch: true })).toBe("none");
+        expect(refusalOutcome({ lobbyOpen: true, joining: false, inMatch: false })).toBe("none");
     });
 });
