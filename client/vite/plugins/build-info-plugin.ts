@@ -2,6 +2,7 @@ import { execFileSync } from "node:child_process";
 import { readFileSync } from "node:fs";
 import { resolve } from "node:path";
 import { type Plugin } from "vite";
+import { Brand } from "../../../common/src/brand";
 import { GameConstants } from "../../../common/src/constants";
 
 /**
@@ -14,8 +15,14 @@ import { GameConstants } from "../../../common/src/constants";
  * - Writes `build.json` into the build output. The server reads this file to
  *   learn which client build is current, and refuses older ones with an
  *   "update required" answer (see `clientBuild` in the server config).
- * - Loads `config.js` before the game on every page. That file is where a
- *   deployment sets the API address without rebuilding (see docs/DEPLOY.md).
+ * - Loads `config.js` before the game on every page, by a path relative to the
+ *   page, so a page in a folder (`/privacy/`) loads the one file at the root.
+ *   That file is where a deployment sets the API address without rebuilding
+ *   (see docs/DEPLOY.md).
+ * - Replaces `%BUILD_SOURCE_SENTENCE%` in the pages with a sentence that links
+ *   the source code at the commit this build was made from. When the commit is
+ *   not known (a build outside a git checkout, with no `BUILD_ID` that starts
+ *   with one), the sentence says so and links the repository instead.
  * - Ships the licence text with the client as `LICENSE.txt`, so every copy
  *   of the game that is served carries its GPL-3.0 terms.
  */
@@ -38,23 +45,62 @@ function resolveBuildId(): string {
     return `b-${stamp}`;
 }
 
+/**
+ * The commit this build was made from: the checkout's HEAD, else the commit at
+ * the start of a `BUILD_ID` such as "1a2b3c4d-<time>" (how deployments name builds).
+ */
+function resolveCommit(buildId: string): string | undefined {
+    try {
+        const commit = execFileSync("git", ["rev-parse", "HEAD"], { stdio: ["ignore", "pipe", "ignore"] })
+            .toString()
+            .trim();
+        if (/^[0-9a-f]{40}$/.test(commit)) return commit;
+    } catch { /* not a git checkout */ }
+    return /^([0-9a-f]{7,40})-/.exec(buildId)?.[1];
+}
+
+const escapeHtml = (text: string): string => text
+    .replace(/&/g, "&amp;")
+    .replace(/</g, "&lt;")
+    .replace(/>/g, "&gt;")
+    .replace(/"/g, "&quot;");
+
 export function buildInfo(): Plugin {
     let buildId = "dev";
+    let commit: string | undefined;
 
     return {
         name: "build-info",
 
         config(_config, { command }) {
             if (command === "build") buildId = resolveBuildId();
+            commit = resolveCommit(buildId);
             return { define: { BUILD_ID: JSON.stringify(buildId) } };
         },
 
-        transformIndexHtml() {
-            return [{
-                tag: "script",
-                attrs: { src: "./config.js" },
-                injectTo: "head-prepend"
-            }];
+        transformIndexHtml: {
+            order: "pre",
+            handler(html, ctx) {
+                // "/privacy/index.html" is one folder down from the root
+                const depth = ctx.path.replace(/^\/+/, "").split("/").length - 1;
+                const configPath = depth === 0 ? "./config.js" : `${"../".repeat(depth)}config.js`;
+
+                const repo = Brand.repoUrl.replace(/\/+$/, "");
+                const link = (href: string, text: string): string =>
+                    `<a href="${escapeHtml(href)}" target="_blank" rel="noopener noreferrer">${escapeHtml(text)}</a>`;
+                const sentence = commit === undefined
+                    ? `The commit this copy was built from was not recorded; the source is in ${link(repo, "the repository")}.`
+                    : `This copy of the game was built from commit ${link(`${repo}/tree/${commit}`, commit.slice(0, 12))}.`;
+                const page = html.replace(/%BUILD_SOURCE_SENTENCE%/g, sentence);
+                return {
+                    html: page,
+                    tags: [{
+                        tag: "script",
+                        attrs: { src: configPath },
+                        injectTo: "head-prepend"
+                    }]
+                };
+            }
         },
 
         generateBundle() {
