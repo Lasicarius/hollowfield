@@ -6,8 +6,14 @@
 #                     (on Railway it defaults to the service's public domain)
 # Optional:
 #   PORT              port NGINX listens on (default 8080; most platforms set it)
+#   WEB_URL           the canonical web address players use and invite links
+#                     name (default: PUBLIC_URL)
+#   REGIONS           the other regions, a JSON array of {"id","name","apiUrl","flag"?}
+#                     (see docs/DEPLOY.md, "Regions"); REGION_ID, REGION_NAME and
+#                     REGION_FLAG describe this one
 #   ALLOWED_ORIGINS   comma-separated origins allowed to use the API and sockets
-#                     (default: PUBLIC_URL only). Add native-shell origins here.
+#                     (default: PUBLIC_URL, WEB_URL and the address of every
+#                     region in REGIONS). Add native-shell origins here.
 #   GAME_ADDRESS      WebSocket address template (default: PUBLIC_URL as wss + /game/<port>)
 #   IDENTITY_SECRET   secret for player tokens (default: generated once into /data)
 #   TRUST_PROXY       whose word to take for a player's address:
@@ -76,20 +82,27 @@ esac
 
 export PUBLIC_URL
 export GAME_ADDRESS="${GAME_ADDRESS:-${PUBLIC_URL/#http/ws}/game/<port>}"
-export ALLOWED_ORIGINS="${ALLOWED_ORIGINS:-$PUBLIC_URL}"
+if [ -z "${ALLOWED_ORIGINS:-}" ]; then
+    # This server, the web address and every listed region (the same checks as
+    # the client configuration below; its warnings are printed there, once)
+    ALLOWED_ORIGINS="$(bun "$APP_DIR/deploy/prepare-client.ts" --origins 2>/dev/null || true)"
+    ALLOWED_ORIGINS="${ALLOWED_ORIGINS:-$PUBLIC_URL}"
+fi
+export ALLOWED_ORIGINS
 export SERVER_HOSTNAME=127.0.0.1
 export SERVER_PORT=8000
 
 # Keep the identity secret across restarts and redeploys, or every stored
-# player token stops verifying.
+# player token stops verifying. Without IDENTITY_SECRET the server uses a file
+# of its own on the volume (and warns when other regions are listed, because
+# their players' tokens do not verify here).
 mkdir -p "$DATA_DIR"
 if [ -z "${IDENTITY_SECRET:-}" ]; then
     if [ ! -s "$DATA_DIR/identity.secret" ]; then
         head -c 32 /dev/urandom | od -An -tx1 | tr -d ' \n' > "$DATA_DIR/identity.secret"
         chmod 600 "$DATA_DIR/identity.secret"
     fi
-    IDENTITY_SECRET="$(cat "$DATA_DIR/identity.secret")"
-    export IDENTITY_SECRET
+    export IDENTITY_SECRET_FILE="$DATA_DIR/identity.secret"
 fi
 
 # Analytics, the stats page and how long logs are kept (read by the server)
@@ -111,8 +124,8 @@ fi
 
 dist="$APP_DIR/client/dist"
 
-# config.js, the public address in the built pages, and the noindex tag on the
-# released host only (see deploy/prepare-client.sh)
+# config.js, the public address and the configuration in the built pages, and
+# the noindex tag on the released host only (see deploy/prepare-client.ts)
 bash "$APP_DIR/deploy/prepare-client.sh" "$dist"
 
 case "$TRUST_PROXY" in

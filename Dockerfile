@@ -34,6 +34,8 @@ ARG SOURCEMAP=false
 RUN BUILD_ID="${BUILD_ID:-$(cat .build-id 2>/dev/null || true)}" \
     SPRITESHEET_MODES="$SPRITESHEET_MODES" SOURCEMAP="$SOURCEMAP" \
     bun build:client
+# Text files compressed once at level 9, served by NGINX's gzip_static
+RUN bun deploy/precompress.ts client/dist
 
 # ---- Runtime -----------------------------------------------------------------
 FROM oven/bun:1.3-slim AS runtime

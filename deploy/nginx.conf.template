@@ -37,7 +37,14 @@ http {
     tcp_nodelay on;
     server_tokens off;
 
+    # Text files of the client are compressed once, at level 9, when the image
+    # is built (deploy/precompress.ts), and the pages and config.js when the
+    # container starts (deploy/prepare-client.ts): gzip_static sends the .gz
+    # copy to a browser that accepts gzip. Anything without a copy (the API's
+    # JSON among it) is compressed on the fly as before.
     gzip on;
+    gzip_static on;
+    gzip_vary on;
     gzip_min_length 1024;
     gzip_types text/css application/javascript text/javascript application/json image/svg+xml text/plain;
 
@@ -65,7 +72,9 @@ http {
 
         # --- Static client ------------------------------------------------------
         # Files with a content hash in their name never change: cache them forever.
-        location ~ ^/(scripts|styles|fonts|img/atlases|audio/atlases)/ {
+        # assets/ is where the build puts any other file it hashes (an imported
+        # sound or image, such as the menu music).
+        location ~ ^/(scripts|styles|fonts|assets|img/atlases|audio/atlases)/ {
             add_header Cache-Control "public, max-age=31536000, immutable";
             try_files $uri =404;
         }
