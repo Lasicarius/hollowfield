@@ -100,9 +100,9 @@ Every environment variable the container's start script (`deploy/entrypoint.sh`,
 | `RAILWAY_PUBLIC_DOMAIN` | set by Railway | Used for `PUBLIC_URL` when that is unset, and makes `TRUST_PROXY` default to `x-real-ip`. |
 | `ALLOW_INSECURE` | `0` | `1` accepts an `http://` `PUBLIC_URL`, for a local test only. |
 | `PORT` | `8080` | Port NGINX listens on. |
-| `ALLOWED_ORIGINS` | `PUBLIC_URL`, `WEB_URL` and the `apiUrl` of every region in `REGIONS` | Comma-separated origins allowed to call the API and open sockets. `*` inside an entry is a wildcard. When set, it replaces the default entirely: with several regions it must then hold every region's address and the web address (see "Regions"). Add native-shell origins when those exist, for example `capacitor://localhost,https://localhost`. A Telegram mini app loads your own URL, so it needs no extra entry. |
+| `ALLOWED_ORIGINS` | in the container: `PUBLIC_URL`, `WEB_URL` and the `apiUrl` of every region in `REGIONS`; a server run directly (Option B): the config file's `allowedOrigins`, else **every origin** | Comma-separated origins allowed to call the API and open sockets. `*` inside an entry is a wildcard. The container's start script works out the default; the server itself does not, so outside the container set it yourself (`bun deploy/prepare-client.ts --origins` prints the value the container would use). When set, it replaces the default entirely: with several regions it must then hold every region's address and the web address (see "Regions"). Add native-shell origins when those exist, for example `capacitor://localhost,https://localhost`. A Telegram mini app loads your own URL, so it needs no extra entry. |
 | `GAME_ADDRESS` | `PUBLIC_URL` as `wss` plus `/game/<port>` | Template for game sockets. |
-| `REGION_ID`, `REGION_NAME` | `local`, `Local server` | This server's entry in the client's server list. The id should be 1 to 16 of `a-z`, `0-9` and `-`: the start script leaves any other id out of the client's fallback list, with a warning. |
+| `REGION_ID`, `REGION_NAME` | the config file's `region.id` and `region.name`, else `local`, `Local server` | This server's entry in the client's server list. The id must be 1 to 16 of `a-z`, `0-9` and `-`, the name 1 to 32 characters without markup or control characters (the same rules as an entry of `REGIONS`). Another value is ignored with a warning in the server's start log and the config file's value or the default is used; the start script also leaves a bad id out of the client's fallback list, with a warning. |
 | `REGION_FLAG` | the config file's `region.flag`, else none | A flag shown before this region's name (usually an emoji flag), 1 to 16 characters without markup. Another value is ignored with a warning. |
 | `REGIONS` | the config file's `regions`, else none | The other regions this server lists in `/api/serverInfo`, after itself: a JSON array of at most 12 `{ "id", "name", "apiUrl", "flag"? }`, with `id` 1 to 16 of `a-z`, `0-9` and `-` and distinct, `name` 1 to 32 characters and `flag` 1 to 16 characters (neither with markup or control characters), and `apiUrl` an http or https address with no path. A value with any problem is ignored as a whole, with one warning (`REGIONS ignored: ...`), and the config file's list is used. An entry with this server's own id or address is left out. The start script also writes the list (this server first, `id` and `apiUrl` only) into the client's configuration as `regions`, the addresses a client tries when its first one does not answer. |
 | `IDENTITY_SECRET` | generated into `/data/identity.secret` | Signs anonymous player tokens. Keep it stable: changing it turns every existing player into a new one. Servers that should recognise the same players must share it: with other regions listed and no `IDENTITY_SECRET`, the server warns at start. Its fingerprint (8 hexadecimal digits, never the secret) is in the start log and in `/api/health`. |
@@ -132,7 +132,8 @@ Every environment variable the container's start script (`deploy/entrypoint.sh`,
 | `TUNING` | unset | JSON with a partial copy of `DefaultTuning` (`server/src/data/tuning.ts`): match filling, zombies, bots, path finding, the village's gas and spawns. It wins over the config file's `tuning` key, value by value. For example `TUNING='{"village":{"joinWindow":40}}'`. At start the server logs `Tuning overrides: ...` for what it applied and one `Tuning override ignored (...)` warning for each unknown name, value whose type differs from the default, or invalid JSON. The entries of a list are not checked, so a malformed gas table is applied as given. |
 | `RAILWAY_PROJECT_ID`, `RAILWAY_SERVICE` | required, or from `deploy/railway.local.env` | Deploy script only (`deploy/railway-up.sh`, on the machine that deploys): the Railway project and service to upload to. A value in the environment wins over the file. |
 | `RAILWAY_SERVICES` | required by `deploy/railway-regions.sh` | The services of every region, separated by spaces, the one players load the game from first (see "Regions"). |
-| `BUILD_ID` | a new `<commit>-<unix seconds>` per deploy | Deploy scripts only: reuse a build id, so several services serve one client build. It must be this commit's 8-character short id, a dash and ten digits. |
+| `BUILD_ID` | a new `<commit>-<unix seconds>` per deploy | Deploy scripts only: reuse a build id, so several services serve one client build. It must be this commit's 8-character short id, a dash and ten digits. A reused id must come with the same `ART_OVERLAY_DIR` as its first upload: when `deploy/deploys.log` records earlier uploads of the id with other art (or with an overlay where none is given now), the deploy is refused. |
+| `ALLOW_OVERLAY_CHANGE` | `0` | Deploy script only: `1` deploys a reused `BUILD_ID` even though its earlier uploads had another art overlay. |
 | `DEPLOY_SKIP_EXPORT` | `0` | Deploy script only: `1` uploads the export already in `DEPLOY_DIR` (it must hold the same `BUILD_ID`) instead of exporting again; `deploy/railway-regions.sh` uses it. |
 | `RAILWAY_ENVIRONMENT` | `production` | Deploy script only: the Railway environment. |
 | `ART_OVERLAY_DIR` | unset | Deploy script and client build: the private art overlay to pack in. Unset, the repository's art is used. |
@@ -178,7 +179,10 @@ Environment=PUBLIC_URL=https://play.example.com
 Environment=GAME_ADDRESS=wss://play.example.com/game/<port>
 Environment=ALLOWED_ORIGINS=https://play.example.com
 # For several regions, also REGION_ID, REGION_NAME, REGIONS and WEB_URL (see "Regions"),
-# and the same IDENTITY_SECRET on every one of them
+# and the same IDENTITY_SECRET on every one of them. ALLOWED_ORIGINS must then list
+# every region's address and WEB_URL as well: outside the container nothing adds
+# them (with the same variables set, `bun deploy/prepare-client.ts --origins` prints
+# the list), and without ALLOWED_ORIGINS every origin is allowed
 Environment=MATCH_LOG=/var/lib/game/matches.jsonl
 Environment=ANALYTICS_DB=/var/lib/game/analytics.db
 Environment=LOG_RETENTION_DAYS=90
@@ -383,7 +387,7 @@ On Railway the restart policy is Railway's default, "on failure", at most 10 tim
 
 ## Rolling back
 
-Each deploy from `deploy/railway-up.sh` appends a line to `deploy/deploys.log` on the machine it ran from (git-ignored): UTC time, commit, build id, service and environment, and whether the upload succeeded. The build id the live service serves is in `/build.json` and in the start-up log (`Client build:`), so this file says which commit it came from.
+Each deploy from `deploy/railway-up.sh` appends a line to `deploy/deploys.log` on the machine it ran from (git-ignored): UTC time, commit, build id, service and environment, whether the upload succeeded, and which art overlay rode along (`overlay none`, or `overlay` and a 12-digit fingerprint of the overlay's files). The build id the live service serves is in `/build.json` and in the start-up log (`Client build:`), so this file says which commit it came from.
 
 **Back to the previous deployment on Railway** (fastest: no build, a restart):
 
@@ -453,7 +457,7 @@ Set these on every region (on Railway with `railway variable set --service <serv
 | `REGIONS` | `[{"id":"us","name":"United States","apiUrl":"https://hollowfield-us.up.railway.app","flag":"🇺🇸"},{"id":"gulf","name":"Gulf","apiUrl":"https://gulf.example.com"}]` | the same list of all regions; each region may leave itself out (it is removed anyway) | This region lists only itself: its players never see the others. |
 | `WEB_URL` | `https://play.example.com` | yes | Each region's own address goes into invite links and is the only web address allowed by default, so a friend's page starts from the host's region. That works; one canonical address keeps links the same everywhere. |
 | `IDENTITY_SECRET` | 64 hexadecimal digits | **yes** | Each region signs tokens with a secret of its own: a player from another region is an anonymous stranger there. The server warns at start. |
-| `ALLOWED_ORIGINS` | leave unset | | The default is this region's address, `WEB_URL` and every address in `REGIONS`, which is what several regions need. If you set it (for a native app's origin, say), it **replaces** the default and must then hold every region's address and the web address as well, or a page from one region cannot use another (the browser reports a failed request; the region shows no players and Play there fails). |
+| `ALLOWED_ORIGINS` | leave unset in the container | | In the container the default is this region's address, `WEB_URL` and every address in `REGIONS`, which is what several regions need. A server run without the container (Option B) has no such default: unset, it allows every origin, so set it there to that list (`bun deploy/prepare-client.ts --origins` prints it). If you set it (for a native app's origin, say), it **replaces** the default and must then hold every region's address and the web address as well, or a page from one region cannot use another (the browser reports a failed request; the region shows no players and Play there fails). |
 | `ENFORCE_CLIENT_BUILD` | leave unset (`true`) | yes | |
 | `STATS_SECRET` | `openssl rand -hex 24` | may differ | No stats page in that region. |
 | `RAILWAY_DEPLOYMENT_DRAINING_SECONDS` | `10` | yes (Railway) | A stop records no result for the matches in progress. |
@@ -485,7 +489,7 @@ Why: while a region still runs the old build, a page with the new build is newer
 RAILWAY_SERVICES="hollowfield-eu hollowfield-us" ART_OVERLAY_DIR=/path/to/private/overlay sh deploy/railway-regions.sh
 ```
 
-If the first service fails nothing else is deployed. If a later one fails, the others still go out, and the script ends by naming the failed services and the build id; deploy those again with the same id: `BUILD_ID=<that id> RAILWAY_SERVICES="<failed service>" sh deploy/railway-regions.sh`. A region on a virtual machine gets the image built from the same commit with the same `BUILD_ID` (see below).
+If the first service fails nothing else is deployed. If a later one fails, the others still go out, and the script ends by naming the failed services and printing the whole command that deploys them again: the same commit, the same build id and the same art overlay, `DEPLOY_REF=<commit> BUILD_ID=<that id> ART_OVERLAY_DIR=<the same folder> RAILWAY_SERVICES="<failed service>" sh deploy/railway-regions.sh`. Run it from the repository's folder. Leaving `ART_OVERLAY_DIR` out would put the repository's art under the same build id, which no check could notice; the deploy script therefore refuses a reused id whose earlier uploads (in `deploy/deploys.log` on this machine) had other art. A region on a virtual machine gets the image built from the same commit with the same `BUILD_ID` (see below).
 
 **A protocol change** (`GameConstants.protocolVersion`) is different: clients and servers of different protocols never play together, so every region has to be updated within the same few minutes, and players in a region not yet updated cannot play until it is.
 
@@ -510,26 +514,30 @@ REGIONS='[{"id":"eu","name":"Europe","apiUrl":"https://hollowfield-eu.up.railway
 for service in hollowfield-eu hollowfield-us; do
     railway variable set --service "$service" --skip-deploys "REGIONS=$REGIONS" WEB_URL=https://play.example.com
 done
+railway variable set --service hollowfield-eu --skip-deploys REGION_ID=eu REGION_NAME=Europe REGION_FLAG=🇪🇺
 railway variable set --service hollowfield-us --skip-deploys REGION_ID=us REGION_NAME="United States" REGION_FLAG=🇺🇸
-railway variable set --service hollowfield-us --skip-deploys --stdin IDENTITY_SECRET     # paste the shared secret
+railway variable set --service hollowfield-eu --skip-deploys --stdin IDENTITY_SECRET     # paste the shared secret
+railway variable set --service hollowfield-us --skip-deploys --stdin IDENTITY_SECRET     # the same value
 RAILWAY_SERVICES="hollowfield-eu hollowfield-us" ART_OVERLAY_DIR=/path/to/private/overlay sh deploy/railway-regions.sh
 ```
 
-`--skip-deploys` keeps each variable change from restarting the service on its own; the deploy at the end starts every region once, with every variable in place. Every region's list must be updated when a region is added, which is why the loop sets `REGIONS` on all of them.
+`--skip-deploys` keeps each variable change from restarting the service on its own; the deploy at the end starts every region once, with every variable in place. Every region's list must be updated when a region is added, which is why the loop sets `REGIONS` on all of them. The existing service needs its own `REGION_ID` and `REGION_NAME` too: without them it calls itself `local` / "Local server" while the others list it as `eu` / "Europe", and a player's saved region choice does not match between the two lists. Set `IDENTITY_SECRET` on it only if it is not set there yet, to the value it already uses (see "The shared identity secret"), or its players get new ids.
+
+If a region on a virtual machine already exists, the deploy above gives every Railway region a new build id and leaves the machine on the old one: rebuild and pull its image with the new id straight after (see "A region on a virtual machine", step 1), or pages loaded from the machine's address are told to update by the other regions and reload into the same old build ("Update on its way") until it is. To change only variables, as when a new region is added to the lists, a deploy is not needed at all: a variable change without `--skip-deploys` restarts each service with the same image and the same build (see "Railway").
 
 ### A region on a virtual machine
 
 Railway has no region in the Gulf, India and many other places. A host that rents virtual machines can run the same image (**not rehearsed**: the files below were written from the documentation of Docker Compose and Caddy and have never run). `deploy/vm/` holds:
 
-- `compose.yaml`: the game image and Caddy in front of it. Caddy gets and renews the certificate for the region's domain by itself (the machine's ports 80 and 443 must be open, and the domain's DNS record must point at the machine first), proxies WebSockets, overwrites `X-Real-IP` with the player's address (the container trusts that header: `TRUST_PROXY=x-real-ip`) and writes **no access log**, so no player address is written to disk on the machine.
+- `compose.yaml`: the game image and Caddy in front of it. Caddy gets and renews the certificate for the region's domain by itself (the machine's ports 80 and 443 must be open, and the domain's DNS record must point at the machine first), proxies WebSockets, overwrites `X-Real-IP` with the player's address (the container trusts that header: `TRUST_PROXY=x-real-ip`) and writes **no access log**. Caddy also logs a failed request (every 502 while the game container restarts) and a panic with the player's address in the line; the `Caddyfile` excludes those two loggers (`http.log.error`, `http.stdlib`), so no player address reaches Caddy's log, which Docker keeps on the machine's disk. Do not add a `log` directive to the site or take those exclusions out. The NGINX error log inside the image names the address of the connection it came from, which on the machine is Caddy's, not the player's.
 - `Caddyfile`: that configuration.
-- `region.env.example`: the variables, the same as the table above plus `GAME_IMAGE` and `DOMAIN`.
+- `region.env.example`: the variables, the same as the table above plus `GAME_IMAGE` and `DOMAIN`. The filled-in `region.env` holds the shared secret; `deploy/vm/.gitignore` keeps it out of git, but keep it on the machine rather than in a checkout, and never build the image from a folder that holds it.
 
 Steps:
 
 1. Build the image from the commit the other regions run, with their build id (from `deploy/deploys.log` or their `/build.json`), for the machine's processor (`linux/amd64`, or `linux/arm64` for an Arm machine): `docker buildx build --platform linux/amd64 --build-arg BUILD_ID=<the id> -t <private registry>/game:<the id> --push .` from an export that holds the art overlay (as `deploy/railway-up.sh` makes it). The image holds the purchased art: push it only to a **private** registry.
 2. On the machine: install Docker, copy `deploy/vm/` there, `cp region.env.example region.env`, fill it in (the shared `IDENTITY_SECRET`, `REGIONS` and `WEB_URL` like the other regions), log in to the registry, then `docker compose --env-file region.env up -d`.
-3. Add the new region's address to `REGIONS` on every other region and redeploy them (as above).
+3. Add the new region's entry to `REGIONS` on every other region with `railway variable set --service <service> "REGIONS=..."`, **without** `--skip-deploys`: the variable change restarts each service with the same image and the same build id, which is all this step needs. Do not run `deploy/railway-regions.sh` for it: that stamps a new build id and leaves the machine behind. From then on every rollout to the other regions must be followed by rebuilding the machine's image with the new build id and `docker compose --env-file region.env pull && docker compose --env-file region.env up -d` on it.
 4. Check it from outside with `deployCheck.ts` (below) and compare its identity fingerprint with the others.
 
 Do not put a CDN proxy in front of a region's API or game sockets: it hides the server's real distance from the client's measurement and adds a hop.
@@ -543,6 +551,7 @@ Do not put a CDN proxy in front of a region's API or game sockets: it hides the 
 | `ALLOWED_ORIGINS` set by hand without every region | A page from a missing region's address cannot use this region: the browser refuses the answer, the region shows no players, Play there fails, and its game socket is refused. |
 | Different `IDENTITY_SECRET`, or none | Players moving between regions arrive as strangers; a start-up warning says so; fingerprints differ. |
 | Regions deployed separately with `railway-up.sh` | Each gets its own build id. Pages from the region deployed last are newer and are let in everywhere, but pages from the others are told to update by it, and reloading cannot help them: "Update on its way". Deploy all with `railway-regions.sh`, or reuse the id with `BUILD_ID`. |
+| A region on a virtual machine not rebuilt after a rollout of the others (or the others redeployed just to change `REGIONS`) | Its build is older than every other region's: pages loaded from its address are told to update when they use another region, and reload into the same old build ("Update on its way") until its image is rebuilt with the new id. |
 | The web-facing region deployed last | For the minutes in between, players with an old page who press Play in an updated region see "Update on its way". |
 | A protocol change not deployed to every region at once | Players cannot play in the regions that differ from their page until they match. |
 | No `/data` volume | A secret of its own on every restart (if `IDENTITY_SECRET` is unset), and match logs and analytics are lost on each deploy. |

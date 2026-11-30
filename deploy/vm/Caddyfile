@@ -2,11 +2,17 @@
 # NOT REHEARSED. See docs/DEPLOY.md, "A region on a virtual machine".
 #
 # Caddy writes no access log unless a site has a `log` directive, and this file
-# has none: no player address is written to disk. Keep it that way, or the
-# privacy page no longer describes the server.
+# has none. Two of its own loggers still write the request with the player's
+# address: http.log.error, one line per request that failed with a 5xx (every
+# call while the game container restarts gets a 502), and http.stdlib, which
+# logs a panic with the client's address. Both are excluded below, so no player
+# address reaches Caddy's log (which Docker keeps on disk). Keep it that way,
+# or the privacy page no longer describes the server.
 {
-	# Only problems in Caddy's own log, not every request
+	# Only problems in Caddy's own log (certificates, configuration), not
+	# requests
 	log {
+		exclude http.log.error http.stdlib
 		level WARN
 	}
 }
