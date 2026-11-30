@@ -1,0 +1,183 @@
+import { Config } from "../utils/config";
+
+/*
+    Every number that shapes a village match lives in this file: how a match fills
+    with bots, what zombies see, hear and do, how well bots fight, how fast the gas
+    closes. Nothing else in the code base hard-codes these.
+
+    To tune without touching code, put a partial copy of the object below under
+    "tuning" in the server config file, or pass one as JSON in the TUNING
+    environment variable (which wins over the file). For example:
+
+        TUNING='{"zombies":{"initialCount":50,"sightRange":25}}'
+
+    Only the values named there change. A name that does not exist here, or a value
+    of the wrong type, is ignored and reported in the server log at start, so a typo
+    cannot silently do nothing. A list (such as the gas stages) is replaced whole.
+
+    Units: distances are game units (a player is 4.5 units across), times are
+    seconds, speeds are fractions of a player's walking speed, and "health" is out
+    of a player's 100.
+*/
+export const DefaultTuning = {
+    /** How a match is filled and when it is closed. */
+    match: {
+        /** Real players plus bots a match is filled up to. Zombies are not counted. */
+        targetParticipants: 20,
+        /** Wait this long after the first real player joins before the first bot arrives, so a friend can get in first. */
+        botFillDelay: 2,
+        /** Time between two bots arriving while a match fills. */
+        botFillInterval: 0.25,
+        /** A match with no real player connected (playing or watching) is closed after this long. */
+        closeWhenEmptyAfter: 15
+    },
+
+    /** The infected. They are driven by the same controller as bots but are never participants. */
+    zombies: {
+        /** Placed around buildings and streets when the match is created. */
+        initialCount: 35,
+        /** No more than this many are alive at once, however many trickle in. */
+        maxAlive: 45,
+        health: 40,
+        /** Speed while chasing or running to a noise. */
+        chaseSpeed: 0.75,
+        /** Speed while shambling about with nothing to chase. */
+        idleSpeed: 0.3,
+        /** Damage of one claw hit, before the victim's armour. */
+        hitDamage: 12,
+        /** Time between two hits by the same zombie. */
+        hitCooldown: 0.7,
+        /** A player this close and in plain sight is chased. */
+        sightRange: 20,
+        /** A chase is given up after this long without seeing the player. */
+        loseSightAfter: 6,
+        /** A gunshot pulls in every zombie within this distance of the shooter. */
+        noiseRange: 60,
+        /** How long a zombie keeps heading for the place a shot came from. */
+        noiseMemory: 10,
+        /** How far an idle zombie strays from where it was placed. */
+        wanderRadius: 12,
+        /** Zombies do not take gas damage, so the ones outside the zone are still there when it closes. */
+        gasImmune: true,
+        /** Idle zombies left outside the safe zone drift into it, so the horde thickens as the zone shrinks. */
+        followZone: true,
+        /** New zombies walking in from the edge of the map once the match is under way. */
+        trickle: {
+            /** Seconds after the match starts before the first one. */
+            startAfter: 45,
+            /** Seconds between waves. */
+            interval: 10,
+            /** Zombies per wave. */
+            perWave: 1
+        }
+    },
+
+    /** Computer-controlled participants that fill the lobby. They should lose to an average human. */
+    bots: {
+        /** How far a bot notices enemies and loot. */
+        sightRange: 50,
+        /** Delay between first seeing a target and reacting to it; each bot gets its own value in this range. */
+        reactionTime: { min: 0.35, max: 0.9 },
+        /** Typical aiming mistake in degrees, against a standing and against a moving target. */
+        aimError: { standing: 7, moving: 13 },
+        /** A bot does not open fire beyond this distance. */
+        maxFiringRange: 45,
+        /** A bot stops to heal below this health when nobody is shooting at it. */
+        healBelow: 55,
+        /** How far a bot will walk for a piece of loot it wants. */
+        lootRange: 35,
+        /** A bot heads for the next safe zone once it is farther than this fraction of that zone's radius from its centre. */
+        zoneMargin: 0.85,
+        /** Chance that a bot passing the church goes down into the bunker. */
+        enterBunkerChance: 0.15
+    },
+
+    /** How the controller spends its time. */
+    ai: {
+        /** Decisions per second for each zombie and bot near a real player. */
+        decisionsPerSecond: 10,
+        /** Decisions per second for those farther than `farFromHumans` from every real player. */
+        slowDecisionsPerSecond: 2,
+        farFromHumans: 110,
+        /** Size of one cell of the walkability grid used for path finding. */
+        pathCellSize: 2,
+        /** A path to a moving target is recomputed at most this often. */
+        pathRefresh: 1,
+        /** Paths computed per tick across all zombies and bots; the rest wait for the next tick. */
+        pathsPerTick: 2
+    },
+
+    /** The village map. Its layout is fixed in the map definition; these are the numbers around it. */
+    village: {
+        /** Seconds after the start during which real players can still join. */
+        joinWindow: 25,
+        /**
+         * The gas, one entry per stage: wait, then shrink to `radius` (a fraction of the
+         * map's size, as in the default table) over `shrink` seconds, with `dps` damage
+         * per second to anyone outside. The whole table is about five minutes.
+         */
+        gas: [
+            { wait: 60, shrink: 40, radius: 0.5, dps: 1 },
+            { wait: 30, shrink: 30, radius: 0.32, dps: 2 },
+            { wait: 22, shrink: 24, radius: 0.2, dps: 4 },
+            { wait: 16, shrink: 20, radius: 0.1, dps: 7 },
+            { wait: 12, shrink: 20, radius: 0, dps: 12 }
+        ]
+    }
+};
+
+export type TuningValues = typeof DefaultTuning;
+
+/** Paths of the values that were overridden, for the start-up log (for example `zombies.initialCount = 50`). */
+export const TuningOverrides: string[] = [];
+/** Overrides that were ignored, and why. */
+export const TuningProblems: string[] = [];
+
+const isPlainObject = (value: unknown): value is Record<string, unknown> =>
+    typeof value === "object" && value !== null && !Array.isArray(value);
+
+function applyOverrides(target: Record<string, unknown>, overrides: unknown, path: string, source: string): void {
+    if (overrides === undefined || overrides === null) return;
+    if (!isPlainObject(overrides)) {
+        TuningProblems.push(`${source}: ${path || "the tuning value"} must be an object`);
+        return;
+    }
+
+    for (const [key, value] of Object.entries(overrides)) {
+        const here = path ? `${path}.${key}` : key;
+        if (!(key in target)) {
+            TuningProblems.push(`${source}: unknown name ${here}`);
+            continue;
+        }
+
+        const current = target[key];
+        if (isPlainObject(current)) {
+            applyOverrides(current, value, here, source);
+        } else if (Array.isArray(current) ? !Array.isArray(value) : typeof value !== typeof current) {
+            TuningProblems.push(`${source}: ${here} must be ${Array.isArray(current) ? "a list" : `a ${typeof current}`}`);
+        } else {
+            target[key] = value;
+            TuningOverrides.push(`${here} = ${JSON.stringify(value)}`);
+        }
+    }
+}
+
+function build(): TuningValues {
+    const values = structuredClone(DefaultTuning);
+
+    applyOverrides(values, Config.tuning, "", "config file");
+
+    const fromEnv = process.env.TUNING?.trim();
+    if (fromEnv) {
+        try {
+            applyOverrides(values, JSON.parse(fromEnv) as unknown, "", "TUNING");
+        } catch {
+            TuningProblems.push("TUNING: not valid JSON, ignored");
+        }
+    }
+
+    return values;
+}
+
+/** The values in force for this server process. Read from here, never from `DefaultTuning`. */
+export const Tuning: TuningValues = build();

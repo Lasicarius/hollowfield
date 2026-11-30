@@ -223,6 +223,12 @@ export interface ConfigSchema {
    */
   matchLog?: string | boolean;
   /**
+   * Overrides for the values in server/src/data/tuning.ts (bots, zombies, the village's gas): a partial copy of that object. The TUNING environment variable, as JSON, wins over this.
+   */
+  tuning?: {
+    [k: string]: unknown;
+  };
+  /**
    * If this option is specified, the given HTTP header will be used to determine IP addresses.
    * If using nginx with the sample config, set it to "X-Real-IP".
    * If using Cloudflare, set it to "CF-Connecting-IP".

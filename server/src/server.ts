@@ -12,6 +12,7 @@ import { GameManager } from "./gameManager";
 import { CustomTeam, CustomTeamPlayer, CustomTeamPlayerContainer } from "./team";
 import { Config } from "./utils/config";
 import { cleanUsername } from "./utils/misc";
+import { TuningOverrides, TuningProblems } from "./data/tuning";
 import * as Net from "./utils/net";
 import { getIP, getPunishment, getSearchParams, parseRole, RateLimiter, serverError, serverLog, serverWarn } from "./utils/serverHelpers";
 
@@ -336,6 +337,8 @@ if (Cluster.isPrimary && require.main === module) {
                 : `Expected client build: ${clientBuildId} (${enforceClientBuild ? "enforced" : "reported only"})`
         );
     }
+    if (TuningOverrides.length) serverLog(`Tuning overrides: ${TuningOverrides.join(", ")}`);
+    for (const problem of TuningProblems) serverWarn(`Tuning override ignored (${problem})`);
     serverLog("Press Ctrl+C to exit.");
 
     void gameManager.newGame(0);
