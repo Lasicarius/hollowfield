@@ -23,13 +23,35 @@ export const Brand = {
     description: "Scavenge an abandoned village, outlast the infected and every other survivor. A free 2D battle royale that runs in your browser.",
 
     /**
+     * POSITIONING_LINE, not filled in yet: one sentence that says what the game is
+     * and who it is for. Used as the description of every page and of the share
+     * preview (`og:description`, `twitter:description`), and in the "about"
+     * paragraph of the credits page. While empty, those use `description` above.
+     * Do not invent one.
+     */
+    positioningLine: "",
+
+    /**
+     * DOMAIN, not filled in yet: the public host name of the released game, for
+     * example "play.example.com", without "https://" and without a path. Used for
+     * the canonical link of every page, and to tell the released site from a test
+     * deployment: while empty, every page asks search engines not to index it.
+     */
+    domain: "",
+
+    /**
+     * CONTACT, not filled in yet: how players reach whoever runs the game, as an
+     * e-mail address or an https:// address. Shown on the privacy and terms pages.
+     * While empty, those pages say that a contact address will be published
+     * before the public launch.
+     */
+    contact: "",
+
+    /**
      * Public source of this fork. GPL-3.0 requires the
      * source to stay reachable, and the in-game credits link here.
      */
     repoUrl: "https://github.com/Lasicarius/hollowfield",
-
-    /** Canonical site URL for meta tags. Empty until a production domain exists. */
-    siteUrl: "",
 
     /** Browser chrome and splash background on mobile. */
     themeColor: "#2b2a22",
@@ -48,6 +70,12 @@ export const Brand = {
      * so nothing here can point at upstream by accident.
      */
     links: {
+        /**
+         * DISCORD_URL, not filled in yet: the invite link of the game's Discord
+         * server. Used for the Discord button on the main menu, which is hidden
+         * while this is empty. A deployment can also set it without a rebuild,
+         * as `discordUrl` in the client's `config.js`; that value wins.
+         */
         discord: "",
         telegram: "",
         youtube: "",
@@ -57,3 +85,19 @@ export const Brand = {
 } as const;
 
 export type BrandLinkName = keyof typeof Brand.links;
+
+/** The settings above that are still empty, by the names they are known by. */
+export function unfilledBrandSettings(): string[] {
+    const settings: ReadonlyArray<readonly [string, string]> = [
+        ["POSITIONING_LINE", Brand.positioningLine],
+        ["DOMAIN", Brand.domain],
+        ["DISCORD_URL", Brand.links.discord],
+        ["CONTACT", Brand.contact]
+    ];
+    return settings.filter(([, value]) => value.trim() === "").map(([name]) => name);
+}
+
+/** The description of the pages and the share preview: the positioning line, else `description`. */
+export function pageDescription(): string {
+    return Brand.positioningLine.trim() || Brand.description;
+}
