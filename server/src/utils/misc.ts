@@ -7,6 +7,7 @@ import { Vec, type Vector } from "@common/utils/vector";
 import { Config } from "../utils/config";
 import { MapName, Maps } from "../data/maps";
 import { Game } from "../game";
+import { cleanName } from "./nameFilter";
 
 export function modeFromMap(map: string): ModeName {
     const args = map.split(":");
@@ -29,6 +30,12 @@ export function modeFromMap(map: string): ModeName {
 
 const usernameFilters = Config.usernameFilters?.map(filter => new RegExp(filter, "i"));
 
+/**
+ * The name other players see for what a player typed. Too long, non-ASCII, or
+ * caught by the operator's `usernameFilters`: the default name. Then the name
+ * filter, last, so that markup and slurs never reach another player, whatever
+ * path the name came by (join packet, lobby, bot list).
+ */
 export function cleanUsername(name?: string | null): string {
     if (
         !name?.trim().length
@@ -37,9 +44,8 @@ export function cleanUsername(name?: string | null): string {
         || /[^\x20-\x7E]/g.test(name) // extended ASCII chars
     ) {
         return GameConstants.player.defaultName;
-    } else {
-        return name;
     }
+    return cleanName(name);
 }
 
 export function getRandomIDString<T extends ObjectDefinition>(ref: ReferenceOrRandom<T>): ReferenceOrNull<T> {
