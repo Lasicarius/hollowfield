@@ -35,7 +35,7 @@ import { copyText } from "./utils/clipboard";
 import { Identity } from "./utils/identity";
 import { html, requestFullscreen } from "./utils/misc";
 import { setUpMobile } from "./utils/mobile";
-import { addressWithParty, deferred, inviteLink, lobbyRefusal, MATCHMAKING_RETRY_DELAYS, matchmakingRetryDelay, partyCodeFromHash, partyCodeFromText, type Deferred } from "./utils/partyLink";
+import { addressWithParty, deferred, inviteLink, LobbyAttempts, lobbyRefusal, MATCHMAKING_RETRY_DELAYS, matchmakingRetryDelay, partyCodeFromHash, partyCodeFromText, refusalOutcome, type Deferred } from "./utils/partyLink";
 import { spritesheetLoadPromise } from "./utils/pixi";
 import { Store, StoreKeys } from "./utils/storage";
 import { mustUpdate, ownVersion } from "./utils/updateScreen";
@@ -82,10 +82,11 @@ let joinedTeam = false;
 let globalIsLeader = false;
 /** The invite link of the party, once the server has given its code. */
 let inviteUrl: string | undefined;
-/** A lobby is being opened (waiting for the token); a second one is not started. */
-let lobbyOpening = false;
-/** The player closed the lobby while it was still being opened. */
-let lobbyCancelled = false;
+/**
+ * Lobbies being opened (waiting for the token): while one waits a second one is not
+ * started, and one closed during its wait never opens its socket.
+ */
+const lobbyAttempts = new LobbyAttempts();
 /** The leader pressed Start and the answer has not come yet. */
 let lobbyStarting = false;
 /**
@@ -652,7 +653,7 @@ export async function setUpUI(): Promise<void> {
     const partyJoinFailed = (): void => {
         pendingPartyStart = undefined;
         ui.splashMsg.hide();
-        backToMenu("party_join_failed");
+        backToMenu(globalIsLeader ? "party_join_failed_leader" : "party_join_failed");
     };
 
     const joinGame = async(): Promise<void> => {
@@ -897,7 +898,7 @@ export async function setUpUI(): Promise<void> {
      */
     const openLobby = async(code: string | undefined, link?: Deferred<string>): Promise<void> => {
         const region = selectedRegion;
-        if (teamSocket !== undefined || lobbyOpening || region === undefined) {
+        if (teamSocket !== undefined || lobbyAttempts.opening || region === undefined) {
             link?.reject();
             return;
         }
@@ -908,8 +909,7 @@ export async function setUpUI(): Promise<void> {
             return;
         }
 
-        lobbyOpening = true;
-        lobbyCancelled = false;
+        const attempt = lobbyAttempts.begin();
         joinedTeam = false;
         globalIsLeader = false;
         lobbyStarting = false;
@@ -923,8 +923,8 @@ export async function setUpUI(): Promise<void> {
         showLobby();
 
         const token = await Identity.ready(2000);
-        lobbyOpening = false;
-        if (lobbyCancelled) {
+        // Closed during the wait (and perhaps opened again since): this attempt is over
+        if (!lobbyAttempts.finish(attempt) || teamSocket !== undefined) {
             link?.reject();
             return;
         }
@@ -997,7 +997,8 @@ export async function setUpUI(): Promise<void> {
                 case CustomTeamMessages.NoGame: {
                     // Every game slot is busy. The lobby stays; the leader may start again.
                     lobbyStarting = false;
-                    if (!Game.gameStarted) {
+                    // A match being joined (a member's Join the match) is left to finish
+                    if (!Game.gameStarted && !Game.connecting) {
                         Game.connecting = false;
                         resetPlayButtons();
                         showLobby();
@@ -1042,15 +1043,26 @@ export async function setUpUI(): Promise<void> {
             }
 
             // Refused before it opened
+            // The menu is usable meanwhile: by the answer the player may be joining a match
             void lobbyRefusalMessage(region.apiUrl, code, e.reason).then(message => {
-                if (teamSocket === undefined && !lobbyOpening) backToMenu(message);
+                const outcome = refusalOutcome({
+                    lobbyOpen: teamSocket !== undefined || lobbyAttempts.opening,
+                    joining: Game.connecting,
+                    inMatch: Game.gameStarted
+                });
+                if (outcome === "menu") {
+                    backToMenu(message);
+                } else if (outcome === "message") {
+                    ui.splashMsgText.html(translate(message));
+                    ui.splashMsg.show();
+                }
             });
         };
     };
 
     /** Leaves the lobby (its close button). */
     const leaveLobby = (): void => {
-        lobbyCancelled = true;
+        lobbyAttempts.cancel();
         const socket = teamSocket;
         teamSocket = undefined;
         if (socket !== undefined) {
@@ -1058,7 +1070,6 @@ export async function setUpUI(): Promise<void> {
             return;
         }
         // Still waiting for the token: nothing is open yet
-        lobbyOpening = false;
         backToMenu();
     };
 
@@ -1078,7 +1089,7 @@ export async function setUpUI(): Promise<void> {
             return;
         }
 
-        if (teamSocket !== undefined || lobbyOpening || !selectedRegion?.parties) return;
+        if (teamSocket !== undefined || lobbyAttempts.opening || !selectedRegion?.parties) return;
         const now = Date.now();
         if (now - lastPlayButtonClickTime < 1500) return;
         lastPlayButtonClickTime = now;
@@ -1098,7 +1109,7 @@ export async function setUpUI(): Promise<void> {
     // Join Team (hidden, kept for anything that still clicks it): asks for a code or a link
     $<HTMLButtonElement>("#btn-join-team").on("click", () => {
         const now = Date.now();
-        if (now - lastPlayButtonClickTime < 1500 || teamSocket || lobbyOpening || selectedRegion === undefined) return;
+        if (now - lastPlayButtonClickTime < 1500 || teamSocket || lobbyAttempts.opening || selectedRegion === undefined) return;
         lastPlayButtonClickTime = now;
 
         let code: string | undefined;
@@ -1124,7 +1135,7 @@ export async function setUpUI(): Promise<void> {
         const code = partyCodeFromHash(window.location.hash);
         if (code === undefined || code === teamID) return;
         // Once: not while a lobby is open or opening, and never out of a running match
-        if (teamSocket !== undefined || lobbyOpening || Game.gameStarted || Game.connecting) return;
+        if (teamSocket !== undefined || lobbyAttempts.opening || Game.gameStarted || Game.connecting) return;
         void openLobby(code);
     };
 

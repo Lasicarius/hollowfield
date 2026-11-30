@@ -312,6 +312,7 @@
 "party_no_game": "No match is free right now. Try Start again in a moment."
 "party_no_game_wait": "No match was free. Waiting for the leader to try again."
 "party_join_failed": "Could not join your party's match. Wait for the leader to start the next one."
+"party_join_failed_leader": "Could not join the match. Press Start to try again."
 "party_err_full": "That party is full."
 "party_err_gone": "That party no longer exists. Ask for a new link."
 "party_err_locked": "That party does not take new players."

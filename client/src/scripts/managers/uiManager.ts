@@ -26,6 +26,7 @@ import { type GameObject } from "../objects/gameObject";
 import { Player } from "../objects/player";
 import { PERK_MESSAGE_FADE_TIME, TEAMMATE_COLORS, UI_DEBUG_MODE } from "../utils/constants";
 import { formatDate, html } from "../utils/misc";
+import { hasTeammates } from "../utils/partyLink";
 import { SuroiSprite } from "../utils/pixi";
 import { translate, TRANSLATIONS } from "../utils/translations/translations";
 import { type TranslationKeys } from "../utils/translations/typings";
@@ -814,8 +815,9 @@ class UIManagerClass {
 
         if (teammates && Game.isTeamMode) {
             this.teammates = teammates;
-            // A team of one (a party of one, or a lone player in a team game) has no team panel
-            if (!UI_DEBUG_MODE) this.ui.teamContainer.toggle(teammates.length > 0);
+            // A team of one (a party of one, or a lone player in a team game) has no team
+            // panel. The list holds the player (or the watched player) as well.
+            if (!UI_DEBUG_MODE) this.ui.teamContainer.toggle(hasTeammates(teammates, Game.activePlayerID));
 
             const _teammateDataCache = this._teammateDataCache;
             const notVisited = new Set(_teammateDataCache.keys());
