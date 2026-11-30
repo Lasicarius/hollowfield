@@ -33,7 +33,7 @@ import { EMOTE_SLOTS, UI_DEBUG_MODE } from "./utils/constants";
 import { Crosshairs, getCrosshair } from "./utils/crosshairs";
 import { copyText } from "./utils/clipboard";
 import { Identity } from "./utils/identity";
-import { html, requestFullscreen } from "./utils/misc";
+import { canRequestFullscreen, html, requestFullscreen } from "./utils/misc";
 import { motionWithoutPermission, setUpMobile } from "./utils/mobile";
 import { bindPress, bindTap, dispatchHaptic, startHold, TouchHud } from "./utils/touchHud";
 import { addressParty, addressWithParty, deferred, inviteLink, LobbyAttempts, lobbyRefusal, MATCHMAKING_RETRY_DELAYS, matchmakingRetryDelay, partyCodeFromText, refusalOutcome, rememberAddressParty, type Deferred, type PartyCodeStore } from "./utils/partyLink";
@@ -1515,10 +1515,16 @@ export async function setUpUI(): Promise<void> {
     });
 
     $<HTMLButtonElement>("#btn-resume-game").on("click", () => gameMenu.fadeOut(250));
-    $<HTMLButtonElement>("#btn-fullscreen").on("click", () => {
-        requestFullscreen();
-        ui.gameMenu.hide();
-    });
+    const fullscreenButton = $<HTMLButtonElement>("#btn-fullscreen");
+    if (canRequestFullscreen()) {
+        fullscreenButton.on("click", () => {
+            requestFullscreen();
+            ui.gameMenu.hide();
+        });
+    } else {
+        // No way to go fullscreen here (any iPhone, an app's web view): no dead button, no gap
+        fullscreenButton.closest(".modal-item").remove();
+    }
 
     body.on("keydown", (e: JQuery.KeyDownEvent) => {
         if (e.key === "Escape") {

@@ -2,16 +2,37 @@ declare global {
     interface Element {
         requestFullscreen: (options?: FullscreenOptions) => Promise<void>
         webkitRequestFullScreen?: (options?: FullscreenOptions) => Promise<void>
+        webkitRequestFullscreen?: (options?: FullscreenOptions) => Promise<void>
     }
 }
 
-export function requestFullscreen(): void {
-    const elem = document.documentElement;
+type FullscreenMethod = (this: Element, options?: FullscreenOptions) => Promise<void> | undefined;
 
-    if (typeof elem.requestFullscreen === "function") {
-        void elem.requestFullscreen().catch();
-    } else if (typeof elem.webkitRequestFullScreen === "function") {
-        void elem.webkitRequestFullScreen().catch();
+/**
+ * The page's way to go fullscreen, if it has one. An iPhone has none (in Safari or in an
+ * app's web view): there the methods are missing altogether.
+ */
+function fullscreenMethod(): FullscreenMethod | undefined {
+    const elem = document.documentElement as Partial<Pick<Element, "requestFullscreen" | "webkitRequestFullScreen" | "webkitRequestFullscreen">>;
+    if (document.fullscreenEnabled === false) return undefined;
+    for (const method of [elem.requestFullscreen, elem.webkitRequestFullscreen, elem.webkitRequestFullScreen]) {
+        if (typeof method === "function") return method as FullscreenMethod;
+    }
+    return undefined;
+}
+
+export function canRequestFullscreen(): boolean {
+    return fullscreenMethod() !== undefined;
+}
+
+export function requestFullscreen(): void {
+    const method = fullscreenMethod();
+    if (method === undefined) return;
+    try {
+        // Older WebKit returns nothing instead of a promise
+        void method.call(document.documentElement)?.catch(() => { /* refused, e.g. without a user gesture */ });
+    } catch {
+        // Some browsers throw instead of rejecting
     }
 }
 
