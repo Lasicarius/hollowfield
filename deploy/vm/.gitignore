@@ -1,0 +1,3 @@
+# The filled-in copy of region.env.example holds the shared IDENTITY_SECRET:
+# never commit it
+region.env
