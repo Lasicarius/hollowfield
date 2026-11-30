@@ -47,10 +47,15 @@ export function resetTeams(): void {
     lobbiesByAddress.clear();
 }
 
-/** A lobby member's name, cleaned the way the game cleans the name in a join packet. */
+/**
+ * A lobby member's name, cleaned the way the game cleans the name in a join
+ * packet. Lobby names are also shown in a page, not only drawn as text, so the
+ * characters that could start markup there (`<`, `>`, `&`, quotes, backtick)
+ * are removed as well, including from a tag left open.
+ */
 function lobbyName(raw: string | null): string {
     const cut = (raw ?? "").slice(0, GameConstants.player.nameMaxLength);
-    return cleanUsername(cut.split(/<[^>]+>/g).join("").trim());
+    return cleanUsername(cut.split(/<[^>]+>/g).join("").replace(/[<>&"'`]/g, "").trim());
 }
 
 /** A plain-text refusal of a lobby request, with a real HTTP status. */
