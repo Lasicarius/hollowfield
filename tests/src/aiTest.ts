@@ -1408,16 +1408,37 @@ async function child(): Promise<void> {
                 try { advance(seconds * 1000); } finally { console.log = log; }
             };
             runLogged(12);
-            interface Decider { decide: (now: number) => void, player: PlayerT }
-            const agents = [...brain.bots.values(), ...brain.zombies.values()] as unknown as Decider[];
-            const victim = agents[0];
+            interface Decider { decide: (now: number) => void, player: PlayerT, nextDecision: number }
+            // In the order the controller goes through them, the failing one first, so that the
+            // others in the same pass are the ones that must still decide
+            const order = (brain as unknown as { _agents: Decider[] })._agents;
+            const agents = [...order];
+            const victim = agents.find(a => !a.player.dead) ?? agents[0];
+            agents.splice(agents.indexOf(victim), 1);
+            agents.unshift(victim);
             let thrown = 0;
             victim.decide = () => { thrown++; throw new Error("test: a decision that fails"); };
             const decidedBy = new Set<Decider>();
+            // Agents that decided in the pass in which the failing one failed first
+            let firstFailTick = -1;
+            const inFailingPass = new Set<Decider>();
             for (const agent of agents.slice(1)) {
                 const own = agent.decide.bind(agent);
-                agent.decide = (now: number) => { decidedBy.add(agent); own(now); };
+                agent.decide = (now: number) => {
+                    decidedBy.add(agent);
+                    if (brain.stats.ticks === firstFailTick) inFailingPass.add(agent);
+                    own(now);
+                };
             }
+            // Everyone is due on the next pass, the failing one first in it
+            const ownFail = victim.decide;
+            victim.decide = (now: number) => {
+                if (firstFailTick < 0) firstFailTick = brain.stats.ticks;
+                ownFail(now);
+            };
+            const dueTogether = agents.length - agents.filter(a => a.player.dead || a.player.disconnected).length;
+            for (const agent of order) agent.nextDecision = 0;
+            for (let i = 0; i < 40 && !(firstFailTick >= 0 && brain.stats.ticks > firstFailTick); i++) runLogged(0.025);
             // The controller's own work fails once too
             const inner = brain as unknown as { _population: (now: number) => void };
             const population = inner._population.bind(brain);
@@ -1453,7 +1474,10 @@ async function child(): Promise<void> {
             check("the first was logged with its stack, then one line per hundred",
                 logged.length >= 1 && logged[0].includes("test: ") && /\n\s+at .*aiTest\.ts/.test(logged[0]) && logged.length <= 1 + Math.floor(brain.stats.errors / 100),
                 `${logged.length} log lines; the first: ${logged[0]?.split("\n")[0].slice(0, 110) ?? "none"}`);
-            check("the game kept ticking and the others kept deciding", tickRate > 35 && decidedBy.size >= (agents.length - 1) * 0.9,
+            check("in the pass where the first agent's decision failed, every other agent due still decided",
+                firstFailTick >= 0 && dueTogether > 5 && inFailingPass.size === dueTogether - 1,
+                `${inFailingPass.size} of the ${dueTogether - 1} others due decided in that pass`);
+            check("the game kept ticking and the others kept deciding",tickRate > 35 && decidedBy.size >= (agents.length - 1) * 0.9,
                 `${fmt(tickRate)} ticks a second over ${fmt(elapsed, 0)} s, ${decidedBy.size} of ${agents.length - 1} others decided`);
             check("the failing agent was given a neutral input (no walking, no attack)", victimSamples > 0 && victimActive === 0,
                 `${victimActive} of ${victimSamples} samples walking or attacking`);
