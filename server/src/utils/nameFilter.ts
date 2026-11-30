@@ -6,9 +6,10 @@
  *
  * The slur check looks through the usual dodges: letter case, accents and other
  * marks, look-alike digits, symbols and letters from other scripts, repeated
- * letters, and separators between letters (`a.b.c`, `a_b_c`, `a b c`). Roots that
- * also occur inside ordinary words are only matched as a whole word (an optional
- * plural ending allowed); the others are matched anywhere in a word.
+ * letters, separators between letters (`a.b.c`, `a_b_c`, `a b c`, `ab c`) and
+ * digits added after a word. Roots that also occur inside ordinary words are only
+ * matched as a whole word (an optional plural ending allowed); the others are
+ * matched anywhere in a word, or across spaces when the match starts a word.
  */
 
 import { GameConstants } from "@common/constants";
@@ -49,7 +50,18 @@ const wordRoots: readonly string[] = [
  */
 const anywhereExceptions: Readonly<Record<string, readonly [before: string, after: string]>> = {
     // snigger, sniggle, niggle, niggling, niggard, niggardly
-    nigg: ["(?<!s)", "(?!l|a+r+d)"]
+    nigg: ["(?<!s)", "(?!l|a+r+d)"],
+    // Faggin, Faggio, Faggiano
+    fagg: ["", "(?!i[aon])"]
+};
+
+/** Ordinary words that a whole-word root would otherwise match */
+const ordinaryWords: ReadonlySet<string> = new Set(["jaap"]);
+
+/** Letters of a root that may also be written as another letter: l for i, q for g */
+const letterClasses: Readonly<Record<string, string>> = {
+    i: "[il]",
+    g: "[gq]"
 };
 
 /** Each letter of a root may repeat; a doubled letter must appear at least twice */
@@ -58,18 +70,20 @@ function rootPattern(root: string): string {
     for (let i = 0; i < root.length;) {
         let run = 1;
         while (root[i + run] === root[i]) run++;
-        pattern += run === 1 ? `${root[i]}+` : `${root[i]}{${run},}`;
+        const letter = letterClasses[root[i]] ?? root[i];
+        pattern += run === 1 ? `${letter}+` : `${letter}{${run},}`;
         i += run;
     }
     return pattern;
 }
 
-const anywhereRegex = new RegExp(
-    anywhereRoots.map(root => {
-        const [before, after] = anywhereExceptions[root] ?? ["", ""];
-        return `${before}${rootPattern(root)}${after}`;
-    }).join("|")
-);
+const anywhereSource = anywhereRoots.map(root => {
+    const [before, after] = anywhereExceptions[root] ?? ["", ""];
+    return `${before}${rootPattern(root)}${after}`;
+}).join("|");
+const anywhereRegex = new RegExp(anywhereSource);
+/** The same roots, only at the start of the text */
+const startRegex = new RegExp(`^(?:${anywhereSource})`);
 const wordRegex = new RegExp(`^(?:${wordRoots.map(rootPattern).join("|")})(?:s+|z+)?$`);
 
 /** Look-alikes mapped to the letter they stand for (after lower-casing and removing marks) */
@@ -155,15 +169,16 @@ function lettersOnly(word: string): string {
     return word.replace(/[^a-z]/g, "");
 }
 
-function wordsOf(text: string, ambiguousAs: "i" | "l"): { words: string[], parts: string[] } {
+function wordsOf(text: string, ambiguousAs: "i" | "l"): { typed: string[], words: string[], parts: string[] } {
     const spaced = text.split(/\s+/).filter(word => word !== "");
+    // The letters of each word as typed
+    const typed = spaced.map(word => lettersOnly(fold(word, ambiguousAs))).filter(letters => letters !== "");
+
     // A single letter separated by spaces is read as part of the words next to
     // it: "a b c" is "abc", and "a bc" is "abc"
     const words: string[] = [];
     let previous = "";
-    for (const word of spaced) {
-        const letters = lettersOnly(fold(word, ambiguousAs));
-        if (letters === "") continue;
+    for (const letters of typed) {
         if (words.length > 0 && (letters.length === 1 || previous.length === 1)) {
             words[words.length - 1] += letters;
         } else {
@@ -172,30 +187,43 @@ function wordsOf(text: string, ambiguousAs: "i" | "l"): { words: string[], parts
         previous = letters;
     }
 
-    // Each word also split at letter-case changes and punctuation, for whole-word roots
-    const parts = spaced.flatMap(caseSplit).flatMap(part => part.split(/[_\-.,:;~*#/\\=]+/)).map(part => lettersOnly(fold(part, ambiguousAs))).filter(part => part !== "");
-    return { words, parts };
+    // Each word also split at letter-case changes and punctuation, for whole-word
+    // roots, and read once more without the digits at its ends
+    const pieces = spaced.flatMap(caseSplit).flatMap(part => part.split(/[_\-.,:;~*#/\\=]+/));
+    const parts = [...pieces, ...pieces.map(piece => piece.replace(/^[0-9]+|[0-9]+$/g, ""))]
+        .map(part => lettersOnly(fold(part, ambiguousAs)))
+        .filter(part => part !== "");
+    return { typed, words, parts };
 }
 
 /** Whether a name contains a slur, looking through the usual dodges. */
 export function containsSlur(name: string): boolean {
     for (const ambiguousAs of ["i", "l"] as const) {
-        const { words, parts } = wordsOf(name, ambiguousAs);
-        const all = words.join("");
-        if (words.some(word => anywhereRegex.test(word))) return true;
-        if ([...words, ...parts, all].some(word => wordRegex.test(word))) return true;
+        const { typed, words, parts } = wordsOf(name, ambiguousAs);
+        // Anywhere inside a word as typed
+        if (typed.some(word => anywhereRegex.test(word))) return true;
+        // Across spaces, when the match starts at the start of a word: "ab cd"
+        for (let i = 0; i < typed.length - 1; i++) {
+            if (startRegex.test(typed.slice(i).join(""))) return true;
+        }
+        if ([...words, ...parts].some(word => !ordinaryWords.has(word) && wordRegex.test(word))) return true;
     }
     return false;
 }
 
 /**
- * The name to show for what a player typed: without `<`, `>`, `&`, `"`, `'` and
- * control or invisible formatting characters, trimmed, at most the game's name
- * length, and the default name when nothing is left or it contains a slur.
+ * The name to show for what a player typed: without `<`, `>`, `&`, `"`, `'`,
+ * control, formatting and blank-looking characters, with at most two combining
+ * marks per character, trimmed, at most the game's name length, and the default
+ * name when nothing visible is left or it contains a slur.
  */
 export function cleanName(name: string): string {
     const stripped = String(name ?? "")
-        .replace(/[<>&"'\p{Cc}\p{Cf}\u2028\u2029]/gu, "")
+        // Markup, control and format characters, and characters that look blank
+        // without being spaces: fillers, the blank braille cell, variation selectors
+        .replace(/[<>&"'\p{Cc}\p{Cf}\u2028\u2029\u115F\u1160\u3164\uFFA0\u2800]|\p{Variation_Selector}|\u034F/gu, "")
+        // At most two combining marks on one character
+        .replace(/(\p{M}{2})\p{M}+/gu, "$1")
         .replace(/\s+/g, " ")
         .trim();
 
@@ -207,6 +235,7 @@ export function cleanName(name: string): string {
     }
     cut = cut.trim();
 
-    if (cut === "" || containsSlur(cut)) return GameConstants.player.defaultName;
+    // Nothing visible left: no letter, digit, symbol or punctuation
+    if (!/[\p{L}\p{N}\p{S}\p{P}]/u.test(cut) || containsSlur(cut)) return GameConstants.player.defaultName;
     return cut;
 }

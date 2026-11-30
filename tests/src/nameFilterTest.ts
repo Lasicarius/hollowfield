@@ -73,7 +73,29 @@ const dodges = [
     "ret4rd",
     "beaners",
     "Japs",
-    "w0p"
+    "w0p",
+    // Spaces that split a word into pieces of two or more letters
+    "NI GGER",
+    "nig ger",
+    "N1G GER",
+    "ni gg er",
+    "fa ggot",
+    "s nigger",
+    // Lower-case l for i, q for g
+    "nlgger",
+    "NlGGER",
+    "nlgga",
+    "niqqer",
+    "niqger",
+    // Digits after a word, the usual way to make a name unique
+    "fag123",
+    "spic99",
+    "coon77",
+    "tranny1",
+    "retard7",
+    "beaner42",
+    "kike123",
+    "99spic"
 ];
 const missed = dodges.filter(name => cleanName(name) !== defaultName);
 check(`${dodges.length} dodged spellings become "${defaultName}"`, missed.length === 0, `missed: ${JSON.stringify(missed)}`);
@@ -135,7 +157,22 @@ const ordinary = [
     "NightHawk",
     "Agent47",
     "Wopsy Daisy",
-    "Gookie Monster"
+    "Gookie Monster",
+    "Faggin",
+    "F. Faggin",
+    "Faggio",
+    "Faggiano",
+    "Jaap",
+    "Jaap Stam",
+    "Tran Ny",
+    "Pa Ki",
+    "Go Ok",
+    "Ki Ke",
+    "Co On",
+    "Sp Ic",
+    "Big Ger",
+    "Agent007",
+    "Spic3y Chef"
 ];
 const changed = ordinary.filter(name => cleanName(name) !== name);
 check(`${ordinary.length} ordinary names and words pass unchanged`, ordinary.length >= 40 && changed.length === 0,
@@ -152,7 +189,18 @@ const markup: [string, string][] = [
     ["  spaced   out  ", "spaced out"],
     ["<<<>>>", defaultName],
     ["", defaultName],
-    ["   ", defaultName]
+    ["   ", defaultName],
+    // Characters that look blank but are neither spaces nor format characters
+    ["\u3164", defaultName],
+    ["\u2800\u2800", defaultName],
+    ["\u115F", defaultName],
+    ["\u1160\uFFA0", defaultName],
+    ["\u034F\u034F", defaultName],
+    ["\uFE0F", defaultName],
+    ["A\u3164B\u2800", "AB"],
+    // A pile of combining marks is cut to two per letter
+    [`Z${"\u0301".repeat(15)}`, "Z\u0301\u0301"],
+    [`a${"\u0300".repeat(4)}b`, "a\u0300\u0300b"]
 ];
 for (const [input, expected] of markup) {
     const got = cleanName(input);
