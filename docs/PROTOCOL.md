@@ -8,7 +8,7 @@ Paths are relative to the repository root. "u8", "u16", "u24", "u32" are unsigne
 
 This document describes **`GameConstants.protocolVersion` = 1003** (`common/src/constants.ts`).
 
-This fork numbers its protocol from 1001. Upstream Suroi was at 77 when we forked and counts upward one at a time, so the two ranges cannot meet: an upstream client and one of ours can never look compatible by coincidence. Our versions differ from upstream 77 in the Join packet (see "Join"), in the Update packet's player data (the `zombieKills` field) and in the `Skins`, `Melees`, `Loots` (built from them), `Emotes`, `Obstacles` and `Buildings` lists (see "Changes by version"). Every other packet is byte-for-byte upstream's.
+This fork numbers its protocol from 1001. Upstream Suroi was at 77 when we forked and counts upward one at a time, so the two ranges cannot meet: an upstream client and one of ours can never look compatible by coincidence. Our versions differ from upstream 77 in the Join packet (see "Join"), in the Update packet's player data (the `zombieKills` field), in what the Kill packet's encoder writes (since 1003, see "Changes by version") and in the `Skins`, `Melees`, `Loots` (built from them), `Emotes`, `Obstacles` and `Buildings` lists (see "Changes by version"). Every other packet is byte-for-byte upstream's.
 
 The version number covers everything a peer must agree on to decode a byte: the primitive encodings in `common/src/utils/byteStream.ts` and `suroiByteStream.ts`, the packet layouts in `common/src/packets/`, the object serializers in `common/src/utils/objectsSerializations.ts`, the bullet serializer in `common/src/utils/baseBullet.ts`, and the contents and order of every definition list that is written as an index (see "Definition references").
 
@@ -30,7 +30,7 @@ The version travels as the first two bytes of the Join packet and in the JSON of
 | --- | --- |
 | 1001 | The Join packet starts with the frozen prefix (version, platform, build id) and carries the anonymous player token. `survivor` and `zombie` appended to `Skins`. |
 | 1002 | `zombie_claws` appended to `Melees` (index 26). `Loots` concatenates the item lists with Melees third, so `zombie_claws` is `Loots` index 118 and every `Loots` entry from 118 up (all throwables, healing items, armours, backpacks, scopes, skins and perks) moved up by one. `Loots` has 290 entries. `Emotes` contains one emote per gun, melee and throwable (`common/src/definitions/emotes.ts`), so it gained `zombie_claws` at index 230 and the nine throwable emotes moved up by one (240 entries). Five wrecked vehicles appended at the end of `Obstacles` (indices 491 to 495) and `village_church`, `village_streets` and `village_fields` at the end of `Buildings` (228 to 230). No existing index in those two lists moved. Player data gained the optional `zombieKills` field (see "Player data"). The `zombie` skin gained `noDrop`, `noSwap`, `hideEquipment` and a new `SkinDefinition` field `zombie`. No serializer reads these, so they change behaviour, not layout. |
-| 1003 | The Kill packet encoder no longer writes the `kills` byte for credit state `01` (the credited player is the victim) without an attacker: before, it wrote a byte the decoder never read, and every packet after it in that message was misread (Hazard 1, as it was). The layout the decoder reads did not change, so a decoder written to this document reads both versions' streams; a 1002 server sent the stray byte to it. No definition list changed. |
+| 1003 | The Kill packet encoder no longer writes the `kills` byte for credit state `01` (the credited player is the victim) without an attacker: before, it wrote a byte the decoder never read, and every packet after it in that message was misread (Hazard 1, as it was). The layout the decoder reads did not change, so a decoder written to this document reads both versions' streams; a 1002 server sent the stray byte to it. Only team modes have downed players, and party lobbies now send players into team games, so the case is reachable in normal play. Team ids, one byte on the wire, are now kept from 1 to 255 and reused, with 0 for no team (a zombie); that changes values, not the layout. No definition list changed. |
 
 **What may never change, in any version.** A client that is years out of date must still be told to update, so these are frozen: the wire byte of the Join packet (3), the Join prefix (see "Join"), the meaning of the `DisconnectCode` close codes, and the `protocolVersion` and `clientBuildId` fields of the HTTP API.
 
@@ -93,7 +93,7 @@ The client calls this for its configured API on page load, then once per other r
 
 Query: `protocol` (the client's `protocolVersion`), `build` (its build id), `platform` (a platform tag), and `teamID`, the code of a party lobby whose game the client wants. A client should always send the first three.
 
-Without `teamID` the answer is a game of the server's matchmaking mode (`teamMode`), never a party's game. With `teamID` it is the game that party's leader started, in whatever mode the server runs, for as long as that game takes joins; before the start, after it stops taking joins, or once an unstarted game nobody connected to has been idle for 15 seconds, the answer is `no_game_available` and the leader must start again. Asking for an unknown code counts against the address: after 20 unknown codes in a minute (and, while 600 unknown codes over all addresses have been spent, after one), any request with a `teamID` from that address gets `429 {"success": false, "reason": "rate_limited"}` until the minute is over. A code that exists never counts.
+Without `teamID` the answer is a game of the server's matchmaking mode (`teamMode`), never a party's game. With `teamID` it is the game that party's leader started, in whatever mode the server runs, for as long as that game takes joins; before the start, after it stops taking joins, or once an unstarted game nobody connected to has been idle for 15 seconds, the answer is `no_game_available` and the leader must start again. Asking for an unknown code counts against the address: after 20 unknown codes in a minute (and, while the budget over all addresses, a burst of 600 refilled at 10 a second, is spent, after one), any request with a `teamID` from that address gets `429 {"success": false, "reason": "rate_limited"}` until the minute is over. A code that exists never counts.
 
 Success:
 
@@ -143,13 +143,13 @@ Liveness for a watchdog or an uptime check. 200 while matchmaking can hand out o
 
 ### `GET /api/stats`, `GET /api/stats.json`
 
-The operator's analytics report, as an HTML page or as JSON, behind HTTP Basic authentication with the server's stats password (any user name). The route exists only when the server has a stats password of at least 20 characters; otherwise it answers 404. Query: `days`, a whole number from 1 to 90 (default 14). Answers carry `Cache-Control: no-store`, `X-Robots-Tag: noindex`, a `Content-Security-Policy` of `default-src 'none'` and no CORS header. A wrong password gets 401 with `WWW-Authenticate: Basic`; ten wrong ones a minute from one address, or a hundred an hour over all addresses, get 429 from then on, but a right password is always answered. Only GET and HEAD (405 with `Allow` otherwise). Not meant for clients.
+The operator's analytics report, as an HTML page or as JSON, behind HTTP Basic authentication with the server's stats password (any user name). The route exists only when the server has a stats password of at least 20 characters; otherwise it answers 404. Query: `days`, a whole number from 1 to 90 (default 14). Answers carry `Cache-Control: no-store`, `X-Robots-Tag: noindex`, a `Content-Security-Policy` of `default-src 'none'` and no CORS header. A wrong password gets 401 with `WWW-Authenticate: Basic`; after ten wrong ones in a minute an address gets 429 for every request until the minute is over, and once a hundred wrong ones an hour over all addresses are spent (the budget refills over the hour) further wrong ones get 429; a right password from an address under its own limit is always answered. Only GET and HEAD (405 with `Allow` otherwise). Not meant for clients.
 
 ### `GET /team` (WebSocket)
 
 The party lobby: friends gather in it, and its leader starts a game of the party's own, in which the party plays as one team. Present when the server config has `parties: { teamMode, maxSize }`; `serverInfo.parties` says so. It does not depend on the matchmaking mode, which stays as it is (solo on the shipped server).
 
-Query, all optional: `teamID` (the code of a lobby to join; without it a new lobby is opened), `name`, `skin`, `badge`, `token` (the anonymous player token; a missing or bad one is accepted and the member has no id), `role`, `password` and `nameColor` (as on `/play`). Codes are 6 characters from `a-z0-9`, never two open at once; clients accept 4 to 8 characters in a link.
+Query, all optional: `teamID` (the code of a lobby to join; without it a new lobby is opened), `name`, `skin`, `badge`, `token` (the anonymous player token; a missing or bad one is accepted and the member has no id), `role`, `password` and `nameColor` (as on `/play`), and `rejoin=1`, sent by a page that rejoins its own lobby after a reload: such a join is not counted as an invite joined. Codes are 6 characters from `a-z0-9`, never two open at once; clients accept 4 to 8 characters in a link.
 
 Before the upgrade the request can be refused with a real HTTP status and a plain-text reason. A browser's WebSocket cannot read it; a client can send a plain GET to the same address to read it. Every refusal to an allowed origin carries that origin's CORS headers, so a page served from another allowed origin can read it too.
 
@@ -221,7 +221,7 @@ client                                              servers
   | Input packet, on change or about every 100 ms --> |
 ```
 
-The WebSocket URL may carry these query parameters, all optional: `teamID`, `autoFill`, `role`, `password`, `nameColor`, `lobbyClearing`, `weaponPreset`. The upgrade is refused with HTTP 403 when the `Origin` is not allowed, when the game no longer accepts joins, or, in a team game, when `teamID` is a code the game was not given or whose places are all taken; and with HTTP 429 when an address exceeds the connection or join-attempt limits (IPv4 addresses count whole, IPv6 by their /64). In a solo game `teamID` is ignored.
+The WebSocket URL may carry these query parameters, all optional: `teamID`, `autoFill`, `role`, `password`, `nameColor`, `lobbyClearing`, `weaponPreset`. The upgrade is refused with HTTP 403 when the `Origin` is not allowed or, in a team game, when `teamID` is a code the game was not given or whose places are all taken; with HTTP 429 when an address exceeds the connection or join-attempt limits (IPv4 addresses count whole, IPv6 by their /64; requests without the address header share one count); and, as upstream does it, with status 200 and the body `403 Forbidden` when the game no longer accepts joins or the address is barred by the moderation API. A browser sees each of these only as a socket that never opened. In a solo game `teamID` is ignored.
 
 The server checks versions in `Game.activatePlayer` (`server/src/game.ts`) before anything else, including plugins. If the client is not acceptable the socket is closed with code 4001 or 4002 and nothing else is sent: an outdated client never receives a Map, Joined or Update packet.
 
@@ -269,7 +269,7 @@ There is no session resume. When a socket closes for any reason, `Game.removePla
 
 - On a map whose spawn mode is not `fixed` (every real map, `village` included) a living player is killed immediately. If another player damaged them in the last 12 seconds (`combatLogTimeoutMs`), that player is credited with the kill; otherwise the death is recorded as `Disconnect`. The combat-log window decides only who gets the kill. It is not a grace period.
 - The player object stays in the world as a corpse; its loot drops as for any death.
-- A new connection is a new player in whatever game `getGame` returns.
+- A new connection is a new player in whatever game `getGame` returns. A party member is the one exception in part: a page that reloads asks `getGame?teamID=<code>` again and, while the party's game takes joins, comes back into it as a new player on the party's team, even when the party is full, because a member who left no longer holds a place (`Game.addPlayer`). Its earlier body stays dead.
 
 A phone that loses signal for two seconds, or a tab that iOS suspends, therefore loses the match. To add resume later, without changing the Join prefix: have the server issue a per-match session token in the Joined packet, keep a disconnected player's object alive (invulnerable or not is a design choice) for a short window instead of killing it, and accept a Join that carries the token by re-attaching the new socket to the existing object and sending full state. The anonymous player token already identifies the installation, so the server can also refuse a second live session for one identity. This needs one protocol bump.
 
@@ -434,7 +434,7 @@ Server to client. `common/src/packets/joinedPacket.ts`. Queued by `Game.activate
 | Field | Encoding | Bytes | Cond. | Meaning |
 | --- | --- | --- | --- | --- |
 | teamMode | u8 | 1 | | `TeamMode`: 1 solo, 2 duo, 4 squad |
-| teamID | u8 | 1 | teamMode != Solo | |
+| teamID | u8 | 1 | teamMode != Solo | the player's team, 1 to 255 |
 | emote presence | boolean group | 1 | | bit i set when emote slot i (0 to 7) is filled |
 | emotes | `Emotes` index each | 1 per set bit | | slots in order 0 to 7, empty slots skipped |
 
@@ -476,7 +476,7 @@ Server to client. `common/src/packets/killPacket.ts`. Built in `Player.die` and 
 | weaponUsed | index | 1 or 2 | by damageSource | Gun: `Guns` (1), Melee: `Melees` (1), Throwable: `Throwables` (1), Explosion: `Explosions` (1), Obstacle: `Obstacles` (2); Gas, BleedOut, FinallyKilled, Disconnect: nothing |
 | killstreak | u8 | 1 | weapon definition has `killstreak: true` | killer's streak with that weapon |
 
-Zombies (server-controlled players that are not participants, see `docs/ARCHITECTURE.md`) change two things, both in `Player.die`. A zombie's death sends no Kill packet at all. A player killed by a zombie gets a Kill packet with the zombie as `attackerId`, `kills` 0 and no `creditedId`, and the weapon `zombie_claws` (Melee). Bots are ordinary players here.
+Zombies (server-controlled players that are not participants, see `docs/ARCHITECTURE.md`) change two things, both in `Player.die`. A zombie's death sends no Kill packet at all. A player killed by a zombie gets a Kill packet with the zombie as `attackerId`, `kills` 0 and no `creditedId`, and the weapon `zombie_claws` (Melee); in team modes, a downed player finished by a zombie is credited to whoever downed them (`creditedId` and their `kills`), and a zombie is never recorded as the one who downed a player. Bots are ordinary players here.
 
 The comment diagram in `KillPacket.serialize` (`a c c d k s s s s s r r r r r r`) does not match the bit positions the code uses; the table above follows the code.
 
@@ -661,7 +661,7 @@ Full:
 | --- | --- | --- | --- | --- |
 | layer | i8 | 1 | | |
 | flags | boolean group, 16 bits | 2 | | bit 0 dead, 1 downed, 2 beingRevived, 3 invulnerable, 4 has reloadMod, 5 halloweenThrowableSkin, 6 has helmet, 7 has vest, 8 has disguise, 9 infected, 10 has back-equipped melee, 11 hasBubble, 12 activeOverdrive, 13 hasMagneticField, 14 isCycling, 15 emitLowHealthParticles |
-| teamID | u8 | 1 | | |
+| teamID | u8 | 1 | | 1 to 255 in team modes; 0 means no team (a zombie, and every player in solo). The lowest free id is given to a new team, so the ids of teams that are gone are reused within a game (`Game.nextTeamID`). |
 | activeItem | `Loots` index | 2 | | held weapon |
 | sizeMod | float [0, 4], 1 byte | 1 | | step 0.0157 |
 | reloadMod | float [0, 4], 1 byte | 1 | bit 4 | |
@@ -894,7 +894,7 @@ The game server ends a connection by closing the WebSocket with one of these cod
 | 4004 | `Rejected` | A server plugin refused the join. | Shows the reason. |
 | 4010 | `GameEnded` | The match finished; sent to everyone still connected one second after the winner is decided. | Normal end of match. |
 | 4011 | `GameKilled` | The server shut the match down (map switch, restart). | Shows the reason; back to the menu. |
-| 4020 | `TooMuchTraffic` | The socket sent more than the limits allow: a frame too large, a text frame, too many frames a second, or frames the server keeps failing to read. | Shows the reason; back to the menu. |
+| 4020 | `TooMuchTraffic` | The socket sent more than the limits allow: a frame over 1,024 bytes (`maxFrameBytes`), a text frame, more than 4 packets in one frame (`maxPacketsPerFrame`), or more frames than a budget that refills at 80 a second (`framesPerSecond`) up to 4,800 (`frameBurst`, a 120-second stall at 40 inputs a second); or a frame the server cannot decode. Limits in `server/src/gameManager.ts` and `Game.onMessage`. A frame over 16 KiB is closed by the WebSocket layer itself, without this code. | Shows the reason; back to the menu. It is not an update code. |
 | 1000 with no reason, or 1006 | | The transport closed: the network dropped, the tab was suspended, or the server process died. | "Connection lost". |
 
 There is no in-band disconnect packet: `PacketType.Disconnect` is never serialized.
