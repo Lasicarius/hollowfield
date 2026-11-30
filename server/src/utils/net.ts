@@ -14,6 +14,7 @@ import { type VersionInfo } from "@common/handshake";
 import { createHmac, randomBytes, timingSafeEqual } from "node:crypto";
 import { existsSync, readFileSync, statSync, writeFileSync } from "node:fs";
 import { Config } from "./config";
+import { isRegionFlag, parseRegions, type RegionEntry } from "./regionList";
 
 function env(name: string): string | undefined {
     const value = process.env[name]?.trim();
@@ -46,28 +47,51 @@ export function gameAddressFor(gameID: number): string {
 
 // --- Regions ----------------------------------------------------------------
 
-export interface RegionEntry {
-    readonly id: string
-    readonly name: string
-    readonly flag?: string
-    /** Base URL of that region's main server. */
-    readonly apiUrl: string
-}
+export type { RegionEntry };
+
+/**
+ * Problems with the region settings from the environment, one line each, for
+ * the start-up log. A value with a problem is ignored as a whole.
+ */
+export const RegionProblems: string[] = [];
+
+const regionFlag = ((): string | undefined => {
+    const raw = env("REGION_FLAG");
+    if (raw === undefined) return Config.region?.flag;
+    if (isRegionFlag(raw)) return raw;
+    RegionProblems.push("REGION_FLAG must be 1 to 16 characters without markup; using the config file's flag, if any");
+    return Config.region?.flag;
+})();
 
 /** The region this server belongs to. */
 export const region: RegionEntry = {
     id: env("REGION_ID") ?? Config.region?.id ?? "local",
     name: env("REGION_NAME") ?? Config.region?.name ?? "Local server",
-    flag: Config.region?.flag,
+    flag: regionFlag,
     apiUrl: publicUrl
 };
 
-/** Every region a client may choose, this one first. Served by /api/serverInfo. */
+/**
+ * The other regions: `REGIONS` when it is set and valid, else `regions` in the
+ * config file. An invalid `REGIONS` is ignored with one warning.
+ */
+const otherRegions = ((): readonly RegionEntry[] => {
+    const raw = env("REGIONS");
+    if (raw !== undefined) {
+        const parsed = parseRegions(raw);
+        if ("value" in parsed) return parsed.value;
+        RegionProblems.push(`REGIONS ignored: ${parsed.problem}; using the config file's list, if any`);
+    }
+    return (Config.regions ?? []).map(r => ({ ...r, apiUrl: r.apiUrl.replace(/\/+$/, "") }));
+})();
+
+/**
+ * Every region a client may choose, this one always first (an entry with this
+ * server's id or address is left out of the rest). Served by /api/serverInfo.
+ */
 export const regions: readonly RegionEntry[] = [
     region,
-    ...(Config.regions ?? [])
-        .filter(r => r.id !== region.id)
-        .map(r => ({ ...r, apiUrl: r.apiUrl.replace(/\/+$/, "") }))
+    ...otherRegions.filter(r => r.id !== region.id && r.apiUrl !== region.apiUrl)
 ];
 
 // --- Origin allow-list ------------------------------------------------------
@@ -110,6 +134,15 @@ export function corsHeadersFor(origin: string | null): Record<string, string> {
         headers.Vary = "Origin";
     }
     return headers;
+}
+
+/**
+ * `Timing-Allow-Origin` for a request that passed {@link isOriginAllowed}: the
+ * request's own origin (or `*` when every origin is allowed), so a page from
+ * an allowed origin can read the request's detailed timing.
+ */
+export function timingAllowOrigin(origin: string | null): string {
+    return allowAnyOrigin || origin === null ? "*" : origin;
 }
 
 export const allowedOriginsSummary = allowAnyOrigin ? "any origin" : (originPatterns ?? []).join(", ");
@@ -181,11 +214,17 @@ export function versionInfo(): VersionInfo {
     It identifies an installation, not a person: there is no account behind it.
 */
 
-const secretFile = "identity.secret";
+/** Where the secret is kept when none is configured (the container points this at its volume). */
+const secretFile = env("IDENTITY_SECRET_FILE") ?? "identity.secret";
 
-function loadIdentitySecret(): Buffer {
+/**
+ * Where the identity secret came from: `configured` (IDENTITY_SECRET or the
+ * config file, the way several servers share one) or `file` (this server's
+ * own, generated on its first start).
+ */
+function loadIdentitySecret(): { readonly secret: Buffer, readonly source: "configured" | "file" } {
     const configured = env("IDENTITY_SECRET") ?? Config.identitySecret;
-    if (configured) return Buffer.from(configured, "utf8");
+    if (configured) return { secret: Buffer.from(configured, "utf8"), source: "configured" };
 
     if (!existsSync(secretFile)) {
         // First run with nothing configured: create a secret and keep it, so
@@ -193,10 +232,33 @@ function loadIdentitySecret(): Buffer {
         // IDENTITY_SECRET to the same value everywhere instead.
         writeFileSync(secretFile, randomBytes(32).toString("hex"), { mode: 0o600 });
     }
-    return Buffer.from(readFileSync(secretFile, "utf8").trim(), "utf8");
+    return { secret: Buffer.from(readFileSync(secretFile, "utf8").trim(), "utf8"), source: "file" };
 }
 
-const identitySecret = loadIdentitySecret();
+const { secret: identitySecret, source: identitySecretSource } = loadIdentitySecret();
+export { identitySecretSource };
+
+/**
+ * A short fingerprint of the identity secret (8 hexadecimal digits of an HMAC
+ * of a fixed text), never the secret itself. Two servers that show the same
+ * fingerprint accept each other's player tokens.
+ */
+export const identityFingerprint = createHmac("sha256", identitySecret)
+    .update("identity secret fingerprint")
+    .digest("hex")
+    .slice(0, 8);
+
+/**
+ * The warning for a server that lists other regions but signs player tokens
+ * with a secret of its own, or undefined when there is nothing to warn about.
+ */
+export function identityWarning(): string | undefined {
+    if (regions.length < 2 || identitySecretSource === "configured") return undefined;
+    return `${regions.length - 1} other region(s) are listed but IDENTITY_SECRET is not set: this server signs `
+        + "player tokens with a secret of its own, so a player who comes from another region is an anonymous "
+        + "stranger here (no player id in the match log or the analytics) and gets a new id when this region "
+        + "issues one. Set the same IDENTITY_SECRET on every region.";
+}
 
 function sign(payload: string): string {
     return createHmac("sha256", identitySecret).update(payload).digest().subarray(0, 16).toString("base64url");

@@ -146,8 +146,40 @@ export interface VersionInfo {
 export type VersionVerdict = "ok" | "protocol" | "build";
 
 /**
+ * When a build id names its time: deployments name a build `<commit>-<unix
+ * seconds>`, for example `1a2b3c4d-1796048923` (a hexadecimal commit of 7 to 40
+ * characters, then ten decimal digits). Undefined for any other id, such as
+ * `dev`, a hand-picked name or the base-36 stamp of a local build.
+ */
+export function buildTime(buildId: string): number | undefined {
+    const match = /^[0-9a-f]{7,40}-([0-9]{10})$/.exec(buildId);
+    return match === null ? undefined : Number(match[1]);
+}
+
+/**
+ * Whether a client build is older than the build a server expects.
+ *
+ * Builds that both carry a time (see {@link buildTime}) are ordered by it: only
+ * an older client is out of date, so a client that is newer than the server it
+ * talks to (a region not yet updated, a server being replaced) can still play.
+ * Equal times with different ids, and ids without a time, fall back to
+ * equality: any other id is out of date.
+ */
+export function isOlderBuild(clientBuildId: string, serverBuildId: string): boolean {
+    if (clientBuildId === serverBuildId) return false;
+    const clientTime = buildTime(clientBuildId);
+    const serverTime = buildTime(serverBuildId);
+    if (clientTime === undefined || serverTime === undefined || clientTime === serverTime) return true;
+    return clientTime < serverTime;
+}
+
+/**
  * The one rule both sides use to decide whether a client may play.
  * `protocol` and `build` both mean the client has to update.
+ *
+ * The protocol must match exactly. The build is checked only when the server
+ * enforces one, and then only an older client build is refused (see
+ * {@link isOlderBuild}).
  */
 export function checkVersion(
     client: { readonly protocolVersion: number, readonly buildId: string },
@@ -157,7 +189,7 @@ export function checkVersion(
     if (
         server.enforceClientBuild
         && server.clientBuildId !== undefined
-        && client.buildId !== server.clientBuildId
+        && isOlderBuild(client.buildId, server.clientBuildId)
     ) return "build";
     return "ok";
 }

@@ -59,6 +59,11 @@ interface MatchResult {
     readonly cause?: string
     /** The killer's anonymous id, when another identified real player got the kill */
     readonly killerId?: string
+    /**
+     * Median round-trip time of the player's connection in whole milliseconds,
+     * from WebSocket pings every 5 s; null before the first answer
+     */
+    readonly rttMs: number | null
 }
 
 type MatchEnd = Extract<AnalyticsEvent, { kind: "match_end" }>;
@@ -256,14 +261,16 @@ export default class MatchLogPlugin extends GamePlugin {
             damageTaken: Math.round(player.damageTaken),
             timeAlive: Math.round((game.now - player.joinTime) / 100) / 10,
             cause,
-            killerId
+            killerId,
+            rttMs: player.socket.data?.link?.medianMs() ?? null
         };
 
         game.log(
             `Result: "${result.name}" ${outcome}`,
             rank === null ? "" : `rank ${rank}`,
             `kills ${result.kills}, zombies ${result.zombieKills}, ${result.timeAlive}s`,
-            `[${result.platform}, id ${result.playerId ?? "none"}, match ${game.matchId}${party ? ", party" : ""}]`
+            `[${result.platform}, id ${result.playerId ?? "none"}, match ${game.matchId}${party ? ", party" : ""},`,
+            `rtt ${result.rttMs === null ? "-" : `${result.rttMs} ms`}]`
         );
 
         if (matchLogPath !== undefined) datedLogFor(matchLogPath).append(result, game.now);

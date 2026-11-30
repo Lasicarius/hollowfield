@@ -579,6 +579,16 @@ if (Cluster.isPrimary && require.main === module) {
                 recordEvent(event);
                 return { success: true };
             }),
+            // For a client measuring how far away this region is: no work, no
+            // body, no log line, never cached. Timing-Allow-Origin lets a page
+            // from an allowed origin read the detailed timing of the request.
+            "/api/ping": api(req => new Response(null, {
+                status: 204,
+                headers: {
+                    "Cache-Control": "no-store",
+                    "Timing-Allow-Origin": Net.timingAllowOrigin(req.headers.get("origin"))
+                }
+            })),
             // Liveness for the container's watchdog and an outside uptime check:
             // 200 while matchmaking can hand out or create a game, 503 when it
             // cannot. Counts only, never player data; any origin, never cached.
@@ -591,6 +601,8 @@ if (Cluster.isPrimary && require.main === module) {
                         reason,
                         build: Net.versionInfo().clientBuildId ?? null,
                         protocol: GameConstants.protocolVersion,
+                        region: Net.region.id,
+                        identity: Net.identityFingerprint,
                         uptime: Math.round((Date.now() - startedAt) / 1000),
                         games,
                         unhandledRejections
@@ -762,6 +774,13 @@ if (Cluster.isPrimary && require.main === module) {
     serverLog(`Listening on ${Config.hostname}:${Config.port}`);
     serverLog(`Public URL: ${Net.publicUrl} | region: ${Net.region.id} | games at: ${Net.gameAddressFor(0)}`);
     serverLog(`Allowed origins: ${Net.allowedOriginsSummary}`);
+    serverLog(`Regions: ${Net.regions.map(r => `${r.id} ${r.apiUrl}`).join(", ")}`);
+    for (const problem of Net.RegionProblems) serverWarn(problem);
+    serverLog(`Identity secret: fingerprint ${Net.identityFingerprint} (${Net.identitySecretSource === "configured" ? "IDENTITY_SECRET" : "this server's own file"})`);
+    {
+        const warning = Net.identityWarning();
+        if (warning !== undefined) serverWarn(warning);
+    }
     {
         const { clientBuildId, enforceClientBuild } = Net.versionInfo();
         serverLog(

@@ -58,6 +58,7 @@ import { Obstacle } from "./obstacle";
 import { Projectile } from "./projectile";
 import { type SyncedParticle } from "./syncedParticle";
 import type { DebugPacket } from "@common/packets/debugPacket";
+import { type LinkStats } from "../utils/linkStats";
 
 export interface PlayerSocketData {
     player?: Player
@@ -70,6 +71,8 @@ export interface PlayerSocketData {
     readonly nameColor?: number
     readonly lobbyClearing: boolean
     readonly weaponPreset: string
+    /** Round-trip time and send counts of this connection (game sockets only) */
+    link?: LinkStats
 }
 
 export class Player extends BaseGameObject.derive(ObjectCategory.Player) {
@@ -2688,8 +2691,12 @@ export class Player extends BaseGameObject.derive(ObjectCategory.Player) {
     }
 
     sendData(buffer: ArrayBuffer): void {
+        const socket = this.socket;
+        if (socket === undefined) return;
         try {
-            this.socket?.send(buffer);
+            const result = socket.send(buffer);
+            socket.data.link?.noteSend(result);
+            this.game.noteSend(result);
         } catch (e) {
             console.warn("Error sending packet. Details:", e);
         }

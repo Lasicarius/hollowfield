@@ -483,6 +483,29 @@ export class Game implements GameData {
     /** Tick-line windows in a row with no real player and no tick over budget */
     private _quietWindows = 0;
 
+    /**
+     * Sends to players' sockets that were queued because the client reads slower
+     * than it is sent (backpressure) or dropped: since the last tick line, and
+     * over the whole match.
+     */
+    private readonly _sends = { queued: 0, dropped: 0, matchQueued: 0, matchDropped: 0 };
+
+    /** Counts the result of one socket send (see LinkStats.noteSend in utils/linkStats.ts). */
+    noteSend(result: number): void {
+        if (result === -1) {
+            this._sends.queued++;
+            this._sends.matchQueued++;
+        } else if (result === 0) {
+            this._sends.dropped++;
+            this._sends.matchDropped++;
+        }
+    }
+
+    /** The match's send counts for the log line written when it ends */
+    private _endedLine(): string {
+        return `Ended (sends over the match: ${this._sends.matchQueued} queued, ${this._sends.matchDropped} dropped)`;
+    }
+
     private readonly _idAllocator = new IDAllocator(16);
 
     /**
@@ -808,7 +831,7 @@ export class Game implements GameData {
                 this.setGameData({ allowJoin: false, over: true });
                 // Nobody is left to tell; bots and zombies stop with the game
                 this._stopped = true;
-                this.log("Ended");
+                this.log(this._endedLine());
             }
         }
 
@@ -856,7 +879,7 @@ export class Game implements GameData {
                     player.disconnect("Game ended", DisconnectCode.GameEnded);
                 }
                 this._stopped = true;
-                this.log("Ended");
+                this.log(this._endedLine());
             }, 1000);
         }
 
@@ -893,7 +916,9 @@ export class Game implements GameData {
                     + ` | ai ${aiAverage.toFixed(2)} max ${aiWorst.toFixed(2)}`
                     + ` | over ${this.idealDt} ms budget: ${overBudget}/${this._tickTimes.length}`
                     + ` | Load: ${(((mspt + aiAverage) / this.idealDt) * 100).toFixed(1)}% | players: ${this.connectedPlayers.size}`
+                    + ` | sends queued ${this._sends.queued} dropped ${this._sends.dropped}`
                 );
+                this._sends.queued = this._sends.dropped = 0;
             }
             this._tickTimes.length = 0;
             this._pluginTimes.length = 0;

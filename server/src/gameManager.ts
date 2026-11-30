@@ -9,6 +9,7 @@ import { PlayerSocketData } from "./objects/player";
 import { resetTeams } from "./server";
 import { Config, Supervision } from "./utils/config";
 import { modeFromMap } from "./utils/misc";
+import { LinkStats, linkPingIntervalMs } from "./utils/linkStats";
 import { isOriginAllowed } from "./utils/net";
 import { getIP, getPunishment, isWorkerEvent, parseRole, RateLimiter, serverError, serverLog, serverWarn, StaticOrSwitched, Switcher } from "./utils/serverHelpers";
 
@@ -925,6 +926,14 @@ if (!Cluster.isPrimary) {
         ? new RateLimiter(maxJoinAttempts.count, maxJoinAttempts.duration)
         : undefined;
 
+    // Every game socket is pinged with a WebSocket control frame every few
+    // seconds; the pongs give each player's round-trip time (see LinkStats).
+    // Control frames are not part of the game's byte stream.
+    const openSockets = new Set<Bun.ServerWebSocket<GameSocketData>>();
+    setInterval(() => {
+        for (const socket of openSockets) socket.data.link?.ping(socket);
+    }, linkPingIntervalMs);
+
     Bun.serve({
         hostname: Config.hostname,
         port: Config.port + id + 1,
@@ -1013,6 +1022,8 @@ if (!Cluster.isPrimary) {
 
             open(socket: Bun.ServerWebSocket<GameSocketData>) {
                 const data = socket.data;
+                data.link = new LinkStats();
+                openSockets.add(socket);
                 data.player = game.addPlayer(socket);
                 // data.player?.sendGameOverPacket(false); // uncomment to test game over screen
             },
@@ -1055,8 +1066,14 @@ if (!Cluster.isPrimary) {
                 }
             },
 
+            pong(socket, data) {
+                // Typed loosely like Bun's default; the data is a GameSocketData
+                (socket.data as unknown as GameSocketData | undefined)?.link?.pong(data);
+            },
+
             close(socket: Bun.ServerWebSocket<GameSocketData>) {
                 const { player, ip } = socket.data;
+                openSockets.delete(socket);
 
                 const places = placeTaken.get(socket.data);
                 if (places) {
