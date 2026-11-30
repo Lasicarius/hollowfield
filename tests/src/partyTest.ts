@@ -1,0 +1,760 @@
+/*
+    End-to-end test of party lobbies and the games parties are sent to.
+
+    Starts real servers on their own ports with their own config and talks to
+    them the way a client does: the lobby over the /team WebSocket (JSON), the
+    API over HTTP, and games over /play with the real packet serializers.
+
+    It covers: the lobby route and its refusals, lobby codes, the party hooks,
+    the limits on the lobby socket, starting a party into a squad game of its
+    own, and matchmaking by team mode (plain Play only ever gets a solo game, a
+    party only ever a squad game, also while a game of the other mode is being
+    built and after a slot is reused).
+
+    Until squad games have bots, a squad game only starts with two parties, so
+    the match checks here use two parties.
+
+    Run with: cd tests && bun src/partyTest.ts
+    Exits non-zero if any check fails.
+*/
+
+import { execFileSync } from "node:child_process";
+import { mkdtempSync, writeFileSync } from "node:fs";
+import { connect as connectTcp } from "node:net";
+import { tmpdir } from "node:os";
+import { join, resolve as resolvePath } from "node:path";
+import { WebSocket } from "ws";
+import { GameConstants, TeamMode } from "../../common/src/constants";
+import { Skins } from "../../common/src/definitions/items/skins";
+import { DisconnectCode, Platform } from "../../common/src/handshake";
+import { JoinPacket } from "../../common/src/packets/joinPacket";
+import { PacketType, type PacketDataIn, type PacketDataOut } from "../../common/src/packets/packet";
+import { PacketStream } from "../../common/src/packets/packetStream";
+import { CustomTeamMessages } from "../../common/src/typings";
+
+// ---------------------------------------------------------------- reporting
+
+let passed = 0;
+let failed = 0;
+
+function check(name: string, ok: boolean, detail = ""): void {
+    if (ok) {
+        passed++;
+        console.log(`  ok    ${name}`);
+    } else {
+        failed++;
+        console.log(`  FAIL  ${name}${detail ? `\n        ${detail}` : ""}`);
+    }
+}
+
+const sleep = (ms: number): Promise<void> => new Promise(resolve => setTimeout(resolve, ms));
+
+async function until(condition: () => boolean, timeout = 5000): Promise<boolean> {
+    const end = Date.now() + timeout;
+    while (Date.now() < end) {
+        if (condition()) return true;
+        await sleep(25);
+    }
+    return condition();
+}
+
+// ------------------------------------------------------------------ servers
+
+interface TestServer {
+    readonly apiUrl: string
+    readonly wsUrl: string
+    readonly port: number
+    output(): string
+    /** Process id of the game worker listening for the given game slot */
+    workerPid(gameID: number): number
+    stop(): Promise<void>
+}
+
+const serverDir = resolvePath(__dirname, "../../server");
+const running: TestServer[] = [];
+
+/**
+ * Starts a server on `port` (its games use the ports after it). The party hooks
+ * are set by a preloaded module to print one line per call, which the checks read.
+ */
+async function startServer(name: string, port: number, config: Record<string, unknown>, env: Record<string, string> = {}): Promise<TestServer> {
+    const dir = mkdtempSync(join(tmpdir(), `partytest-${name}-`));
+    const configPath = join(dir, "config.json");
+    writeFileSync(configPath, JSON.stringify({
+        $schema: "config.schema.json",
+        hostname: "127.0.0.1",
+        port,
+        map: "singleGun:ak47",
+        teamMode: "solo",
+        spawn: { mode: "default" },
+        minTeamsToStart: 99,
+        maxPlayersPerGame: 30,
+        maxGames: 3,
+        region: { id: "test", name: "Test region" },
+        clientBuild: { file: join(dir, "no-build.json") },
+        matchLog: false,
+        ...config
+    }));
+
+    const hooks = join(dir, "hooks.ts");
+    writeFileSync(hooks, [
+        `import { PartyHooks } from ${JSON.stringify(join(serverDir, "src/team.ts"))};`,
+        "PartyHooks.created = (playerId, teamCode) => console.log(`PARTYHOOK created ${playerId ?? \"none\"} ${teamCode}`);",
+        "PartyHooks.joined = (playerId, teamCode) => console.log(`PARTYHOOK joined ${playerId ?? \"none\"} ${teamCode}`);",
+        ""
+    ].join("\n"));
+
+    let output = "";
+    const child = Bun.spawn(["bun", "--preload", hooks, "src/server.ts"], {
+        cwd: serverDir,
+        env: { ...process.env, NODE_ENV: "production", SERVER_CONFIG: configPath, IDENTITY_SECRET: "party-test-secret", ...env },
+        stdout: "pipe",
+        stderr: "pipe"
+    });
+
+    const drain = async(stream: ReadableStream<Uint8Array>): Promise<void> => {
+        const decoder = new TextDecoder();
+        for await (const chunk of stream) output += decoder.decode(chunk);
+    };
+    void drain(child.stdout);
+    void drain(child.stderr);
+
+    const apiUrl = `http://127.0.0.1:${port}`;
+    for (let i = 0; i < 150; i++) {
+        try {
+            if ((await fetch(`${apiUrl}/api/serverInfo`)).ok) break;
+        } catch { /* not listening yet */ }
+        await sleep(100);
+        if (i === 149) throw new Error(`Server "${name}" did not start. Output:\n${output}`);
+    }
+    // The first game worker listens a moment after the API does
+    await until(() => output.includes("[Game 0]") && output.includes("Listening"), 10000);
+    await sleep(300);
+
+    const server: TestServer = {
+        apiUrl,
+        wsUrl: `ws://127.0.0.1:${port}`,
+        port,
+        output: () => output,
+        workerPid(gameID) {
+            const pids = execFileSync("lsof", ["-nP", `-iTCP:${port + 1 + gameID}`, "-sTCP:LISTEN", "-t"], { encoding: "utf8" })
+                .trim().split("\n").map(Number).filter(pid => pid > 0 && pid !== child.pid);
+            if (pids.length !== 1) throw new Error(`Expected one worker on game ${gameID}, found ${pids.join(",")}`);
+            return pids[0];
+        },
+        async stop() {
+            child.kill("SIGTERM");
+            await child.exited;
+        }
+    };
+    running.push(server);
+    return server;
+}
+
+// ------------------------------------------------------------------- lobby
+
+interface LobbyMessage { type: number, [key: string]: unknown }
+
+interface LobbyClient {
+    readonly socket: WebSocket
+    readonly messages: LobbyMessage[]
+    readonly opened: Promise<void>
+    readonly closed: Promise<{ code: number, reason: string }>
+    isOpen(): boolean
+    send(message: unknown): void
+    count(type: CustomTeamMessages): number
+    last(type: CustomTeamMessages): LobbyMessage | undefined
+}
+
+function openLobby(server: TestServer, query: Record<string, string> = {}, headers: Record<string, string> = {}): LobbyClient {
+    const params = new URLSearchParams({ name: "member", ...query });
+    const socket = new WebSocket(`${server.wsUrl}/team?${params.toString()}`, { headers });
+    const messages: LobbyMessage[] = [];
+
+    const client: LobbyClient = {
+        socket,
+        messages,
+        opened: new Promise((resolve, reject) => {
+            socket.once("open", () => resolve());
+            socket.once("error", reject);
+        }),
+        closed: new Promise(resolve => {
+            socket.once("close", (code, reason) => resolve({ code, reason: reason.toString() }));
+        }),
+        isOpen: () => socket.readyState === WebSocket.OPEN,
+        send(message) {
+            socket.send(typeof message === "string" ? message : JSON.stringify(message));
+        },
+        count: type => messages.filter(m => m.type === type).length,
+        last: type => messages.filter(m => m.type === type).at(-1)
+    };
+    client.opened.catch(() => { /* a refusal is an expected outcome in some checks */ });
+    socket.on("error", () => { /* reported through `opened` */ });
+    socket.on("message", (data: Buffer) => {
+        try {
+            messages.push(JSON.parse(data.toString()) as LobbyMessage);
+        } catch { /* not ours */ }
+    });
+    return client;
+}
+
+/**
+ * Sends a real WebSocket upgrade request for /team and returns the HTTP status
+ * of the answer (101 when accepted), read from the raw response.
+ */
+function upgradeStatus(server: TestServer, query: Record<string, string> = {}, headers: Record<string, string> = {}): Promise<number> {
+    let done: (status: number) => void = () => { /* replaced below */ };
+    const status = new Promise<number>(resolve => { done = resolve; });
+    {
+        let answered = false;
+        const answer = (code: number): void => {
+            if (answered) return;
+            answered = true;
+            done(code);
+        };
+        const socket = connectTcp(server.port, "127.0.0.1", () => {
+            const lines = [
+                `GET /team?${new URLSearchParams(query).toString()} HTTP/1.1`,
+                `Host: 127.0.0.1:${server.port}`,
+                "Upgrade: websocket",
+                "Connection: Upgrade",
+                "Sec-WebSocket-Key: dGhlIHNhbXBsZSBub25jZQ==",
+                "Sec-WebSocket-Version: 13",
+                ...Object.entries(headers).map(([name, value]) => `${name}: ${value}`)
+            ];
+            socket.write(`${lines.join("\r\n")}\r\n\r\n`);
+        });
+        let text = "";
+        socket.on("data", chunk => {
+            text += chunk.toString();
+            const match = /^HTTP\/1\.1 (\d{3})/.exec(text);
+            if (match) {
+                socket.destroy();
+                answer(Number(match[1]));
+            }
+        });
+        socket.on("error", () => answer(-1));
+        setTimeout(() => {
+            socket.destroy();
+            answer(-1);
+        }, 3000);
+    }
+    return status;
+}
+
+/** Opens a lobby and waits for its Join message; returns the client and the lobby code. */
+async function newLobby(server: TestServer, query: Record<string, string> = {}): Promise<{ leader: LobbyClient, code: string }> {
+    const leader = openLobby(server, query);
+    await leader.opened;
+    await until(() => leader.count(CustomTeamMessages.Join) > 0);
+    return { leader, code: String(leader.last(CustomTeamMessages.Join)?.teamID) };
+}
+
+async function joinLobby(server: TestServer, code: string, query: Record<string, string> = {}): Promise<LobbyClient> {
+    const member = openLobby(server, { ...query, teamID: code });
+    await member.opened;
+    await until(() => member.count(CustomTeamMessages.Join) > 0);
+    return member;
+}
+
+/** The leader presses Start; resolves with "started", "nogame" or "silent". */
+async function startParty(leader: LobbyClient, timeout = 15000): Promise<"started" | "nogame" | "silent"> {
+    const started = leader.count(CustomTeamMessages.Started);
+    const noGame = leader.count(CustomTeamMessages.NoGame);
+    leader.send({ type: CustomTeamMessages.Start });
+    await until(() => leader.count(CustomTeamMessages.Started) > started || leader.count(CustomTeamMessages.NoGame) > noGame, timeout);
+    if (leader.count(CustomTeamMessages.Started) > started) return "started";
+    if (leader.count(CustomTeamMessages.NoGame) > noGame) return "nogame";
+    return "silent";
+}
+
+// -------------------------------------------------------------------- games
+
+interface GameAnswer { success?: boolean, gameID?: number, address?: string, reason?: string }
+
+async function getGame(server: TestServer, teamID?: string): Promise<GameAnswer> {
+    const query = new URLSearchParams({ protocol: String(GameConstants.protocolVersion), build: "partytest", platform: "web-desktop" });
+    if (teamID !== undefined) query.set("teamID", teamID);
+    return await (await fetch(`${server.apiUrl}/api/getGame?${query.toString()}`)).json() as GameAnswer;
+}
+
+const skin = Skins.fromString(GameConstants.player.defaultSkin);
+
+function joinBytes(name: string): ArrayBuffer {
+    const stream = new PacketStream(new ArrayBuffer(512));
+    stream.serialize(JoinPacket.create({
+        platform: Platform.WebDesktop,
+        buildId: "partytest",
+        isMobile: false,
+        name,
+        skin,
+        emotes: [undefined, undefined, undefined, undefined, undefined, undefined, undefined, undefined]
+    }) as PacketDataIn);
+    return stream.getBuffer();
+}
+
+interface Player {
+    readonly socket: WebSocket
+    readonly opened: Promise<void>
+    readonly closed: Promise<{ code: number, reason: string }>
+    joined?: { teamMode: number, teamID?: number }
+    gameOver?: { rank: number }
+    leave(): void
+}
+
+/** Joins a game the way a client does: /play on the game's address, then a join packet. */
+function play(address: string, name: string, teamID?: string): Player {
+    const socket = new WebSocket(`${address}/play${teamID === undefined ? "" : `?teamID=${encodeURIComponent(teamID)}`}`);
+    socket.binaryType = "arraybuffer";
+    const player: Player = {
+        socket,
+        opened: new Promise((resolve, reject) => {
+            socket.once("open", () => resolve());
+            socket.once("error", reject);
+        }),
+        closed: new Promise(resolve => {
+            socket.once("close", (code, reason) => resolve({ code, reason: reason.toString() }));
+        }),
+        leave: () => socket.close()
+    };
+    player.opened.catch(() => { /* checked where it matters */ });
+    socket.on("error", () => { /* reported through `opened` */ });
+    socket.on("open", () => socket.send(joinBytes(name)));
+    socket.on("message", (data: ArrayBuffer) => {
+        const stream = new PacketStream(data);
+        while (true) {
+            let packet: PacketDataOut | undefined;
+            try {
+                packet = stream.deserialize();
+            } catch {
+                break;
+            }
+            if (packet === undefined) break;
+            if (packet.type === PacketType.Joined) {
+                const joined = packet as unknown as { teamMode: number, teamID?: number };
+                player.joined = { teamMode: joined.teamMode, teamID: joined.teamID };
+            } else if (packet.type === PacketType.GameOver) {
+                player.gameOver = { rank: (packet as unknown as { rank: number }).rank };
+            }
+        }
+    });
+    return player;
+}
+
+/** Joins a player and waits for its Joined packet; resolves with the team mode it reports. */
+async function joinedMode(address: string, name: string, teamID?: string): Promise<{ player: Player, teamMode?: number, teamID?: number }> {
+    const player = play(address, name, teamID);
+    await until(() => player.joined !== undefined, 8000);
+    return { player, teamMode: player.joined?.teamMode, teamID: player.joined?.teamID };
+}
+
+const hookLines = (server: TestServer, kind: "created" | "joined"): string[] =>
+    server.output().split("\n").filter(line => line.startsWith(`PARTYHOOK ${kind} `));
+
+// -------------------------------------------------------------------- tests
+
+async function partiesOff(): Promise<void> {
+    console.log("Party lobbies off");
+    const server = await startServer("off", 18420, { maxGames: 1 });
+    try {
+        const info = await (await fetch(`${server.apiUrl}/api/serverInfo`)).json() as Record<string, unknown>;
+        check("serverInfo has no parties field", !("parties" in info), JSON.stringify(info));
+
+        const plain = await fetch(`${server.apiUrl}/team`);
+        check("GET /team is refused with HTTP 404", plain.status === 404, `status ${plain.status}`);
+
+        const lobby = openLobby(server);
+        let refused = false;
+        try {
+            await lobby.opened;
+        } catch {
+            refused = true;
+        }
+        const status = await upgradeStatus(server);
+        check("a lobby socket is refused at the upgrade with a real status (HTTP 404)", refused && status === 404, `status ${status}`);
+    } finally {
+        await server.stop();
+    }
+}
+
+async function lobbies(): Promise<void> {
+    console.log("\nLobbies, codes, hooks and limits");
+    const allowed = "https://play.example.test";
+    const server = await startServer("lobbies", 18428, {
+        parties: { teamMode: "squad", maxSize: 4 },
+        maxGames: 3
+    }, { ALLOWED_ORIGINS: allowed });
+    try {
+        const info = await (await fetch(`${server.apiUrl}/api/serverInfo`)).json() as Record<string, unknown>;
+        check("serverInfo reports parties with their size and keeps solo as the mode",
+            JSON.stringify(info.parties) === JSON.stringify({ maxSize: 4 }) && info.teamMode === TeamMode.Solo, JSON.stringify(info));
+
+        const token = (await (await fetch(`${server.apiUrl}/api/identity`, { method: "POST" })).json() as { playerToken: string }).playerToken;
+        const playerId = token.split(".")[1];
+
+        // Lobby and its members
+        const { leader, code } = await newLobby(server, { name: "leader<b>x</b>" });
+        check("a new lobby gets a 6-character code from a-z0-9", /^[a-z0-9]{6}$/.test(code), code);
+        const join = leader.last(CustomTeamMessages.Join);
+        check("the leader is told it leads and that force start is on", join?.isLeader === true && join.forceStart === true, JSON.stringify(join));
+
+        const withToken = await joinLobby(server, code, { token, name: "friend" });
+        const noToken = await joinLobby(server, code, { name: "guest" });
+        const badToken = await joinLobby(server, code, { token: `v1.${"A".repeat(22)}.${"B".repeat(22)}`, name: "forger" });
+        await until(() => (leader.last(CustomTeamMessages.Update)?.players as unknown[] | undefined)?.length === 4);
+        const players = (leader.last(CustomTeamMessages.Update)?.players ?? []) as Array<{ name: string }>;
+        check("members who join by code are seen by everyone (Update with four players)", players.length === 4, JSON.stringify(players));
+        check("member names are cleaned the way the game cleans them", players[0]?.name === "leaderx", JSON.stringify(players.map(p => p.name)));
+
+        const fifth = openLobby(server, { teamID: code });
+        let fifthRefused = false;
+        try {
+            await fifth.opened;
+        } catch {
+            fifthRefused = true;
+        }
+        const fifthStatus = await upgradeStatus(server, { teamID: code });
+        check("a fifth member is refused (HTTP 409)", fifthRefused && fifthStatus === 409, `status ${fifthStatus}`);
+        check("an unknown code is refused with HTTP 404", (await fetch(`${server.apiUrl}/team?teamID=zzzzzz`)).status === 404);
+        check("a request that is not a WebSocket upgrade gets HTTP 426", (await fetch(`${server.apiUrl}/team`)).status === 426);
+
+        const evil = openLobby(server, {}, { origin: "https://evil.example" });
+        let evilRefused = false;
+        try {
+            await evil.opened;
+        } catch {
+            evilRefused = true;
+        }
+        const evilStatus = await upgradeStatus(server, {}, { Origin: "https://evil.example" });
+        check("a lobby from a disallowed origin is refused (HTTP 403)", evilRefused && evilStatus === 403, `status ${evilStatus}`);
+        const listed = openLobby(server, {}, { origin: allowed });
+        await listed.opened;
+        check("a lobby from a listed origin is accepted", await until(() => listed.count(CustomTeamMessages.Join) > 0));
+        listed.socket.close();
+
+        // Hooks
+        await until(() => hookLines(server, "joined").length >= 3);
+        check("PartyHooks.joined sees a member who sent a valid token with the player id",
+            hookLines(server, "joined").includes(`PARTYHOOK joined ${playerId} ${code}`), hookLines(server, "joined").join(" | "));
+        check("PartyHooks.joined sees members without a token, or with a bad one, with no id",
+            hookLines(server, "joined").filter(line => line === `PARTYHOOK joined none ${code}`).length === 2, hookLines(server, "joined").join(" | "));
+
+        // Locking
+        leader.send({ type: CustomTeamMessages.Settings, locked: true });
+        await until(() => leader.last(CustomTeamMessages.Settings)?.locked === true);
+        noToken.socket.close();
+        await until(() => (leader.last(CustomTeamMessages.Update)?.players as unknown[] | undefined)?.length === 3);
+        const locked = await fetch(`${server.apiUrl}/team?teamID=${code}`);
+        check("a locked lobby refuses joins (HTTP 403)", locked.status === 403, `status ${locked.status}`);
+        leader.send({ type: CustomTeamMessages.Settings, locked: false });
+        await until(() => leader.last(CustomTeamMessages.Settings)?.locked === false);
+
+        // Nothing in a message is trusted (after a pause, to stay inside the message budget)
+        await sleep(1100);
+        const before = leader.messages.length;
+        for (const junk of ["not json", "null", "[]", "42", JSON.stringify({ type: "4" }), JSON.stringify({ type: CustomTeamMessages.Settings, locked: "yes" }),
+            JSON.stringify({ type: CustomTeamMessages.KickPlayer, playerId: "1" }), JSON.stringify({ type: CustomTeamMessages.KickPlayer, playerId: 1.5 })]) {
+            leader.send(junk);
+        }
+        leader.socket.send(new Uint8Array([1, 2, 3]));
+        await sleep(400);
+        const unlocked = await fetch(`${server.apiUrl}/team?teamID=${code}`);
+        check("malformed lobby messages are ignored (lobby not locked, nobody kicked, nothing sent)",
+            leader.isOpen() && withToken.isOpen() && badToken.isOpen() && unlocked.status === 426 && leader.messages.length === before,
+            `status ${unlocked.status}, messages ${leader.messages.length - before}`);
+        await sleep(1100); // let the message budget refill
+
+        // Codes
+        const many: LobbyClient[] = [];
+        for (let i = 0; i < 200; i++) many.push(openLobby(server, { name: `l${i}` }));
+        await Promise.all(many.map(l => l.opened));
+        await until(() => many.every(l => l.count(CustomTeamMessages.Join) > 0), 10000);
+        const codes = many.map(l => String(l.last(CustomTeamMessages.Join)?.teamID));
+        check("200 lobbies get 200 different 6-character codes",
+            new Set(codes).size === 200 && codes.every(c => /^[a-z0-9]{6}$/.test(c)), `${new Set(codes).size} distinct`);
+        await until(() => hookLines(server, "created").length >= 202, 5000);
+        const created = hookLines(server, "created");
+        check("PartyHooks.created fires once per lobby",
+            codes.every(c => created.filter(line => line.endsWith(` ${c}`)).length === 1)
+            && created.filter(line => line.endsWith(` ${code}`)).length === 1 && created.length === 202,
+            `${created.length} created lines for 202 lobbies`);
+        for (const l of many) l.socket.close();
+        await Promise.all(many.map(l => l.closed));
+
+        // Limits on the lobby socket
+        const big = openLobby(server, { name: "big" });
+        await big.opened;
+        big.send(JSON.stringify({ type: CustomTeamMessages.Start, pad: "x".repeat(2000) }));
+        const bigClose = await Promise.race([big.closed, sleep(3000).then(() => undefined)]);
+        check(`a lobby frame over 1 kB closes that socket (${bigClose?.code})`, bigClose !== undefined, JSON.stringify(bigClose));
+
+        const flood = openLobby(server, { name: "flood" });
+        await flood.opened;
+        for (let i = 0; i < 200; i++) flood.send({ type: 99 });
+        const floodClose = await Promise.race([flood.closed, sleep(3000).then(() => undefined)]);
+        check("a flood of lobby frames closes that socket (1008)", floodClose?.code === 1008, JSON.stringify(floodClose));
+
+        const after = await fetch(`${server.apiUrl}/api/serverInfo`);
+        leader.send({ type: CustomTeamMessages.Settings, autoFill: true });
+        check("afterwards the server answers serverInfo and other lobbies still work",
+            after.ok && await until(() => leader.last(CustomTeamMessages.Settings)?.autoFill === true) && withToken.isOpen());
+
+        // Start and the party's game
+        withToken.socket.close();
+        badToken.socket.close();
+        await until(() => (leader.last(CustomTeamMessages.Update)?.players as unknown[] | undefined)?.length === 1);
+        const second = await joinLobby(server, code, { name: "second" });
+        const plainBefore = await getGame(server);
+        const result = await startParty(leader);
+        check("the leader's Start sends Started to every member",
+            result === "started" && await until(() => second.count(CustomTeamMessages.Started) === 1), `leader: ${result}`);
+        const a = await getGame(server, code);
+        const b = await getGame(server, code);
+        check("getGame with the code gives both members the same game, not the plain Play game",
+            a.success === true && a.gameID === b.gameID && a.address === b.address && a.gameID !== plainBefore.gameID && a.address !== plainBefore.address,
+            `${JSON.stringify(a)} / plain ${JSON.stringify(plainBefore)}`);
+        const m1 = await joinedMode(a.address ?? "", "member1", code);
+        const m2 = await joinedMode(b.address ?? "", "member2", code);
+        check("both members join their game as one team in squad mode (Joined teamMode 4, same teamID)",
+            m1.teamMode === TeamMode.Squad && m2.teamMode === TeamMode.Squad && m1.teamID !== undefined && m1.teamID === m2.teamID,
+            `${JSON.stringify(m1.player.joined)} / ${JSON.stringify(m2.player.joined)}`);
+        const solo = await joinedMode(plainBefore.address ?? "", "plain");
+        check("a plain player still joins a solo game (Joined teamMode 1)", solo.teamMode === TeamMode.Solo, JSON.stringify(solo.player.joined));
+        const soloLines = server.output().split("\n").filter(line => line.includes(`Creating new game with ID ${plainBefore.gameID}`));
+        check("the plain Play game was built in solo mode and never as a team game",
+            soloLines.length > 0 && soloLines.every(line => line.includes("(team mode 1)")), soloLines.join(" | "));
+        await sleep(11000); // longer than the ten seconds a lobby used to remember its game
+        const later = await getGame(server, code);
+        check("the party's game is still given out 11 s later, while it takes joins", later.gameID === a.gameID, JSON.stringify(later));
+        for (const p of [m1.player, m2.player, solo.player]) p.leave();
+
+        // Routing: plain Play interleaved with party starts, each start raced by plain calls
+        const plainIDs = new Set<number>();
+        const partyIDs = new Set<number>();
+        const partyCodes: string[] = [];
+        const extra: LobbyClient[] = [];
+        let plainFailures = 0;
+        for (let i = 0; i < 20; i++) {
+            if (i % 4 === 0) {
+                const party = await newLobby(server, { name: `p${i}` });
+                extra.push(party.leader);
+                // Plain calls race the party start, which may be building a game
+                const [started, ...plains] = await Promise.all([
+                    startParty(party.leader),
+                    getGame(server),
+                    getGame(server)
+                ]);
+                for (const p of plains) {
+                    if (p.success === true && p.gameID !== undefined) plainIDs.add(p.gameID);
+                    else plainFailures++;
+                }
+                if (started === "started") {
+                    const g = await getGame(server, party.code);
+                    if (g.gameID !== undefined) partyIDs.add(g.gameID);
+                    partyCodes.push(party.code);
+                }
+            }
+            const p = await getGame(server);
+            if (p.success === true && p.gameID !== undefined) plainIDs.add(p.gameID);
+            else plainFailures++;
+        }
+        const plainModes: number[] = [];
+        for (const id of plainIDs) {
+            const j = await joinedMode(`ws://127.0.0.1:${server.port + 1 + id}`, "router");
+            plainModes.push(j.teamMode ?? -1);
+            j.player.leave();
+        }
+        const partyModes: number[] = [];
+        for (const partyCode of partyCodes) {
+            const g = await getGame(server, partyCode);
+            const j = await joinedMode(g.address ?? "", "partyrouter", partyCode);
+            partyModes.push(j.teamMode ?? -1);
+            j.player.leave();
+        }
+        check("plain Play (30 calls around 5 party starts) never gets a squad game",
+            plainFailures === 0 && plainModes.length > 0 && plainModes.every(m => m === TeamMode.Solo) && [...plainIDs].every(id => !partyIDs.has(id)),
+            `plain games ${[...plainIDs].join(",")} modes ${plainModes.join(",")}, party games ${[...partyIDs].join(",")}, failures ${plainFailures}`);
+        check("every party start gets a squad game, never a solo one",
+            partyCodes.length === 5 && partyModes.every(m => m === TeamMode.Squad), `${partyCodes.length} started, modes ${partyModes.join(",")}`);
+
+        for (const l of [leader, second, ...extra]) l.socket.close();
+    } finally {
+        await server.stop();
+    }
+}
+
+async function noGame(): Promise<void> {
+    console.log("\nNo game free");
+    // One slot, taken by the solo game the server opens at start
+    const server = await startServer("nogame", 18444, { parties: { teamMode: "squad", maxSize: 4 }, maxGames: 1 });
+    try {
+        const { leader, code } = await newLobby(server, { name: "leader" });
+        const member = await joinLobby(server, code, { name: "member" });
+        const result = await startParty(leader);
+        check("the leader's start yields NoGame to every member",
+            result === "nogame" && await until(() => member.count(CustomTeamMessages.NoGame) === 1)
+            && leader.last(CustomTeamMessages.NoGame)?.reason === "no_game_available",
+            `leader: ${result}, member NoGame: ${member.count(CustomTeamMessages.NoGame)}`);
+        check("nobody is told the game started, and getGame with the code finds none",
+            leader.count(CustomTeamMessages.Started) === 0 && member.count(CustomTeamMessages.Started) === 0
+            && (await getGame(server, code)).reason === "no_game_available");
+        const third = await joinLobby(server, code, { name: "third" });
+        leader.send({ type: CustomTeamMessages.Settings, locked: true });
+        check("the lobby stays usable (open, joinable, settings work, Start answers again)",
+            leader.isOpen() && member.isOpen() && third.count(CustomTeamMessages.Join) === 1
+            && await until(() => third.last(CustomTeamMessages.Settings)?.locked === true)
+            && await startParty(leader) === "nogame");
+        const plain = await getGame(server);
+        check("plain Play still gets the solo game", plain.success === true && plain.gameID === 0, JSON.stringify(plain));
+        for (const l of [leader, member, third]) l.socket.close();
+    } finally {
+        await server.stop();
+    }
+}
+
+async function matchesAndReuse(): Promise<void> {
+    console.log("\nMatches, slot reuse and games being built");
+    // A small map where leaving kills, so a match can be won by the other side;
+    // two players fill a game, so a full game sends the next caller elsewhere
+    const server = await startServer("reuse", 18436, {
+        parties: { teamMode: "squad", maxSize: 4 },
+        map: "lootTest",
+        minTeamsToStart: 2,
+        maxPlayersPerGame: 2,
+        maxGames: 3
+    });
+    const stopped: number[] = [];
+    try {
+        // 1. A solo match is won and its slot is over
+        const g0 = await getGame(server);
+        const p1 = await joinedMode(g0.address ?? "", "solo1");
+        const p2 = await joinedMode(g0.address ?? "", "solo2");
+        check("two plain players join the solo game (Joined teamMode 1)",
+            g0.gameID === 0 && p1.teamMode === TeamMode.Solo && p2.teamMode === TeamMode.Solo, JSON.stringify(g0));
+        await sleep(3000 + 5600); // the countdown, then the five seconds before a win counts
+        p2.player.leave();
+        const p1Closed = await Promise.race([p1.player.closed, sleep(6000).then(() => undefined)]);
+        check("the solo match ends with a winner when the other player leaves",
+            p1.player.gameOver?.rank === 1 && p1Closed?.code === DisconnectCode.GameEnded, `${JSON.stringify(p1.player.gameOver)} ${JSON.stringify(p1Closed)}`);
+        await sleep(300);
+
+        // 2. A squad game is being built in the reused slot (held there) while plain Play arrives
+        const pid0 = server.workerPid(0);
+        process.kill(pid0, "SIGSTOP");
+        stopped.push(pid0);
+        const l1 = await newLobby(server, { name: "partyA" });
+        const l2 = await newLobby(server, { name: "partyB" });
+        const l1Start = startParty(l1.leader, 30000);
+        const l2Start = startParty(l2.leader, 30000);
+        await until(() => server.output().includes("Creating new game with ID 0 (team mode 4)"), 3000);
+        const plains = await Promise.all([getGame(server), getGame(server), getGame(server)]);
+        check("while a squad game is being built, plain Play gets a new solo game and not that one",
+            plains.every(p => p.success === true && p.gameID === 1) && l1.leader.count(CustomTeamMessages.Started) === 0,
+            JSON.stringify(plains));
+        const lone = await joinedMode(plains[0].address ?? "", "lone");
+        check("that game is solo (Joined teamMode 1)", lone.teamMode === TeamMode.Solo, JSON.stringify(lone.player.joined));
+
+        process.kill(pid0, "SIGCONT");
+        stopped.pop();
+        const [r1, r2] = await Promise.all([l1Start, l2Start]);
+        const a = await getGame(server, l1.code);
+        const b = await getGame(server, l2.code);
+        check("both parties then get the reused slot as a squad game",
+            r1 === "started" && r2 === "started" && a.gameID === 0 && b.gameID === 0, `${r1} ${r2} ${JSON.stringify(a)} ${JSON.stringify(b)}`);
+        const ma = await joinedMode(a.address ?? "", "memberA", l1.code);
+        const mb = await joinedMode(b.address ?? "", "memberB", l2.code);
+        check("the reused slot runs squad mode with each party its own team",
+            ma.teamMode === TeamMode.Squad && mb.teamMode === TeamMode.Squad && ma.teamID !== mb.teamID,
+            `${JSON.stringify(ma.player.joined)} / ${JSON.stringify(mb.player.joined)}`);
+
+        // 3. Two parties make two teams, so the squad match starts; one party leaves and the other wins
+        await sleep(3000 + 5600);
+        mb.player.leave();
+        const maClosed = await Promise.race([ma.player.closed, sleep(6000).then(() => undefined)]);
+        check("the party's match ends with the remaining party as winner",
+            ma.player.gameOver?.rank === 1 && maClosed?.code === DisconnectCode.GameEnded, `${JSON.stringify(ma.player.gameOver)} ${JSON.stringify(maClosed)}`);
+        check("after the party's match ends its lobby socket is still open", l1.leader.isOpen());
+        await sleep(300);
+
+        // 4. A solo game is being built in the reused slot (held) while the party starts again
+        const filler = await joinedMode(plains[0].address ?? "", "filler"); // the solo game in slot 1 is now full
+        const pidAgain = server.workerPid(0);
+        process.kill(pidAgain, "SIGSTOP");
+        stopped.push(pidAgain);
+        const heldPlain = getGame(server);
+        await until(() => server.output().split("Creating new game with ID 0 (team mode 1)").length > 2, 3000);
+        const again = await startParty(l1.leader);
+        const c = await getGame(server, l1.code);
+        check("while a solo game is being built, the party's second Start gets a new squad game, not that one",
+            again === "started" && c.success === true && c.gameID === 2, `${again} ${JSON.stringify(c)}`);
+        const mc = await joinedMode(c.address ?? "", "memberA2", l1.code);
+        check("the new game is squad (Joined teamMode 4)", mc.teamMode === TeamMode.Squad, JSON.stringify(mc.player.joined));
+
+        process.kill(pidAgain, "SIGCONT");
+        stopped.pop();
+        const held = await heldPlain;
+        const late = await joinedMode(held.address ?? "", "late");
+        check("the plain caller then gets the reused slot as a solo game",
+            held.gameID === 0 && late.teamMode === TeamMode.Solo, `${JSON.stringify(held)} ${JSON.stringify(late.player.joined)}`);
+
+        for (const p of [lone.player, filler.player, mc.player, late.player, p1.player]) p.leave();
+        for (const l of [l1.leader, l2.leader]) l.socket.close();
+    } finally {
+        for (const pid of stopped) process.kill(pid, "SIGCONT");
+        await server.stop();
+    }
+}
+
+async function lobbyLimit(): Promise<void> {
+    console.log("\nLobbies per address");
+    const server = await startServer("limit", 18452, { parties: { teamMode: "squad", maxSize: 2 }, maxCustomTeams: 3, maxGames: 1 });
+    try {
+        const open = await Promise.all([newLobby(server), newLobby(server), newLobby(server)]);
+        const fourth = await upgradeStatus(server);
+        check("maxCustomTeams 3: a fourth lobby from one address is refused (HTTP 429)", fourth === 429, `status ${fourth}`);
+        const member = await joinLobby(server, open[0].code);
+        check("joining someone else's lobby does not count against the limit", member.count(CustomTeamMessages.Join) === 1);
+        const third = openLobby(server, { teamID: open[0].code });
+        let refused = false;
+        try {
+            await third.opened;
+        } catch {
+            refused = true;
+        }
+        const thirdStatus = await upgradeStatus(server, { teamID: open[0].code });
+        check("maxSize 2: a third member is refused (HTTP 409)", refused && thirdStatus === 409, `status ${thirdStatus}`);
+        open[1].leader.socket.close();
+        await open[1].leader.closed;
+        await sleep(200);
+        check("closing a lobby frees its place", (await fetch(`${server.apiUrl}/team`)).status === 426);
+        for (const l of [...open.map(o => o.leader), member]) l.socket.close();
+    } finally {
+        await server.stop();
+    }
+}
+
+async function main(): Promise<void> {
+    const only = process.argv.slice(2);
+    const runs: [string, () => Promise<void>][] = [
+        ["off", partiesOff],
+        ["lobbies", lobbies],
+        ["nogame", noGame],
+        ["reuse", matchesAndReuse],
+        ["limit", lobbyLimit]
+    ];
+    for (const [name, run] of runs) {
+        if (only.length && !only.includes(name)) continue;
+        await run();
+    }
+
+    console.log(`\n${passed} passed, ${failed} failed`);
+    process.exit(failed === 0 ? 0 : 1);
+}
+
+void main().catch(async(error: unknown) => {
+    console.error(error);
+    for (const server of running) {
+        await server.stop().catch(() => { /* already gone */ });
+    }
+    process.exit(1);
+});
