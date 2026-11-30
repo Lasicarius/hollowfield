@@ -1,4 +1,5 @@
 import { GasState } from "@common/constants";
+import { Numeric } from "@common/utils/math";
 
 export interface GasStage {
     readonly state: GasState
@@ -144,3 +145,59 @@ export const GasStages: GasStage[] = [
 
 // console.log(GasStages.length);
 // console.log(GasStages.reduce((a, b) => a + b.duration, 0));
+
+/**
+ * One row of a compact gas table: wait `wait` seconds, then shrink to `radius` (a fraction of
+ * the map's size) over `shrink` seconds, doing `dps` damage per second to anyone outside from the
+ * start of that shrink until the next one begins.
+ */
+export interface GasTableRow {
+    readonly wait: number
+    readonly shrink: number
+    readonly radius: number
+    readonly dps: number
+}
+
+/** The longest a single stage can last: the update packet carries a stage's duration in one byte. */
+export const MAX_GAS_STAGE_DURATION = 255;
+
+/**
+ * Turns a compact gas table into the engine's stage list (an inactive stage, then a waiting and
+ * an advancing stage per row, then a closed final stage). Durations are rounded to whole seconds
+ * and clamped to 1..255. The last row is the final zone.
+ */
+export function gasStagesFromTable(rows: readonly GasTableRow[], startRadius = gasStageRadii[0]): GasStage[] {
+    const seconds = (n: number): number => Numeric.clamp(Math.round(n), 1, MAX_GAS_STAGE_DURATION);
+    const stages: GasStage[] = [{
+        state: GasState.Inactive,
+        duration: 0,
+        oldRadius: startRadius,
+        newRadius: startRadius,
+        dps: 0
+    }];
+
+    let oldRadius = startRadius;
+    let dps = 0;
+    rows.forEach((row, i) => {
+        const final = i === rows.length - 1;
+        const finalFields = final ? { scaleDamageFactor: 1, finalStage: true } : {};
+        stages.push(
+            { state: GasState.Waiting, duration: seconds(row.wait), oldRadius, newRadius: row.radius, dps, ...finalFields },
+            { state: GasState.Advancing, duration: seconds(row.shrink), oldRadius, newRadius: row.radius, dps: row.dps, ...finalFields }
+        );
+        oldRadius = row.radius;
+        dps = row.dps;
+    });
+
+    stages.push({
+        state: GasState.Waiting,
+        duration: 0,
+        oldRadius,
+        newRadius: oldRadius,
+        dps,
+        scaleDamageFactor: 1,
+        finalStage: true
+    });
+
+    return stages;
+}

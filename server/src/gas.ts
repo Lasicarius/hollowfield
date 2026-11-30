@@ -1,7 +1,7 @@
 import { GameConstants, GasState, MapObjectSpawnMode } from "@common/constants";
 import { CircleHitbox } from "@common/utils/hitbox";
 import { Geometry, Numeric } from "@common/utils/math";
-import { randomPointInsideCircle } from "@common/utils/random";
+import { randomFloat, randomPointInsideCircle } from "@common/utils/random";
 import { Vec, type Vector } from "@common/utils/vector";
 import { Config } from "./utils/config";
 import { GasStage, GasStages } from "./data/gasStages";
@@ -37,11 +37,28 @@ export class Gas {
     readonly game: Game;
     readonly mapSize: number;
 
+    /** The stage list in use: the map's own, or the default one. */
+    readonly stages: readonly GasStage[];
+
+    /**
+     * Where the zone finally closes, when the map asks for it to close somewhere inside a given
+     * area. Every circle is then chosen so that it lies inside the one before it and still
+     * contains this point.
+     */
+    readonly finalPosition?: Vector;
+
     constructor(game: Game) {
         this.game = game;
         this.mapSize = (this.game.map.width + this.game.map.height) / 2;
 
-        const firstStage = GasStages[0];
+        const mapGas = this.game.map.mapDef.gas;
+        this.stages = mapGas?.stages ?? GasStages;
+        if (mapGas?.finalArea) {
+            const { min, max } = mapGas.finalArea;
+            this.finalPosition = Vec(randomFloat(min.x, max.x), randomFloat(min.y, max.y));
+        }
+
+        const firstStage = this.stages[0];
         this.oldRadius = firstStage.oldRadius * this.mapSize;
         this.newRadius = firstStage.newRadius * this.mapSize;
         this.currentRadius = firstStage.oldRadius * this.mapSize;
@@ -80,7 +97,7 @@ export class Gas {
         const gas = Config.gas;
         if (gas?.disabled) return;
 
-        const currentStage = GasStages[this.stage + 1];
+        const currentStage = this.stages[this.stage + 1];
         if (currentStage === undefined) return;
 
         const duration = gas?.forceDuration !== undefined && currentStage.duration !== 0
@@ -133,6 +150,12 @@ export class Gas {
                 if (gas?.forcePosition) {
                     const [x, y] = typeof gas.forcePosition === "boolean" ? [width / 2, height / 2] : gas.forcePosition;
                     this.newPosition = Vec(x, y);
+                } else if (this.finalPosition) {
+                    this.newPosition = this._nestedPosition(
+                        this.finalPosition,
+                        currentStage.oldRadius * this.mapSize,
+                        currentStage.newRadius * this.mapSize
+                    );
                 } else {
                     const { oldRadius, newRadius } = currentStage;
                     const { x, y } = randomPointInsideCircle(
@@ -146,7 +169,10 @@ export class Gas {
                     );
                 }
             } else {
-                this.newPosition = Vec.clone(this.oldPosition);
+                // The last circle closes on the chosen final point, which the previous circle contains
+                this.newPosition = this.finalPosition && !gas?.forcePosition
+                    ? Vec.clone(this.finalPosition)
+                    : Vec.clone(this.oldPosition);
             }
             this.currentPosition = Vec.clone(this.oldPosition);
             this.currentRadius = currentStage.oldRadius * this.mapSize;
@@ -177,11 +203,29 @@ export class Gas {
         }
     }
 
+    /**
+     * A random centre for the next circle (radius `newRadius`) that keeps it inside the current one
+     * (centred on `oldPosition`, radius `oldRadius`) and keeps `final` inside it. Such centres lie
+     * within `oldRadius - newRadius` of the old centre and within `newRadius` of the final point;
+     * the point on the way to `final` is always one of them while `final` is inside the current circle.
+     */
+    private _nestedPosition(final: Vector, oldRadius: number, newRadius: number): Vector {
+        const step = Numeric.max(oldRadius - newRadius, 0);
+        for (let i = 0; i < 50; i++) {
+            const candidate = randomPointInsideCircle(this.oldPosition, step);
+            if (Geometry.distanceSquared(candidate, final) <= newRadius ** 2) return candidate;
+        }
+
+        const distance = Geometry.distance(this.oldPosition, final);
+        if (distance <= step) return Vec.clone(final);
+        return Vec.add(this.oldPosition, Vec.scale(Vec.sub(final, this.oldPosition), step / distance));
+    }
+
     isInGas(position: Vector): boolean {
         return Geometry.distanceSquared(position, this.currentPosition) >= this.currentRadius ** 2;
     }
 
     getDef(): GasStage {
-        return GasStages[this.stage];
+        return this.stages[this.stage];
     }
 }
