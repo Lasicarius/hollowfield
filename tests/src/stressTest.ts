@@ -31,8 +31,12 @@ console.log("start");
       ORIGIN         Origin header to send, for servers with an origin allow-list
 
     A client that matchmaking cannot place (no game available, or the request
-    fails) is counted as refused and the run goes on; the report says how many
-    clients each game got and how many were refused.
+    fails) is counted as refused and the run goes on; so is one whose game
+    socket is refused (for example HTTP 429 from the per-address limits) or
+    closed by the server before it got into the match. A client counts as
+    placed in a game once its socket has opened. The report says how many
+    clients each game got, how many are connected now, and how many were
+    refused, by reason.
 
     The server's tick duration is not visible from here; read it from the game
     server's log with src/tickLog.ts. docs/DEPLOY.md describes a full capacity
@@ -51,9 +55,13 @@ const config = {
     origin: env("ORIGIN")
 };
 
-/** Clients placed per game id, and clients matchmaking refused, by reason */
+/** Clients placed per game id (their socket opened), and clients refused, by reason */
 const placed = new Map<number, number>();
 const refused = new Map<string, number>();
+
+const countRefusal = (reason: string): void => {
+    refused.set(reason, (refused.get(reason) ?? 0) + 1);
+};
 
 /** Bytes and messages across all bots, for the bandwidth report. */
 const traffic = { bytesIn: 0, bytesOut: 0, messagesIn: 0, messagesOut: 0, largestMessage: 0 };
@@ -118,16 +126,43 @@ class Bot {
     /** Touch bots send an analogue direction, as a phone does; the rest send the four direction keys. */
     readonly touch = Math.random() < config.touchShare;
 
+    /** Whether the socket opened, and whether the server has sent anything on it (the client is in the match) */
+    private _opened = false;
+    private _inMatch = false;
+    /** Set once the client was counted as refused, so it is never counted twice */
+    private _refused = false;
+
     constructor(readonly id: number, gameID: number, address: string) {
         this.gameID = gameID;
         this._ws = new WebSocket(`${address}/play`, config.origin ? { origin: config.origin } : undefined);
-        this._ws.addEventListener("error", console.error);
+        this._ws.addEventListener("error", event => {
+            console.error(event);
+            // A refused upgrade (for example 429 from the per-address limits) arrives as an error
+            if (!this._opened && !this._refused) {
+                this._refused = true;
+                countRefusal(`game socket refused (${event.message})`);
+            }
+        });
 
-        this._ws.addEventListener("open", this.join.bind(this));
+        this._ws.addEventListener("open", () => {
+            this._opened = true;
+            placed.set(this.gameID, (placed.get(this.gameID) ?? 0) + 1);
+            this.join();
+        });
 
-        this._ws.addEventListener("close", () => {
+        this._ws.addEventListener("close", event => {
             this._disconnected = true;
             this._connected = false;
+            if (this._refused) return;
+            if (!this._opened) {
+                this._refused = true;
+                countRefusal("game socket closed before it opened");
+            } else if (!this._inMatch) {
+                // Opened, then closed by the server before the client got into the match
+                this._refused = true;
+                placed.set(this.gameID, (placed.get(this.gameID) ?? 1) - 1);
+                countRefusal(`closed by the server before joining (${event.code}${event.reason ? ` ${event.reason}` : ""})`);
+            }
         });
 
         this._ws.binaryType = "arraybuffer";
@@ -135,6 +170,7 @@ class Bot {
         this._emotes = Array.from({ length: 6 }, () => pickRandomInArray(emotes));
 
         this._ws.onmessage = (message: MessageEvent): void => {
+            this._inMatch = true;
             const size = (message.data as ArrayBuffer).byteLength;
             traffic.bytesIn += size;
             traffic.messagesIn++;
@@ -394,28 +430,27 @@ const createBot = async(id: number): Promise<Bot | undefined> => {
 
     if (!gameData.success) {
         const reason = gameData.reason ?? "no reason given";
-        refused.set(reason, (refused.get(reason) ?? 0) + 1);
+        countRefusal(reason);
         if (refused.get(reason) === 1) console.log(`Client ${id} refused by matchmaking: ${reason} (counted from now on, not logged)`);
         return undefined;
     }
 
     try {
-        // The game's address comes from the API, exactly as it does for the real client
-        const bot = new Bot(id, gameData.gameID, gameData.address);
-        placed.set(gameData.gameID, (placed.get(gameData.gameID) ?? 0) + 1);
-        return bot;
+        // The game's address comes from the API, exactly as it does for the real
+        // client. The client counts as placed once its socket opens.
+        return new Bot(id, gameData.gameID, gameData.address);
     } catch (e) {
-        const reason = `could not connect (${e instanceof Error ? e.message : String(e)})`;
-        refused.set(reason, (refused.get(reason) ?? 0) + 1);
+        countRefusal(`could not connect (${e instanceof Error ? e.message : String(e)})`);
         return undefined;
     }
 };
 
-/** One line: clients placed in each game, and refusals by reason */
+/** One line: clients placed in each game, those connected now, and refusals by reason */
 function placementSummary(): string {
     const games = [...placed.entries()].sort(([a], [b]) => a - b).map(([game, n]) => `game ${game}: ${n}`);
     const refusals = [...refused.entries()].map(([reason, n]) => `${reason}: ${n}`);
-    return `clients per game: ${games.join(", ") || "none"} | refused: ${refusals.join(", ") || "none"}`;
+    const connected = bots.filter(bot => bot.connected).length;
+    return `clients per game: ${games.join(", ") || "none"} | connected now: ${connected} | refused: ${refusals.join(", ") || "none"}`;
 }
 
 const startTime = Date.now();
