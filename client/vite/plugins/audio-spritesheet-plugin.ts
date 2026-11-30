@@ -70,6 +70,22 @@ function buildSpritesheet(modeName: ModeName): void {
     console.log(`Built audio spritesheet "${modeName}" in ${Math.round(performance.now() - start)} ms`);
 }
 
+/**
+ * Menu music under a content-hashed name (`audio/atlases/menu_music-<hash>.mp3`), so a
+ * browser keeps it for good instead of asking again on every visit. The page streams it
+ * (see `MenuMusic` in `soundManager.ts`) and finds the names in the boot manifest; the
+ * development server keeps serving the plain files from `public/audio/music/`.
+ */
+export const MENU_MUSIC_PATTERN = /^audio\/atlases\/(menu_music(?:_[a-z0-9]+)?)-[0-9a-f]{8}\.mp3$/;
+
+function buildMenuMusic(): void {
+    for (const filePath of readDirectory("public/audio/music", /\.mp3$/i)) {
+        const name = filePath.slice(filePath.lastIndexOf(path.sep) + 1, -4);
+        const buffer = readFileSync(filePath);
+        files.set(`audio/atlases/${name}-${shortHash(buffer)}.mp3`, buffer);
+    }
+}
+
 function getNoPreloadPaths(): void {
     const noPreloadSounds: string[] = readDirectory("public/audio/game/no-preload", /\.mp3$/i)
         .map(f => f.slice(f.lastIndexOf(path.sep) + 1, -4)); // remove path and extension
@@ -91,6 +107,7 @@ export function audioSpritesheet(): Plugin[] {
                     await buildSpritesheet(modeName);
                 }
                 await getNoPreloadPaths();
+                buildMenuMusic();
             },
             generateBundle() {
                 for (const [fileName, source] of files) {

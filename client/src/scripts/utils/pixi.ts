@@ -1,11 +1,10 @@
 import { type ModeName } from "@common/definitions/modes";
 import { type Hitbox, HitboxType } from "@common/utils/hitbox";
 import { Vec, type Vector } from "@common/utils/vector";
-import { Assets, type ColorSource, Graphics, type Renderer, RendererType, Sprite, Spritesheet, Texture, type WebGLRenderer } from "pixi.js";
+import { Assets, type ColorSource, getResolutionOfUrl, Graphics, type Renderer, RendererType, Sprite, Spritesheet, type SpritesheetData, Texture, type WebGLRenderer } from "pixi.js";
 import type { ImageSpritesheetImporter } from "../../../vite/plugins/image-spritesheet-plugin";
-import { UIManager } from "../managers/uiManager";
+import { Boot, sheetFiles } from "./boot";
 import { PIXI_SCALE } from "./constants";
-import { translate } from "./translations/translations";
 
 export let spritesheetsLoaded = false;
 
@@ -19,6 +18,56 @@ export async function spritesheetLoadPromise(): Promise<void> {
     return new Promise(resolve => spritesheetCallbacks.push(resolve));
 }
 
+const importSheets = async(modeName: ModeName, highResolution: boolean): Promise<readonly SpritesheetData[]> => {
+    const { importSpritesheet } = (
+        highResolution
+            ? await import("virtual:image-spritesheets-importer-high-res")
+            : await import("virtual:image-spritesheets-importer-low-res")
+    ) as ImageSpritesheetImporter;
+    const { spritesheets } = await importSpritesheet(modeName);
+    const data = sheetFiles(Boot.manifest, { mode: modeName, soundSet: "", highRes: highResolution })?.data;
+    if (data !== undefined) Boot.fileArrived(data.f, "map");
+    return spritesheets;
+};
+
+/** The sprite sheet set started early (see `prefetchSpritesheets`). */
+let prefetched: { readonly mode: ModeName, readonly highRes: boolean, readonly images: Promise<readonly string[]> } | undefined;
+
+/**
+ * Starts downloading the sprite sheets this device will use, before the renderer exists
+ * and before the server has said which mode it runs, so that they arrive in parallel with
+ * the menu's own files. `loadSpritesheets` picks up the downloads; a guess that turns out
+ * wrong is cancelled there.
+ */
+export function prefetchSpritesheets(modeName: ModeName, highResolution: boolean): void {
+    if (prefetched !== undefined) return;
+    const known = sheetFiles(Boot.manifest, { mode: modeName, soundSet: "", highRes: highResolution });
+    Boot.expectMatchFiles(known, undefined);
+    const images = known !== undefined
+        ? Promise.resolve(known.images.map(image => image.f))
+        : importSheets(modeName, highResolution).then(sheets => sheets.map(sheet => sheet.meta.image ?? "").filter(Boolean));
+    // The frame data module, fetched now rather than after the images
+    if (known !== undefined) void importSheets(modeName, highResolution).catch(() => { /* loadSpritesheets tries again */ });
+    void images.then(list => {
+        for (const image of list) void Boot.download(image, "map", { priority: "low" });
+    }).catch(() => { /* loadSpritesheets tries again */ });
+    prefetched = { mode: modeName, highRes: highResolution, images };
+}
+
+/** The largest texture the device's WebGL takes, or undefined without WebGL. Uses a throwaway context. */
+export function maxTextureSize(): number | undefined {
+    try {
+        const canvas = document.createElement("canvas");
+        const gl = (canvas.getContext("webgl2") ?? canvas.getContext("webgl")) as WebGLRenderingContext | null;
+        if (gl === null) return undefined;
+        const size = gl.getParameter(gl.MAX_TEXTURE_SIZE) as number;
+        gl.getExtension("WEBGL_lose_context")?.loseContext();
+        return size;
+    } catch {
+        return undefined;
+    }
+}
+
 export async function loadSpritesheets(modeName: ModeName, renderer: Renderer, highResolution: boolean): Promise<void> {
     // If device doesn't support 4096x4096 textures, force low resolution textures since they are 2048x2048
     if (renderer.type as RendererType === RendererType.WEBGL) {
@@ -28,12 +77,17 @@ export async function loadSpritesheets(modeName: ModeName, renderer: Renderer, h
         }
     }
 
-    const { importSpritesheet } = (
-        highResolution
-            ? await import("virtual:image-spritesheets-importer-high-res")
-            : await import("virtual:image-spritesheets-importer-low-res")
-    ) as ImageSpritesheetImporter;
-    const { spritesheets } = await importSpritesheet(modeName);
+    const spritesheets = await importSheets(modeName, highResolution);
+
+    // Downloads started for another mode or resolution are not needed
+    if (prefetched !== undefined && (prefetched.mode !== modeName || prefetched.highRes !== highResolution)) {
+        const wanted = new Set(spritesheets.map(sheet => sheet.meta.image));
+        const wrong = prefetched.images;
+        void wrong.then(list => {
+            for (const image of list) if (!wanted.has(image)) Boot.cancel(image);
+        }).catch(() => { /* never started */ });
+        Boot.expectMatchFiles(sheetFiles(Boot.manifest, { mode: modeName, soundSet: "", highRes: highResolution }), undefined);
+    }
 
     let resolved = 0;
     const count = spritesheets.length;
@@ -42,18 +96,26 @@ export async function loadSpritesheets(modeName: ModeName, renderer: Renderer, h
         // biome-ignore lint/style/noNonNullAssertion: this is defined via vite-spritesheet-plugin, so it is never nullish
         const image = spritesheet.meta.image!;
 
-        console.log(`Loading spritesheet ${location.origin}/${image}`);
-
         try {
-            const sheetTexture = await Assets.load<Texture>(image);
+            // Fetched by the boot module (bytes counted as they arrive), then handed to the
+            // texture loader as a local object address with the resolution of the real path
+            const bytes = await Boot.download(image, "map", { priority: "low" });
+            const url = URL.createObjectURL(new Blob([bytes], { type: image.endsWith(".png") ? "image/png" : "image/webp" }));
+            let sheetTexture: Texture;
+            try {
+                sheetTexture = await Assets.load<Texture>({
+                    src: url,
+                    loadParser: "loadTextures",
+                    data: { resolution: getResolutionOfUrl(image) }
+                });
+            } finally {
+                URL.revokeObjectURL(url);
+            }
             await renderer.prepare.upload(sheetTexture);
             const spritesheetTextures = await new Spritesheet(sheetTexture, spritesheet).parse();
             Object.assign(textures, spritesheetTextures);
 
-            const resolvedCount = ++resolved;
-            const progress = `(${resolvedCount} / ${count})`;
-            UIManager.ui.loaderText.text(translate("loading_spritesheets", { progress }));
-            console.log(`Atlas ${image} loaded ${progress}`);
+            console.log(`Atlas ${image} loaded (${++resolved} / ${count})`);
         } catch (e) {
             ++resolved;
             console.error(`Atlas ${image} failed to load. Details:`, e);

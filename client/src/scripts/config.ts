@@ -40,6 +40,15 @@ export interface RuntimeConfig {
      * addresses are used.
      */
     readonly discordUrl?: string
+    /**
+     * How a native shell gets a new client. `"reload"` (the default): the page reloads
+     * itself, exactly like the web, because the shell loads the page from the server.
+     * `"store"`: the client is part of the app, so the update screen sends the player to
+     * the store.
+     */
+    readonly shellUpdate?: "reload" | "store"
+    /** Addresses to start from when `apiUrl` does not answer. */
+    readonly regions?: ReadonlyArray<{ readonly id: string, readonly apiUrl: string }>
 }
 
 declare global {
@@ -83,6 +92,24 @@ function httpsOrEmpty(value: unknown): string {
     }
 }
 
+function fallbackRegions(value: unknown): ReadonlyArray<{ readonly id: string, readonly apiUrl: string }> {
+    if (!Array.isArray(value)) return [];
+    const out: Array<{ readonly id: string, readonly apiUrl: string }> = [];
+    for (const entry of value as unknown[]) {
+        if (typeof entry !== "object" || entry === null) continue;
+        const { id, apiUrl } = entry as { id?: unknown, apiUrl?: unknown };
+        if (typeof id !== "string" || id === "" || typeof apiUrl !== "string") continue;
+        try {
+            const url = new URL(apiUrl.trim());
+            if (url.protocol !== "https:" && url.protocol !== "http:") continue;
+        } catch {
+            continue;
+        }
+        out.push({ id, apiUrl: stripSlash(apiUrl) });
+    }
+    return out;
+}
+
 export const ClientConfig = {
     apiUrl: stripSlash(runtime.apiUrl) || stripSlash(import.meta.env.VITE_API_URL as string | undefined) || (import.meta.env.DEV ? DEV_API_URL : ""),
 
@@ -91,12 +118,18 @@ export const ClientConfig = {
 
     platform,
 
-    /** True inside a native app shell, where a reload cannot fetch a newer client. */
+    /** True inside a native app shell (iOS or Android). How it updates: `shellUpdate`. */
     isNativeShell: platform === Platform.IOS || platform === Platform.Android,
 
     webUrl: stripSlash(runtime.webUrl) || stripSlash(import.meta.env.VITE_WEB_URL as string | undefined),
 
     updateUrl: runtime.updateUrl ?? "",
+
+    /** How a native shell updates; anything but `"store"` reloads like the web. */
+    shellUpdate: runtime.shellUpdate === "store" ? "store" : "reload",
+
+    /** Fallback regions from the run-time configuration (valid http(s) addresses only). */
+    regions: fallbackRegions(runtime.regions),
 
     /** Community invite address: run-time config first, then the brand default; empty hides the icon. */
     discordUrl: httpsOrEmpty(runtime.discordUrl) || httpsOrEmpty(Brand.links.discord)

@@ -19,8 +19,9 @@ import { ClientConfig } from "../config";
  * is asking for and is still out of date, the update is not reachable yet and
  * reloading again would only spin.
  *
- * Inside a native app shell a reload cannot fetch a newer client, so the screen
- * asks the player to update the app.
+ * A native app shell that loads the page from the server updates the same way:
+ * a reload. Only a shell whose client is part of the app (run-time configuration
+ * `shellUpdate: "store"`) asks the player to update the app.
  */
 
 const RELOAD_PARAM = "v";
@@ -92,7 +93,7 @@ function showUpdateScreen(verdict: Exclude<VersionVerdict, "ok">, server: Versio
 
     const target = reloadTarget(server);
     const alreadyTried = new URLSearchParams(window.location.search).get(RELOAD_PARAM) === target;
-    const native = ClientConfig.isNativeShell;
+    const native = ClientConfig.isNativeShell && ClientConfig.shellUpdate === "store";
 
     console.warn(
         `Update required (${verdict} mismatch). This client: protocol ${ownVersion.protocolVersion}, build ${ownVersion.buildId}.`,

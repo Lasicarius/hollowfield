@@ -331,6 +331,20 @@
 "partners": "Partners"
 "username_placeholder": "Enter a nickname"
 "msg_contact": "Want to partner with us?"
+// Loading screen and start-up
+"boot_loading_game": "Loading the game"
+"boot_loading_text": "Loading the text"
+"boot_reaching_servers": "Reaching the servers"
+"boot_reaching_servers_attempt": "Reaching the servers (try <attempt> of <total>)"
+"boot_preparing": "Getting the graphics ready"
+"boot_loading_map": "Loading the map"
+"boot_loading_sounds": "Loading the sounds"
+"boot_getting_ready": "Getting ready <percent>%"
+"boot_slow": "Slow connection. Still loading."
+"boot_stalled": "Nothing has arrived for a while."
+"boot_offline": "No connection. The game needs the internet to play."
+"boot_no_servers": "Could not reach the servers. Check the connection and try again."
+"boot_failed": "The game could not start. Check the connection and try again."
 
 // Consumables
 "gauze": "Gauze"

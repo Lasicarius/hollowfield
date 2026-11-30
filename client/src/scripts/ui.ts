@@ -36,7 +36,8 @@ import { Identity } from "./utils/identity";
 import { html, requestFullscreen } from "./utils/misc";
 import { setUpMobile } from "./utils/mobile";
 import { addressParty, addressWithParty, deferred, inviteLink, LobbyAttempts, lobbyRefusal, MATCHMAKING_RETRY_DELAYS, matchmakingRetryDelay, partyCodeFromText, refusalOutcome, rememberAddressParty, type Deferred, type PartyCodeStore } from "./utils/partyLink";
-import { spritesheetLoadPromise } from "./utils/pixi";
+import { spritesheetLoadPromise, spritesheetsLoaded } from "./utils/pixi";
+import { Boot } from "./utils/boot";
 import { Store, StoreKeys } from "./utils/storage";
 import { mustUpdate, ownVersion } from "./utils/updateScreen";
 import { TRANSLATIONS, translate } from "./utils/translations/translations";
@@ -208,19 +209,30 @@ async function reportSession(invited: boolean): Promise<void> {
     }
 }
 
-export async function fetchServerData(): Promise<void> {
+/**
+ * Asks the configured API for the regions and the version it accepts, then every other
+ * region for its details. `"failed"` when the configured API did not answer (the loading
+ * screen then says so and offers Retry, see `Game.init`); `"update"` when this client is
+ * out of date (the update screen is showing).
+ */
+export async function fetchServerData(): Promise<"ok" | "failed" | "update"> {
     const ui = UIManager.ui;
     const serverList = $<HTMLUListElement>("#server-list");
 
     type ServerInfoResponse = ServerInfo & { readonly punishment?: PunishmentMessage };
 
-    const loadServerInfo = async(apiUrl: string, label: string, checkPunishments: boolean): Promise<ServerInfoResponse | undefined> => {
-        for (let attempts = 0; attempts < 3; attempts++) {
-            console.log(`Loading server info for ${label}: ${apiUrl} (attempt ${attempts + 1} of 3)`);
+    // A first answer usually comes well within a second: a short first wait, longer ones after
+    const attemptTimeouts = [4000, 8000, 10000];
+    const loadServerInfo = async(apiUrl: string, label: string, checkPunishments: boolean, isBootstrap = false): Promise<ServerInfoResponse | undefined> => {
+        for (let attempts = 0; attempts < attemptTimeouts.length; attempts++) {
+            console.log(`Loading server info for ${label}: ${apiUrl} (attempt ${attempts + 1} of ${attemptTimeouts.length})`);
+            if (isBootstrap) Boot.serverTry(attempts + 1, attemptTimeouts.length);
+            // Offline: no point in waiting for the timeouts
+            if (isBootstrap && navigator.onLine === false) return undefined;
             try {
                 const response = await fetch(
                     `${apiUrl}/api/serverInfo${checkPunishments ? "?checkPunishments=true" : ""}`,
-                    { credentials: "omit", cache: "no-store", signal: AbortSignal.timeout(10000) }
+                    { credentials: "omit", cache: "no-store", signal: AbortSignal.timeout(attemptTimeouts[attempts]) }
                 );
                 const info = await response.json() as ServerInfoResponse;
                 if (info?.protocolVersion !== undefined) return info;
@@ -238,19 +250,19 @@ export async function fetchServerData(): Promise<void> {
     if (!ClientConfig.apiUrl) {
         console.error("No API address configured. Set apiUrl in config.js or build with VITE_API_URL.");
         ui.loaderText.text(translate("loading_fetching_data_failed"));
-        return;
+        return "failed";
     }
 
     const selectedRegionID = GameConsole.getBuiltInCVar("cv_region");
     const pingStartTime = Date.now();
-    const bootstrap = await loadServerInfo(ClientConfig.apiUrl, "the configured API", true);
+    const bootstrap = await loadServerInfo(ClientConfig.apiUrl, "the configured API", true, true);
     if (!bootstrap) {
         ui.loaderText.text(translate("loading_fetching_data_failed"));
-        return;
+        return "failed";
     }
 
     // First version check: a stale cached client finds out here, before it can try to join
-    if (mustUpdate(bootstrap)) return;
+    if (mustUpdate(bootstrap)) return "update";
 
     // Ask for an anonymous identity in the background. Joining a match or a lobby
     // waits for it briefly (Identity.ready); the session report waits for it too.
@@ -413,6 +425,7 @@ export async function fetchServerData(): Promise<void> {
     // Anything else in the fragment (an anchor, a host app's launch data) is ignored.
     joinPartyFromAddress();
     window.addEventListener("hashchange", () => joinPartyFromAddress());
+    return "ok";
 }
 
 // Take the stuff that needs fetchServerData out of setUpUI and put it here
@@ -669,6 +682,24 @@ export async function setUpUI(): Promise<void> {
         backToMenu(globalIsLeader ? "party_join_failed_leader" : "party_join_failed");
     };
 
+    /** Shows "Getting ready 62%" on the Play button until everything a match needs is in. */
+    const waitForMatchFiles = async(): Promise<void> => {
+        const button = ui.playSoloBtn;
+        const original = button.html();
+        const show = (fraction: number): void => {
+            button.text(translate("boot_getting_ready", { percent: String(Math.floor(fraction * 100)) }));
+        };
+        button.addClass("getting-ready");
+        show(Boot.matchFraction());
+        const stop = Boot.onMatchProgress(show);
+        try {
+            await Promise.all([spritesheetLoadPromise(), SoundManager.ready()]);
+        } finally {
+            stop();
+            button.removeClass("getting-ready").html(original);
+        }
+    };
+
     const joinGame = async(): Promise<void> => {
         if (
             Game.gameStarted
@@ -681,6 +712,13 @@ export async function setUpUI(): Promise<void> {
         const partyCode = joinedTeam && teamID ? teamID : undefined;
 
         Game.connecting = true;
+
+        // Tapped while the sprite sheets or the sounds are still arriving: the tap counts,
+        // the button shows how far they are, and the join goes on by itself when they are in
+        if (!spritesheetsLoaded || !Boot.progress.isComplete("match")) {
+            await waitForMatchFiles();
+        }
+
         ui.splashOptions.addClass("loading");
         ui.loaderText.text(translate("loading_finding_game"));
         // ui.cancelFindingGame.css("display", "");

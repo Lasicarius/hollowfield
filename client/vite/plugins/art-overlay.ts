@@ -86,10 +86,18 @@ export function resolveOverlayDir(env: Record<string, string | undefined> = proc
     return existsSync(fallback) && statSync(fallback).isDirectory() ? fallback : undefined;
 }
 
+/**
+ * Top-level overlay folders that do not hold sprites. `brand/` carries brand files the
+ * page itself uses (the studio mark on the loading screen, see `boot-plugin.ts`).
+ */
+export const NON_SPRITE_DIRS: readonly string[] = ["brand"];
+
 /** Frame name to overlay file. Two overlay files with the same frame name is an error. */
 export function scanOverlay(dir: string): Map<string, string> {
     const frames = new Map<string, string>();
     for (const file of listSvgsRecursive(dir)) {
+        const top = path.relative(dir, file).split(path.sep)[0];
+        if (NON_SPRITE_DIRS.includes(top)) continue;
         const name = frameName(file);
         const existing = frames.get(name);
         if (existing !== undefined) {

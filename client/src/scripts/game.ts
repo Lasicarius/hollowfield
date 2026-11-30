@@ -1,4 +1,4 @@
-import { InputActions, InventoryMessages, Layer, ObjectCategory, TeamMode, ZIndexes } from "@common/constants";
+import { GameConstants, InputActions, InventoryMessages, Layer, ObjectCategory, TeamMode, ZIndexes } from "@common/constants";
 import { Badges, type BadgeDefinition } from "@common/definitions/badges";
 import { Emotes } from "@common/definitions/emotes";
 import { ArmorType } from "@common/definitions/items/armors";
@@ -25,10 +25,10 @@ import { ObjectPool } from "@common/utils/objectPool";
 import { type ObjectsNetData } from "@common/utils/objectsSerializations";
 import { random, randomFloat, randomRotation, randomVector } from "@common/utils/random";
 import { Vec, type Vector } from "@common/utils/vector";
-import { sound, type Sound } from "@pixi/sound";
+import { sound } from "@pixi/sound";
 import FontFaceObserver from "fontfaceobserver";
 import $ from "jquery";
-import { Application, Color, Container, loadTextures } from "pixi.js";
+import { Application, Color, Container, isMobile, loadTextures } from "pixi.js";
 import "pixi.js/prepare";
 import { setUpCommands } from "./console/commands";
 import { ClientConfig } from "./config";
@@ -41,7 +41,7 @@ import { InputManager } from "./managers/inputManager";
 import { MapManager } from "./managers/mapManager";
 import { ParticleManager } from "./managers/particleManager";
 import { ScreenRecordManager } from "./managers/screenRecordManager";
-import { GameSound, SoundManager } from "./managers/soundManager";
+import { GameSound, MenuMusic, SoundManager } from "./managers/soundManager";
 import { UIManager } from "./managers/uiManager";
 import { Building } from "./objects/building";
 import { Bullet } from "./objects/bullet";
@@ -57,14 +57,16 @@ import { Player } from "./objects/player";
 import { Projectile } from "./objects/projectile";
 import { SyncedParticle } from "./objects/syncedParticle";
 import { autoPickup, fetchServerData, finalizeUI, resetPlayButtons, setUpUI, teamSocket, unlockPlayButtons, updateDisconnectTime } from "./ui";
-import { EMOTE_SLOTS, LAYER_TRANSITION_DELAY, PERK_MESSAGE_FADE_TIME, PIXI_SCALE, UI_DEBUG_MODE } from "./utils/constants";
+import { EMOTE_SLOTS, FORCE_MOBILE, LAYER_TRANSITION_DELAY, PERK_MESSAGE_FADE_TIME, PIXI_SCALE, UI_DEBUG_MODE } from "./utils/constants";
 import { DebugRenderer } from "./utils/debugRenderer";
 import { FrameGate, FrameRecorder, formatFrameSummary, gateTicker } from "./utils/frameStats";
 import { setUpNetGraph } from "./utils/graph/netGraph";
 import { Identity } from "./utils/identity";
 import { guardBackDuringMatch, releaseBackGuard } from "./utils/backGuard";
 import { setInPlay } from "./utils/mobile";
-import { loadSpritesheets, SuroiSprite } from "./utils/pixi";
+import { loadSpritesheets, maxTextureSize, prefetchSpritesheets, spritesheetLoadPromise, SuroiSprite } from "./utils/pixi";
+import { Boot } from "./utils/boot";
+import { startShellBoot } from "./utils/nativeShell";
 import { showUpdateScreenForClose } from "./utils/updateScreen";
 import { translate, initTranslation } from "./utils/translations/translations";
 import { type TranslationKeys } from "./utils/translations/typings";
@@ -557,6 +559,16 @@ function renderWeaponComparison(payload?: WeaponComparisonPayload): void {
 }
 
 
+/** A translation, or `fallback` while the translations are not loaded (start-up failures). */
+function translateOr(key: TranslationKeys, fallback: string): string {
+    try {
+        const text = translate(key);
+        return text === key ? fallback : text;
+    } catch {
+        return fallback;
+    }
+}
+
 export const Game = new (class Game {
     private _socket?: WebSocket;
 
@@ -666,7 +678,7 @@ export const Game = new (class Game {
 
     readonly fontObserver = new FontFaceObserver("Inter", { weight: 600 }).load();
 
-    music!: Sound;
+    music!: MenuMusic;
 
     readonly tweens = new Set<Tween<object>>();
 
@@ -685,16 +697,79 @@ export const Game = new (class Game {
         }
         this._initialized = true;
 
+        try {
+            await this.start();
+        } catch (error) {
+            console.error("Start-up failed. Details:", error);
+            // A module that failed to arrive stays failed until the page loads again
+            if (!Boot.isMenuShown) {
+                await Boot.waitForRetry(translateOr("boot_failed", "The game could not start. Check the connection and try again."));
+                location.reload();
+            }
+        }
+    }
+
+    /**
+     * Start-up, in order: the large downloads a match needs (sprite sheets for this device,
+     * the sound file) start at once; the menu waits only for the translations, the server
+     * list, the renderer and the styles. A match waits for the rest (see `joinGame` in ui.ts).
+     * Progress is shown by the inline loading screen through `Boot`.
+     */
+    private async start(): Promise<void> {
+        Boot.init();
+        const shell = startShellBoot(Boot);
+
         GameConsole.init();
         setUpCommands();
+
+        // Before the server has said which mode it runs, the default mode is the best guess;
+        // a wrong guess is corrected (and its downloads cancelled) once the answer is in
+        const touch = (isMobile.any && GameConsole.getBuiltInCVar("mb_controls_enabled")) || FORCE_MOBILE;
+        let highRes = touch ? GameConsole.getBuiltInCVar("mb_high_res_textures") : GameConsole.getBuiltInCVar("cv_high_res_textures");
+        if (highRes && GameConsole.getBuiltInCVar("cv_renderer") !== "webgpu" && (maxTextureSize() ?? 0) < 4096) highRes = false;
+        prefetchSpritesheets(GameConstants.defaultMode, highRes);
+        SoundManager.prefetch(GameConstants.defaultMode);
+        Boot.mark("downloads-started");
+
         await initTranslation();
+        Boot.setLabels({
+            page: translate("boot_loading_game"),
+            styles: translate("boot_loading_game"),
+            text: translate("boot_loading_text"),
+            servers: translate("boot_reaching_servers"),
+            serversAttempt: translate("boot_reaching_servers_attempt"),
+            graphics: translate("boot_preparing"),
+            map: translate("boot_loading_map"),
+            sounds: translate("boot_loading_sounds")
+        });
+        Boot.setScreenTexts({
+            slow: translate("boot_slow"),
+            stalled: translate("boot_stalled"),
+            offline: translate("boot_offline"),
+            retry: translate("retry")
+        });
+        Boot.stepDone("text");
+
         InputManager.init();
         if (DEBUG_CLIENT) {
             this.debugMenu = new (await import("./utils/debugMenu")).DebugMenu();
             this.debugMenu.init();
         }
         await setUpUI();
-        await fetchServerData();
+
+        // The menu is never shown without a server to play on: the loading screen says why
+        // and waits for Retry (or for the browser to come back online)
+        for (;;) {
+            const result = await fetchServerData();
+            if (result === "ok") break;
+            if (result === "update") {
+                // The update screen covers everything and reloads; nothing else to start
+                return;
+            }
+            await Boot.waitForRetry(translate(navigator.onLine === false ? "boot_offline" : "boot_no_servers"));
+        }
+        Boot.stepDone("servers");
+
         this.gasRender = new GasRender(PIXI_SCALE);
         MapManager.init();
         CameraManager.init();
@@ -799,32 +874,39 @@ export const Game = new (class Game {
             this.resize();
         };
 
-        let menuMusicSuffix: string;
+        let menuMusicName: string;
         if (GameConsole.getBuiltInCVar("cv_use_old_menu_music")) {
-            menuMusicSuffix = "_old";
+            menuMusicName = "menu_music_old";
         } else if (this.mode.replaceMenuMusic) {
             const modeName_ = Modes[this.modeName].similarTo ?? this.modeName;
-            menuMusicSuffix = `_${modeName_}`;
+            menuMusicName = `menu_music_${modeName_}`;
         } else {
-            menuMusicSuffix = "";
+            menuMusicName = "menu_music";
         }
-        this.music = sound.add("menu_music", {
-            url: `./audio/music/menu_music${menuMusicSuffix}.mp3`,
-            singleInstance: true,
-            preload: true,
-            autoPlay: true,
-            loop: true,
-            volume: GameConsole.getBuiltInCVar("cv_music_volume")
-        });
+        // Streamed, and only once the menu is usable: it is not part of the start-up
+        this.music = new MenuMusic(
+            Boot.manifest?.music?.[menuMusicName] ?? `./audio/music/${menuMusicName}.mp3`,
+            GameConsole.getBuiltInCVar("cv_music_volume")
+        );
 
-        void Promise.all([
-            initPixi(),
-            SoundManager.init(),
-            finalizeUI()
-        ]).then(() => {
-            unlockPlayButtons();
-            resetPlayButtons();
-        });
+        // The sounds load in the background; a match waits for them and for the sprite sheets
+        SoundManager.init().catch(error => console.error("Sounds failed to load. Details:", error));
+        void Promise.all([spritesheetLoadPromise(), SoundManager.ready()]).then(() => Boot.matchReady());
+
+        await Promise.all([
+            initPixi().then(() => Boot.stepDone("graphics")),
+            finalizeUI(),
+            Boot.stylesReady()
+        ]);
+        unlockPlayButtons();
+        resetPlayButtons();
+
+        await Boot.menuReady();
+        void shell.ready();
+
+        // The music waits for the files a match needs, so it never slows a first match down
+        await Promise.all([spritesheetLoadPromise(), SoundManager.ready()]);
+        if (!this.gameStarted && !this.connecting) void this.music.play();
     }
 
     resize(): void {

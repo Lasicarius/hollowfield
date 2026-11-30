@@ -11,7 +11,8 @@
     <!-- Description and share-preview tags are added by the brand plugin -->
     <title>%BRAND_NAME% - %BRAND_TAGLINE%</title>
     <meta name="keywords" content="battle royale, io game, browser game, open source" />
-    <meta name="theme-color" content="%BRAND_THEME_COLOR%" />
+    <!-- Black while loading (the loading screen is black); the menu colour once the menu shows -->
+    <meta name="theme-color" content="#000000" />
     <meta name="mobile-web-app-capable" content="yes" />
     <meta name="apple-mobile-web-app-capable" content="yes" />
     <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent" />
@@ -28,10 +29,17 @@
         overflow: hidden;
       }
 
+      /* Until the menu shows, the page is black: no menu colour flashes before it */
+      html.booting,
+      html.booting body {
+        background: #000 !important;
+      }
+
       #splash-ui, #game {
         opacity: 0;
       }
 
+      /* Spinning emblem inside the menu's play panel (finding a match) */
       .loader {
         background: url('./img/brand/emblem.svg') center / contain no-repeat;
         width: 96px;
@@ -39,7 +47,7 @@
         animation: rotate 3s infinite linear;
       }
 
-      #loader-container, #initial-loader {
+      #loader-container {
         position: absolute;
         top: 0;
         left: 0;
@@ -48,9 +56,6 @@
         margin: auto;
         z-index: 1000;
         pointer-events: none;
-      }
-
-      #loader-container {
         display: flex;
         gap: 10px;
         flex-direction: column;
@@ -81,12 +86,496 @@
           transform: rotate(360deg);
         }
       }
+
+      /* --- Loading screen: drawn before any stylesheet, script or web font --- */
+      #boot-screen {
+        position: fixed;
+        inset: 0;
+        z-index: 2147483000;
+        background: #000;
+        color: #ece6d6;
+        font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, "Helvetica Neue", Arial, sans-serif;
+        display: flex;
+        align-items: center;
+        justify-content: center;
+        padding: env(safe-area-inset-top) env(safe-area-inset-right) env(safe-area-inset-bottom) env(safe-area-inset-left);
+        box-sizing: border-box;
+        opacity: 1;
+        transition: opacity 250ms ease-out;
+        -webkit-user-select: none;
+        user-select: none;
+        -webkit-tap-highlight-color: transparent;
+      }
+
+      #boot-main {
+        width: min(520px, 84vw);
+        display: flex;
+        flex-direction: column;
+        align-items: center;
+        text-align: center;
+        transition: opacity 250ms ease-out;
+      }
+
+      #boot-title {
+        margin: 0 0 6vmin;
+        font-size: clamp(30px, 10vmin, 76px);
+        font-weight: 800;
+        letter-spacing: 0.08em;
+        line-height: 1;
+        text-transform: uppercase;
+      }
+
+      #boot-bar {
+        width: 100%;
+        height: 4px;
+        border-radius: 2px;
+        background: #2c2a25;
+        overflow: hidden;
+      }
+
+      #boot-fill {
+        width: 100%;
+        height: 100%;
+        background: #ece6d6;
+        transform: scaleX(0);
+        transform-origin: left center;
+        transition: transform 200ms linear;
+      }
+
+      #boot-label {
+        margin: 12px 0 0;
+        min-height: 1.3em;
+        font-size: 14px;
+        color: #b9b2a1;
+        font-variant-numeric: tabular-nums;
+      }
+
+      #boot-note {
+        margin: 8px 0 0;
+        font-size: 15px;
+        color: #e3a869;
+      }
+
+      #boot-retry {
+        margin-top: 12px;
+        padding: 10px 28px;
+        font: inherit;
+        font-size: 16px;
+        font-weight: 700;
+        color: #000;
+        background: #ece6d6;
+        border: 0;
+        border-radius: 6px;
+        cursor: pointer;
+      }
+
+      #boot-tip {
+        margin: 5vmin 0 0;
+        min-height: 2.6em;
+        max-width: 30em;
+        font-size: 15px;
+        line-height: 1.3;
+        color: #8d8778;
+        transition: opacity 300ms ease-in-out;
+      }
+
+      #boot-mark {
+        position: absolute;
+        left: 50%;
+        bottom: calc(16px + env(safe-area-inset-bottom));
+        width: 64px;
+        margin-left: -32px;
+        line-height: 0;
+        opacity: 0.5;
+        transition: opacity 250ms ease-out;
+      }
+
+      #boot-mark svg {
+        width: 100%;
+        height: auto;
+      }
+
+      #boot-intro {
+        position: absolute;
+        inset: 0;
+        display: flex;
+        align-items: center;
+        justify-content: center;
+      }
+
+      .boot-intro-mark {
+        width: min(38vmin, 300px);
+        height: auto;
+        overflow: visible;
+      }
+
+      .boot-intro-mark [data-part] {
+        transform-box: fill-box;
+        transform-origin: 50% 50%;
+      }
+
+      #boot-screen [hidden] {
+        display: none !important;
+      }
+
+      /* A phone on its side inside a browser: about 300 px of height */
+      @media (max-height: 360px) {
+        #boot-title {
+          margin-bottom: 18px;
+          font-size: 30px;
+        }
+
+        #boot-tip {
+          margin-top: 14px;
+          font-size: 14px;
+        }
+
+        #boot-mark {
+          width: 48px;
+          margin-left: -24px;
+          bottom: calc(8px + env(safe-area-inset-bottom));
+        }
+      }
+
+      @media (prefers-reduced-motion: reduce) {
+        .loader {
+          animation: none;
+        }
+      }
     </style>
   </head>
 
   <body>
-    <!-- Loader, appears on initial page load (spinning brand emblem) -->
-    <div id="initial-loader" class="loader"></div>
+    <!-- Loading screen. Inline so that it is the first thing drawn; driven by utils/boot.ts -->
+    <div id="boot-screen" role="progressbar" aria-valuemin="0" aria-valuemax="100" aria-valuenow="0" aria-label="Loading">
+      <div id="boot-intro" hidden><!--boot:mark-intro--></div>
+      <div id="boot-main">
+        <h1 id="boot-title">%BRAND_NAME%</h1>
+        <div id="boot-bar"><div id="boot-fill"></div></div>
+        <p id="boot-label" aria-live="polite">Starting</p>
+        <p id="boot-note" role="status" hidden></p>
+        <button id="boot-retry" type="button" hidden>Retry</button>
+        <p id="boot-tip"><!--boot:tip--></p>
+      </div>
+      <div id="boot-mark"><!--boot:mark--></div>
+    </div>
+    <script>
+      // The loading screen's own logic: progress bar, tips, slow and offline notes, Retry,
+      // the studio mark on a first visit. utils/boot.ts drives it through window.__boot.
+      (function () {
+        var doc = document;
+        var root = doc.documentElement;
+        var screen = doc.getElementById("boot-screen");
+        var main = doc.getElementById("boot-main");
+        var fill = doc.getElementById("boot-fill");
+        var label = doc.getElementById("boot-label");
+        var note = doc.getElementById("boot-note");
+        var retry = doc.getElementById("boot-retry");
+        var tipLine = doc.getElementById("boot-tip");
+        var smallMark = doc.getElementById("boot-mark");
+        var intro = doc.getElementById("boot-intro");
+        var introMark = intro.querySelector("svg");
+        var config = window.__GAME_CONFIG__ || {};
+        var reduced = window.matchMedia && matchMedia("(prefers-reduced-motion: reduce)").matches;
+        var clock = function () { return performance.now(); };
+        root.classList.add("booting");
+
+        // Sizes of the start-up files, written by the build (a string in development)
+        window.__BOOT_MANIFEST__ = "__BOOT_MANIFEST__";
+        var manifest = window.__BOOT_MANIFEST__;
+
+        // App to page calls that come before the game's scripts: kept until nativeShell.ts takes over
+        if (!window.__shell) {
+          var queue = [];
+          window.__shell = {
+            q: queue,
+            lifecycle: function (state) { queue.push(["lifecycle", state]); },
+            openInvite: function (invite) { queue.push(["openInvite", invite]); },
+            power: function (state) { queue.push(["power", state]); }
+          };
+        }
+
+        var texts = {
+          slow: "Slow connection. Still loading.",
+          stalled: "Nothing has arrived for a while.",
+          offline: "No connection. The game needs the internet to play.",
+          scripts: "The game could not be loaded. Check the connection and try again.",
+          retry: "Retry"
+        };
+
+        var shown = 0;
+        var history = [];
+        var contentAt = -1;
+        var lastAlive = clock();
+        var state = "loading"; // loading, failed, done
+        var noteKind = "";
+        var paintedWaiters = [];
+        var isPainted = false;
+        var introRunning = false;
+        var introEnd = null;
+
+        function showNote(kind, text, withRetry) {
+          noteKind = kind;
+          note.textContent = text;
+          note.hidden = !text;
+          retry.hidden = !withRetry;
+        }
+
+        function set(fraction, text) {
+          if (state === "done") return;
+          if (typeof fraction === "number" && fraction > shown) {
+            shown = Math.min(1, fraction);
+            fill.style.transform = "scaleX(" + shown.toFixed(4) + ")";
+            screen.setAttribute("aria-valuenow", String(Math.round(shown * 100)));
+            lastAlive = clock();
+          }
+          if (typeof text === "string" && text && label.textContent !== text) label.textContent = text;
+        }
+
+        function alive() { lastAlive = clock(); }
+
+        function doRetry() {
+          if (typeof api.onRetry === "function") api.onRetry();
+          else location.reload();
+        }
+
+        function fail(text) {
+          if (state === "done") return;
+          state = "failed";
+          showNote("failed", text, true);
+        }
+
+        function recover() {
+          if (state !== "failed") return;
+          state = "loading";
+          lastAlive = clock();
+          showNote("", "", false);
+        }
+
+        // Tips: one at a time, every few seconds, none twice in one load
+        var tips = <!--boot:tips-->;
+        for (var i = tips.length - 1; i > 0; i--) {
+          var j = Math.floor(Math.random() * (i + 1));
+          var swap = tips[i]; tips[i] = tips[j]; tips[j] = swap;
+        }
+        var tipIndex = 0;
+        tipLine.textContent = tips[0] || "";
+        var tipTimer = setInterval(function () {
+          if (tipIndex >= tips.length - 1 || state === "done") { clearInterval(tipTimer); return; }
+          tipLine.style.opacity = "0";
+          setTimeout(function () {
+            tipIndex++;
+            tipLine.textContent = tips[tipIndex];
+            tipLine.style.opacity = "1";
+          }, 300);
+        }, 4500);
+
+        // Slow, stalled and offline notes
+        setInterval(function () {
+          if (state !== "loading" || contentAt < 0) return;
+          var at = clock();
+          history.push([at, shown]);
+          while (history.length > 0 && history[0][0] < at - 4000) history.shift();
+          if (navigator.onLine === false) {
+            if (noteKind !== "offline") showNote("offline", texts.offline, true);
+            return;
+          }
+          if (at - lastAlive > 20000) {
+            if (noteKind !== "stalled") showNote("stalled", texts.stalled, true);
+            return;
+          }
+          var gained = history.length > 0 ? shown - history[0][1] : 1;
+          var slow = at - contentAt > 8000 && gained < 0.02 && at - history[0][0] >= 3500;
+          if (slow && noteKind !== "slow") showNote("slow", texts.slow, false);
+          if (!slow && noteKind !== "") showNote("", "", false);
+        }, 500);
+
+        window.addEventListener("offline", function () {
+          if (state === "loading") showNote("offline", texts.offline, true);
+        });
+        window.addEventListener("online", function () {
+          if (noteKind === "offline" || noteKind === "stalled" || state === "failed") {
+            showNote("", "", false);
+            doRetry();
+          }
+        });
+        retry.addEventListener("click", function () {
+          retry.hidden = true;
+          doRetry();
+        });
+
+        // A script or stylesheet of the page did not arrive: nothing else can start
+        window.addEventListener("error", function (event) {
+          var target = event.target;
+          var isPageFile = target && (target.tagName === "SCRIPT" || (target.tagName === "LINK" && /stylesheet|preload/.test(target.rel)));
+          if (isPageFile && state !== "done") {
+            api.onRetry = null;
+            fail(navigator.onLine === false ? texts.offline : texts.scripts);
+          }
+        }, true);
+
+        // Progress of the page's own files, before the game's scripts run
+        if (typeof manifest === "object" && manifest && window.PerformanceObserver) {
+          var entry = manifest.entry || [];
+          var menuTotal = 48000;
+          var lists = [entry, manifest.text || []];
+          for (var l = 0; l < lists.length; l++) for (var k = 0; k < lists[l].length; k++) menuTotal += lists[l][k].b;
+          var entryTotal = 0;
+          for (var e = 0; e < entry.length; e++) entryTotal += entry[e].b;
+          var seen = {};
+          var arrived = 0;
+          var mb = function (bytes) { return (bytes / 1000000).toFixed(1); };
+          var count = function (list) {
+            for (var n = 0; n < list.length; n++) {
+              var name = list[n].name;
+              for (var m = 0; m < entry.length; m++) {
+                var file = entry[m];
+                if (!seen[file.f] && name.slice(-file.f.length - 1) === "/" + file.f) {
+                  seen[file.f] = true;
+                  arrived += file.b;
+                }
+              }
+            }
+            alive();
+            if (state === "loading" && !api.taken) set(arrived / menuTotal * 0.99, "Loading the game · " + mb(arrived) + " of " + mb(entryTotal) + " MB");
+          };
+          try {
+            new PerformanceObserver(function (list) { count(list.getEntries()); }).observe({ type: "resource", buffered: true });
+          } catch (error) { /* older browsers: the bar starts when the scripts run */ }
+        }
+
+        function frames(callback) {
+          requestAnimationFrame(function () { requestAnimationFrame(callback); });
+        }
+
+        // The loading content is on screen: start the clocks, tell whoever waits for the first paint
+        function contentShown() {
+          contentAt = clock();
+          lastAlive = contentAt;
+          frames(function () {
+            isPainted = true;
+            for (var w = 0; w < paintedWaiters.length; w++) paintedWaiters[w]();
+            paintedWaiters = [];
+          });
+        }
+
+        // The studio mark, once, on the very first visit on the web (an app shell has its own)
+        var markKey = "boot-studio-mark-shown";
+        var firstVisit = false;
+        try {
+          firstVisit = !config.platform && !localStorage.getItem(markKey);
+          if (firstVisit) localStorage.setItem(markKey, "1");
+        } catch (error) { firstVisit = false; }
+
+        if (introMark && firstVisit) {
+          introRunning = true;
+          intro.hidden = false;
+          main.style.opacity = "0";
+          smallMark.style.opacity = "0";
+          var parts = {};
+          var nodes = introMark.querySelectorAll("[data-part]");
+          for (var p = 0; p < nodes.length; p++) parts[nodes[p].getAttribute("data-part")] = nodes[p];
+          var letters = [parts["ab-a"], parts["ab-b"]];
+          var round = parts["ab-round"];
+          var whole = !letters[0] || !letters[1] || !round || reduced;
+          var duration = 1200;
+          var started = clock();
+          var ease = function (x) { return 1 - Math.pow(1 - Math.min(1, Math.max(0, x)), 3); };
+          var finishIntro = function () {
+            if (!introRunning) return;
+            introRunning = false;
+            intro.hidden = true;
+            screen.removeEventListener("pointerdown", skip);
+            if (introEnd) introEnd();
+          };
+          var showContent = function () {
+            if (contentAt >= 0) return;
+            main.style.opacity = "1";
+            smallMark.style.opacity = "";
+            contentShown();
+          };
+          var skip = function () {
+            if (!introRunning) return;
+            started = clock() - duration + 160;
+          };
+          screen.addEventListener("pointerdown", skip);
+          var step = function () {
+            if (!introRunning) return;
+            var t = clock() - started;
+            var out = t > duration - 250 ? 1 - (t - (duration - 250)) / 250 : 1;
+            if (whole) {
+              // Reduced motion (or a mark without its parts): a plain fade in and out
+              introMark.style.opacity = String(Math.max(0, Math.min(t / 300, out, 1)));
+            } else {
+              for (var q = 0; q < 2; q++) {
+                var x = ease((t - q * 80) / 450);
+                letters[q].style.opacity = String(Math.max(0, Math.min(x, out)));
+                letters[q].style.transform = "scale(" + (0.96 + 0.04 * x).toFixed(4) + ")";
+              }
+              // The round slides in along its own axis (62 degrees, point to the upper right)
+              var r = ease((t - 300) / 450);
+              var travel = (1 - r) * 205;
+              round.style.opacity = String(Math.max(0, Math.min(r * 2, out)));
+              round.style.transform = "translate(" + (-travel * 0.469).toFixed(2) + "px," + (travel * 0.883).toFixed(2) + "px)";
+            }
+            if (t >= duration - 250) showContent();
+            if (t >= duration) { finishIntro(); return; }
+            requestAnimationFrame(step);
+          };
+          if (!whole) {
+            letters[0].style.opacity = letters[1].style.opacity = round.style.opacity = "0";
+          } else {
+            introMark.style.opacity = "0";
+          }
+          requestAnimationFrame(step);
+          // A hidden tab runs no animation frames: never hold the menu behind it
+          setTimeout(function () { showContent(); finishIntro(); }, duration + 3000);
+        } else {
+          contentShown();
+        }
+
+        var api = window.__boot = {
+          set: set,
+          alive: alive,
+          fail: fail,
+          recover: recover,
+          onRetry: null,
+          taken: false,
+          texts: function (values) {
+            for (var key in values) if (values[key]) texts[key] = values[key];
+            retry.textContent = texts.retry;
+            if (noteKind && texts[noteKind] && noteKind !== "failed") note.textContent = texts[noteKind];
+          },
+          painted: function () {
+            return new Promise(function (resolve) {
+              if (isPainted) resolve(); else paintedWaiters.push(resolve);
+            });
+          },
+          done: function () {
+            return new Promise(function (resolve) {
+              var finish = function () {
+                if (state === "done") { resolve(); return; }
+                state = "done";
+                fill.style.transform = "scaleX(1)";
+                var wait = Math.max(0, contentAt + 600 - clock());
+                setTimeout(function () {
+                  screen.style.opacity = "0";
+                  setTimeout(function () {
+                    screen.hidden = true;
+                    screen.style.display = "none";
+                    root.classList.remove("booting");
+                    var theme = doc.querySelector('meta[name="theme-color"]');
+                    if (theme) theme.setAttribute("content", "%BRAND_THEME_COLOR%");
+                    resolve();
+                  }, 260);
+                }, wait);
+              };
+              if (introRunning) introEnd = finish; else finish();
+            });
+          }
+        };
+      })();
+    </script>
 
     <!-- Console -->
     <div id="console" class="floating-window" style="display: none">

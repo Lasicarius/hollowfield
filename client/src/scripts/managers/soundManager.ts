@@ -8,7 +8,8 @@ import * as PixiSound from "@pixi/sound";
 import type { AudioSpritesheetImporter } from "../../../vite/plugins/audio-spritesheet-plugin";
 import { GameConsole } from "../console/gameConsole";
 import type { Tween } from "../utils/tween";
-import { Modes } from "@common/definitions/modes";
+import { Modes, type ModeName } from "@common/definitions/modes";
+import { Boot } from "../utils/boot";
 
 export interface SoundOptions {
     position?: Vector
@@ -167,7 +168,45 @@ class SoundManagerClass {
 
     position = Vec(0, 0);
 
+    /** The sound file download started before the mode was known (see `prefetch`). */
+    private prefetched?: { readonly set: string, readonly filename: Promise<string> };
+
+    private readonly readyGate = ((): { readonly promise: Promise<void>, readonly resolve: () => void } => {
+        let resolve: () => void = () => { /* replaced below */ };
+        const promise = new Promise<void>(done => { resolve = done; });
+        return { promise, resolve };
+    })();
+
+    /** Resolves when every preloaded sound is in: a match waits for it. */
+    ready(): Promise<void> { return this.readyGate.promise; }
+
+    /** Which sound file a mode uses. */
+    static soundSet(modeName: ModeName): string {
+        return Modes[modeName].similarTo ?? modeName;
+    }
+
+    /**
+     * Starts downloading the sound file for a mode before the server has said which mode
+     * it runs, so it arrives in parallel with the menu's own files instead of after them.
+     */
+    prefetch(modeName: ModeName): void {
+        if (this.prefetched !== undefined) return;
+        const set = SoundManagerClass.soundSet(modeName);
+        const known = Boot.manifest?.sounds[set];
+        const filename = known !== undefined
+            ? Promise.resolve(known.f)
+            : this.importSheet(set).then(sheet => sheet.filename);
+        void filename.then(file => Boot.download(file, "sounds", { priority: "low" })).catch(() => { /* init tries again */ });
+        this.prefetched = { set, filename };
+    }
+
+    private async importSheet(set: string): Promise<{ readonly filename: string, readonly spritesheet: Record<string, number> }> {
+        const { importSpritesheet } = await import("virtual:audio-spritesheet-importer") as AudioSpritesheetImporter;
+        return importSpritesheet(set);
+    }
+
     private _initialized = false;
+    /** Loads the sounds of the mode the server runs. A match waits for it (`ready`); the menu does not. */
     async init(): Promise<void> {
         if (this._initialized) {
             throw new Error("SoundManager has already been initialized");
@@ -177,10 +216,15 @@ class SoundManagerClass {
         this.sfxVolume = GameConsole.getBuiltInCVar("cv_sfx_volume");
         this.ambienceVolume = GameConsole.getBuiltInCVar("cv_ambience_volume");
 
-        const { importSpritesheet } = await import("virtual:audio-spritesheet-importer") as AudioSpritesheetImporter;
-        const _modeName = Modes[Game.modeName].similarTo ?? Game.modeName;
-        const { filename, spritesheet } = await importSpritesheet(_modeName);
-        const audio = await (await fetch(filename)).arrayBuffer();
+        const set = SoundManagerClass.soundSet(Game.modeName);
+        // Downloaded for a guessed mode that turned out wrong: drop it from the bar
+        if (this.prefetched !== undefined && this.prefetched.set !== set) {
+            const wrong = this.prefetched.filename;
+            void wrong.then(file => Boot.cancel(file)).catch(() => { /* never started */ });
+        }
+
+        const { filename, spritesheet } = await this.importSheet(set);
+        const audio = await Boot.download(filename, "sounds", { priority: "low" });
         let offset = 0;
         for (const [id, length] of Object.entries(spritesheet)) {
             this.addSound(id, { source: audio.slice(offset, offset + length) });
@@ -191,6 +235,7 @@ class SoundManagerClass {
         for (const id of noPreloadSounds) {
             this.addSound(id, { url: `./audio/game/no-preload/${id}.mp3`, preload: false });
         }
+        this.readyGate.resolve();
     }
 
     addSound(id: string, opts: Partial<PixiSound.Options>): void {
@@ -252,3 +297,102 @@ class SoundManagerClass {
 }
 
 export const SoundManager = new SoundManagerClass();
+
+/**
+ * The menu music, streamed through an audio element instead of being decoded whole into
+ * memory (a three-minute track is tens of megabytes as decoded samples). It is routed
+ * through the sound library's audio context so that its volume works where a media
+ * element's own volume is ignored (iOS). Its file has a content-hashed name, so a browser
+ * keeps it for good. `stop` releases the file; `play` starts it again from the top.
+ */
+export class MenuMusic {
+    private audio?: HTMLAudioElement;
+    private gain?: GainNode;
+    private wanted = false;
+    private waitingForGesture = false;
+    private _volume: number;
+
+    constructor(readonly url: string, volume: number) {
+        this._volume = volume;
+        GameConsole.variables.addChangeListener("cv_master_volume", () => this.apply());
+    }
+
+    get volume(): number { return this._volume; }
+    set volume(value: number) {
+        this._volume = value;
+        this.apply();
+    }
+
+    get playing(): boolean { return this.audio !== undefined && !this.audio.paused; }
+
+    private create(): HTMLAudioElement {
+        const audio = new Audio();
+        audio.loop = true;
+        audio.preload = "auto";
+        // Inline playback on iPhones: never a full-screen player
+        audio.setAttribute("playsinline", "");
+        const context = (PixiSound.sound.context as { audioContext?: AudioContext } | undefined)?.audioContext;
+        if (context !== undefined && !PixiSound.sound.useLegacy) {
+            try {
+                const source = context.createMediaElementSource(audio);
+                this.gain = context.createGain();
+                source.connect(this.gain).connect(context.destination);
+            } catch (error) {
+                console.warn("Menu music plays without the sound library's volume control.", error);
+                this.gain = undefined;
+            }
+        }
+        this.audio = audio;
+        this.apply();
+        return audio;
+    }
+
+    private apply(): void {
+        const master = GameConsole.getBuiltInCVar("cv_master_volume");
+        const muted = (PixiSound.sound.context as { muted?: boolean } | undefined)?.muted === true;
+        const level = muted ? 0 : Numeric.clamp(this._volume * master, 0, 1);
+        if (this.gain !== undefined) {
+            this.gain.gain.value = level;
+            if (this.audio !== undefined) this.audio.volume = 1;
+        } else if (this.audio !== undefined) {
+            this.audio.volume = level;
+        }
+    }
+
+    /** Starts the music, or resumes it; if the browser does not allow sound yet, on the first tap or key. */
+    async play(): Promise<void> {
+        this.wanted = true;
+        const audio = this.audio ?? this.create();
+        if (audio.getAttribute("src") === null) audio.src = this.url;
+        const context = (PixiSound.sound.context as { audioContext?: AudioContext } | undefined)?.audioContext;
+        try {
+            if (this.gain !== undefined && context?.state === "suspended") await context.resume().catch(() => { /* needs a gesture */ });
+            await audio.play();
+            if (this.gain !== undefined && context?.state !== "running") this.waitForGesture();
+        } catch {
+            this.waitForGesture();
+        }
+    }
+
+    private waitForGesture(): void {
+        if (this.waitingForGesture) return;
+        this.waitingForGesture = true;
+        const events = ["pointerdown", "keydown", "touchend"] as const;
+        const go = (): void => {
+            for (const event of events) document.removeEventListener(event, go, true);
+            this.waitingForGesture = false;
+            if (this.wanted) void this.play();
+        };
+        for (const event of events) document.addEventListener(event, go, { capture: true, passive: true });
+    }
+
+    /** Stops the music and lets go of the file. */
+    stop(): void {
+        this.wanted = false;
+        const audio = this.audio;
+        if (audio === undefined) return;
+        audio.pause();
+        audio.removeAttribute("src");
+        audio.load();
+    }
+}

@@ -9,6 +9,7 @@ import { imageSpritesheet } from "./plugins/image-spritesheet-plugin";
 import { audioSpritesheet } from "./plugins/audio-spritesheet-plugin";
 import { brand } from "./plugins/brand-plugin";
 import { buildInfo } from "./plugins/build-info-plugin";
+import { bootLoader } from "./plugins/boot-plugin";
 
 const commonConfig: UserConfig = {
     server: {
@@ -77,7 +78,8 @@ const commonConfig: UserConfig = {
         imageSpritesheet(),
         audioSpritesheet(),
         newsPosts(),
-        translations()
+        translations(),
+        bootLoader()
     ],
 
     css: {

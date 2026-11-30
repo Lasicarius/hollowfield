@@ -23,10 +23,8 @@ body {
   opacity: 1;
 }
 
-#initial-loader {
-  display: none;
-  animation: none;
-}
+// The loading screen (inline in index.html) covers the page until the menu is usable and
+// removes itself; nothing here may hide or restyle it, since this sheet arrives after it.
 
 .modal {
   position: absolute;
