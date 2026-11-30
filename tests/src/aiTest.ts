@@ -653,6 +653,69 @@ async function child(): Promise<void> {
             break;
         }
 
+        // ============================================================== 8. closing
+        case "closing": {
+            const wait = Tuning.match.closeWhenEmptyAfter;
+            {
+                const game = newGame(81);
+                const human = addRealPlayer(game, "leaves after the start");
+                run(8);
+                check("the match started with bots", game.startedTime !== Number.MAX_VALUE && participants(game) === Tuning.match.targetParticipants,
+                    `${participants(game)} participants`);
+                quiet(() => game.removePlayer(human));
+                const leftAt = game.now;
+                let overAt: number | undefined;
+                for (let i = 0; i < (wait + 5) * 10 && overAt === undefined; i++) {
+                    run(0.1);
+                    if (game.over) overAt = game.now;
+                }
+                const after = ((overAt ?? NaN) - leftAt) / 1000;
+                check(`the last real player left a started match: it ends ${wait} s later`, overAt !== undefined && Math.abs(after - wait) <= 0.2, `ended after ${fmt(after, 2)} s`);
+                endGame(game);
+            }
+            {
+                const game = newGame(82);
+                const brain = brainOf(game);
+                const human = addRealPlayer(game, "leaves before the start");
+                run(2.6);
+                const botsThen = [...game.livingPlayers].filter(p => p.isBot).length;
+                const zombiesThen = game.livingZombies.size;
+                quiet(() => game.removePlayer(human));
+                const leftAt = game.now;
+                let goneAt: number | undefined;
+                let addedAfter = 0;
+                for (let i = 0; i < (wait + 5) * 10 && goneAt === undefined; i++) {
+                    run(0.1);
+                    addedAfter = Math.max(addedAfter, [...game.livingPlayers].filter(p => p.isBot).length - botsThen);
+                    if (game.livingPlayers.size === 0 && game.connectedPlayers.size === 0) goneAt = game.now;
+                }
+                const after = ((goneAt ?? NaN) - leftAt) / 1000;
+                check("the only real player left before the start: no more bots arrive",
+                    addedAfter <= 0 && game.startedTime === Number.MAX_VALUE, `${botsThen} bots and ${zombiesThen} zombies when they left, ${addedAfter} added after`);
+                check(`and the bots and zombies are gone about ${wait} s later`, goneAt !== undefined && after >= wait && after <= wait + 1,
+                    `empty ${fmt(after, 2)} s after they left; ${brain.zombies.size + brain.bots.size} still driven`);
+                const statsBefore = brain.stats.decisions;
+                run(5);
+                check("the empty game costs nothing: no decisions, no path finder held",
+                    brain.stats.decisions === statsBefore && (brain as unknown as { _nav?: unknown })._nav === undefined);
+
+                const t0 = game.now;
+                addRealPlayer(game, "comes later");
+                let full: number | undefined;
+                let started: number | undefined;
+                for (let i = 0; i < 150 && (full === undefined || started === undefined); i++) {
+                    run(0.1);
+                    if (full === undefined && participants(game) >= Tuning.match.targetParticipants) full = game.now - t0;
+                    if (started === undefined && game.startedTime !== Number.MAX_VALUE) started = game.now - t0;
+                }
+                check("a real player joining afterwards gets a full match again, with zombies",
+                    full !== undefined && started !== undefined && started <= 15000 && game.livingZombies.size >= Tuning.zombies.initialCount,
+                    `full after ${fmt((full ?? NaN) / 1000)} s, started after ${fmt((started ?? NaN) / 1000)} s, ${game.livingZombies.size} zombies`);
+                endGame(game);
+            }
+            break;
+        }
+
         default:
             console.log(`  (not written yet: ${checkName})`);
     }

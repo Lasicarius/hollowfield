@@ -402,8 +402,9 @@ export class AiPlugin extends GamePlugin {
             spawns--;
         }
 
-        // Bots, one at a time, until the match is full or closed to joins
-        if (this.populate.bots && game.allowJoin && now >= this._nextFill && spawns > 0) {
+        // Bots, one at a time, until the match is full or closed to joins (and only while
+        // a real player is there to play with them)
+        if (this.populate.bots && game.allowJoin && game.realPlayerCount > 0 && now >= this._nextFill && spawns > 0) {
             if (game.realPlayerCount + this._botsAdded < Tuning.match.targetParticipants) {
                 const bot = spawnBot(game, this._botName());
                 this._botsAdded++;
@@ -491,5 +492,7 @@ export class AiPlugin extends GamePlugin {
         this._places = undefined;
         this._usedNames.clear();
         this._botsAdded = 0;
+        // Someone arrived while the lobby was being emptied: they get a fresh fill
+        if (this.game.realPlayerCount > 0) this._onRealPlayer();
     }
 }
