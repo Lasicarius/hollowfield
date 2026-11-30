@@ -7,6 +7,7 @@ import { PerkCategories } from "@common/definitions/items/perks";
 import { Loots } from "@common/definitions/loots";
 import { ModeName } from "@common/definitions/modes";
 import { Obstacles, type ObstacleDefinition } from "@common/definitions/obstacles";
+import { Platform } from "@common/handshake";
 import { PacketType } from "@common/packets/packet";
 import { Orientation } from "@common/typings";
 import { CircleHitbox } from "@common/utils/hitbox";
@@ -1532,7 +1533,10 @@ const maps = {
                                             isMobile: false,
                                             skin: Loots.fromString("hazel_jumpsuit"),
                                             emotes: Array.from({ length: 6 }, () => undefined),
-                                            protocolVersion: GameConstants.protocolVersion
+                                            protocolVersion: GameConstants.protocolVersion,
+                                            platform: Platform.WebDesktop,
+                                            buildId: "bot",
+                                            compatible: true
                                         }
                                     );
 

@@ -155,6 +155,74 @@ export interface ConfigSchema {
     reportWebhookUrl?: string;
   };
   /**
+   * Public base URL of this main (API) server, as clients reach it, for example "https://play.example.com". Sent to clients in the region list. Defaults to http://<hostname>:<port>. Can also be set with the PUBLIC_URL environment variable.
+   */
+  publicUrl?: string;
+  /**
+   * Public WebSocket address of a game server, sent to clients by /api/getGame. Placeholders: <port> is the game's real port (port + gameID + 1), <gameID> is the 0-based game ID, <slot> is gameID + 1.
+   * Example behind NGINX: "wss://play.example.com/game/<port>". Defaults to ws://<hostname>:<port>. Can also be set with the GAME_ADDRESS environment variable.
+   */
+  gameAddress?: string;
+  /**
+   * The region this server belongs to. Shown in the client's server list.
+   */
+  region?: {
+    /**
+     * Short identifier, for example "eu".
+     */
+    id: string;
+    /**
+     * Name shown to players.
+     */
+    name: string;
+    /**
+     * Optional emoji flag shown before the name.
+     */
+    flag?: string;
+  };
+  /**
+   * Other regions a client may switch to. This server's own region is always listed first and must not be repeated here.
+   */
+  regions?: {
+    id: string;
+    name: string;
+    flag?: string;
+    /**
+     * Public base URL of that region's main server.
+     */
+    apiUrl: string;
+  }[];
+  /**
+   * Web origins allowed to call the API and open sockets, for example ["https://play.example.com", "capacitor://localhost"]. "*" inside an entry matches any run of host characters ("https://*.example.com"); the single entry "*" allows everything. If omitted, every origin is allowed, which is only appropriate for local development.
+   * Requests without an Origin header (non-browser clients) are always allowed. Can also be set with the ALLOWED_ORIGINS environment variable (comma-separated).
+   */
+  allowedOrigins?: string[];
+  /**
+   * Which client build this server expects. Used to tell cached clients that they are out of date.
+   */
+  clientBuild?: {
+    /**
+     * The expected build ID. Usually left unset so it is read from "file". Can also be set with the CLIENT_BUILD_ID environment variable.
+     */
+    id?: string;
+    /**
+     * Path to the build.json written by the client build, relative to the server directory. Defaults to "../client/dist/build.json". Ignored in development.
+     */
+    file?: string;
+    /**
+     * If true (the default), a client whose build ID differs from the expected one is refused and told to update. If false, the mismatch is only reported by the API.
+     */
+    enforce?: boolean;
+  };
+  /**
+   * Secret used to sign anonymous player IDs. Every server that should accept the same IDs must share it. If omitted, a random secret is generated and stored in identity.secret next to config.json. Can also be set with the IDENTITY_SECRET environment variable.
+   */
+  identitySecret?: string;
+  /**
+   * Path of the file match results are appended to, one JSON object per line, relative to the server directory. Defaults to "logs/matches.jsonl". Set to false to disable.
+   */
+  matchLog?: string | boolean;
+  /**
    * If this option is specified, the given HTTP header will be used to determine IP addresses.
    * If using nginx with the sample config, set it to "X-Real-IP".
    * If using Cloudflare, set it to "CF-Connecting-IP".

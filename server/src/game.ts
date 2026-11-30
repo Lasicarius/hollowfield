@@ -8,6 +8,7 @@ import { MapPings, type MapPing } from "@common/definitions/mapPings";
 import { ModeDefinition, ModeName, Modes } from "@common/definitions/modes";
 import { Obstacles, type ObstacleDefinition } from "@common/definitions/obstacles";
 import { SyncedParticles, type SyncedParticleDefinition } from "@common/definitions/syncedParticles";
+import { checkVersion, DisconnectCode, platformTag } from "@common/handshake";
 import { type JoinData } from "@common/packets/joinPacket";
 import { JoinedPacket } from "@common/packets/joinedPacket";
 import { DamageSources } from "@common/packets/killPacket";
@@ -44,12 +45,14 @@ import { Player, type PlayerSocketData } from "./objects/player";
 import { Projectile, ProjectileParams } from "./objects/projectile";
 import { SyncedParticle } from "./objects/syncedParticle";
 import { PluginManager } from "./pluginManager";
+import MatchLogPlugin from "./plugins/matchLogPlugin";
 import { Team } from "./team";
 import { Config } from "./utils/config";
 import { Grid } from "./utils/grid";
 import { IDAllocator } from "./utils/idAllocator";
 import { Cache, getAllLoots, getSpawnableLoots, ItemRegistry } from "./utils/lootHelpers";
 import { cleanUsername, modeFromMap } from "./utils/misc";
+import { verifyPlayerToken, versionInfo } from "./utils/net";
 import { MapIndicator } from "./objects/mapIndicator";
 
 export class Game implements GameData {
@@ -60,6 +63,8 @@ export class Game implements GameData {
     readonly grid: Grid;
     readonly pluginManager = new PluginManager(this);
 
+    /** The map this game was created with, including any parameters (`name:param`). */
+    readonly mapName: string;
     readonly modeName: ModeName;
     readonly mode: ModeDefinition;
 
@@ -248,11 +253,14 @@ export class Game implements GameData {
             startedTime: Number.MAX_VALUE // Makes it so games that haven't started yet are joined first
         });
 
+        this.mapName = map;
         this.mode = Modes[this.modeName = modeFromMap(map)];
 
         this.spawnWindow = mapOptions.gameSpawnWindow ?? GAME_SPAWN_WINDOW;
 
         void this.pluginManager.loadPlugins();
+        // Always on: records every player's result against their anonymous id
+        this.pluginManager.loadPlugin(MatchLogPlugin);
 
         const { width, height } = Maps[map.split(":")[0] as MapName];
         this.grid = new Grid(this, width, height);
@@ -309,6 +317,7 @@ export class Game implements GameData {
 
     tick(): void {
         const now = Date.now();
+        const tickStart = performance.now();
         this._dt = now - this._now;
         this._now = now;
 
@@ -539,7 +548,7 @@ export class Game implements GameData {
             // End the game in 1 second
             this.addTimeout(() => {
                 for (const player of this.connectedPlayers) {
-                    player.disconnect("Game ended");
+                    player.disconnect("Game ended", DisconnectCode.GameEnded);
                 }
                 this._stopped = true;
                 this.log("Ended");
@@ -549,13 +558,21 @@ export class Game implements GameData {
         // Record performance and start the next tick
         // THIS TICK COUNTER IS WORKING CORRECTLY!
         // It measures the time it takes to calculate a tick, not the time between ticks.
-        const tickTime = Date.now() - now;
+        // Measured with the high-resolution clock: at 40 TPS the budget is 25 ms,
+        // and whole milliseconds are too coarse to see how much of it is used.
+        const tickTime = performance.now() - tickStart;
         this._tickTimes.push(tickTime);
 
         if (this._tickTimes.length >= 200) {
             const mspt = Statistics.average(this._tickTimes);
             const stddev = Statistics.stddev(this._tickTimes);
-            this.log(`ms/tick: ${mspt.toFixed(2)} ± ${stddev.toFixed(2)} | Load: ${((mspt / this.idealDt) * 100).toFixed(1)}%`);
+            const worst = Math.max(...this._tickTimes);
+            const overBudget = this._tickTimes.filter(time => time > this.idealDt).length;
+            this.log(
+                `ms/tick: ${mspt.toFixed(2)} ± ${stddev.toFixed(2)} | max ${worst.toFixed(2)}`
+                + ` | over ${this.idealDt} ms budget: ${overBudget}/${this._tickTimes.length}`
+                + ` | Load: ${((mspt / this.idealDt) * 100).toFixed(1)}% | players: ${this.connectedPlayers.size}`
+            );
             this._tickTimes.length = 0;
         }
 
@@ -580,7 +597,7 @@ export class Game implements GameData {
 
     kill(): void {
         for (const player of this.connectedPlayers) {
-            player.disconnect("Game killed");
+            player.disconnect("Game killed", DisconnectCode.GameKilled);
         }
 
         this.setGameData({
@@ -748,20 +765,46 @@ export class Game implements GameData {
     // Called when a JoinPacket is sent by the client
     activatePlayer(player: Player, packet: JoinData): void {
         if (player.joined) return;
-        const rejectedBy = this.pluginManager.emit("player_will_join", { player, joinPacket: packet });
-        if (rejectedBy) {
-            player.disconnect(`Connection rejected by server plugin '${rejectedBy.constructor.name}'`);
+
+        // Versions first. If the protocol differs, the packet was only decoded
+        // up to its frozen prefix, so nothing else in it may be touched (and no
+        // plugin may see it).
+        const versions = versionInfo();
+        const verdict = packet.compatible
+            ? checkVersion({ protocolVersion: packet.protocolVersion, buildId: packet.buildId }, versions)
+            : "protocol";
+        if (verdict !== "ok") {
+            const who = `${platformTag(packet.platform)}, build ${packet.buildId || "-"}, protocol ${packet.protocolVersion}`;
+            if (verdict === "protocol") {
+                this.warn(`Refused join: protocol mismatch (${who}; server protocol ${versions.protocolVersion})`);
+                player.disconnect(
+                    `Update required: server protocol ${versions.protocolVersion}, yours ${packet.protocolVersion}`,
+                    DisconnectCode.ProtocolMismatch
+                );
+            } else {
+                this.warn(`Refused join: outdated build (${who}; expected build ${versions.clientBuildId})`);
+                player.disconnect(
+                    `Update required: current build ${versions.clientBuildId}, yours ${packet.buildId || "unknown"}`,
+                    DisconnectCode.ClientOutdated
+                );
+            }
             return;
         }
 
-        if (packet.protocolVersion !== GameConstants.protocolVersion) {
-            player.disconnect(`Invalid game version (expected ${GameConstants.protocolVersion}, was ${packet.protocolVersion})`);
+        const rejectedBy = this.pluginManager.emit("player_will_join", { player, joinPacket: packet });
+        if (rejectedBy) {
+            player.disconnect(`Connection rejected by server plugin '${rejectedBy.constructor.name}'`, DisconnectCode.Rejected);
             return;
         }
 
         if (!player.noName) {
             player.name = cleanUsername(packet.name);
         }
+
+        player.platform = packet.platform;
+        player.buildId = packet.buildId;
+        // A missing or forged token is not an error: the player simply stays anonymous
+        player.playerId = verifyPlayerToken(packet.playerToken);
 
         player.isMobile = packet.isMobile;
         const skin = packet.skin;
@@ -825,7 +868,12 @@ export class Game implements GameData {
             }, 3000);
         }
 
-        this.log(`"${player.name}" joined`);
+        this.log(
+            `"${player.name}" joined`,
+            player.socket === undefined
+                ? "[bot]"
+                : `[${platformTag(packet.platform)}, ${packet.isMobile ? "touch" : "keyboard+mouse"}, build ${packet.buildId || "-"}, id ${player.playerId ?? "none"}]`
+        );
         // Access log to store usernames for this connection
         if (Config.apiServer) {
             const username = player.name;
@@ -846,7 +894,7 @@ export class Game implements GameData {
         this.pluginManager.emit("player_did_join", { player, joinPacket: packet });
     }
 
-    removePlayer(player: Player, reason?: string): void {
+    removePlayer(player: Player, reason?: string, code?: DisconnectCode): void {
         if (player.disconnected) return;
         player.disconnected = true;
         this.aliveCountDirty = true;
@@ -932,7 +980,9 @@ export class Game implements GameData {
 
         try {
             if (reason) {
-                player.socket?.close(1000, reason);
+                // The code is what clients act on; the text is for people and logs.
+                // A close reason may be at most 123 bytes.
+                player.socket?.close(code ?? 1000, reason.slice(0, 120));
             } else {
                 player.socket?.close();
             }

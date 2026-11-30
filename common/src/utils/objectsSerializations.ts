@@ -196,6 +196,18 @@ interface ObjectSerialization<T extends ObjectCategory> {
     deserializeFull: (stream: SuroiByteStream) => FullDeserializationType<T>
 }
 
+/**
+ * Writes the two fields that precede every object's block in an update packet:
+ * its id and its category. `UpdatePacket.deserialize` reads them back.
+ *
+ * This lives here, beside the per-category serializers, so that no knowledge of
+ * the byte layout exists outside `common/`.
+ */
+export function writeObjectHeader(stream: SuroiByteStream, id: number, type: ObjectCategory): void {
+    stream.writeObjectId(id);
+    stream.writeObjectType(type);
+}
+
 export const ObjectSerializations: { [K in ObjectCategory]: ObjectSerialization<K> } = {
     //
     // Player serialization

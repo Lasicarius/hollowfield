@@ -7,6 +7,7 @@ import { PlayerSocketData } from "./objects/player";
 import { resetTeams } from "./server";
 import { Config } from "./utils/config";
 import { modeFromMap } from "./utils/misc";
+import { isOriginAllowed } from "./utils/net";
 import { getIP, getPunishment, parseRole, RateLimiter, serverLog, serverWarn, StaticOrSwitched, Switcher } from "./utils/serverHelpers";
 
 export enum WorkerMessages {
@@ -284,6 +285,10 @@ if (!Cluster.isPrimary) {
         port: Config.port + id + 1,
         routes: {
             "/play": async(req, res) => {
+                if (!isOriginAllowed(req.headers.get("origin"))) {
+                    return new Response("403 Forbidden", { status: 403 });
+                }
+
                 if (!game.allowJoin) {
                     return new Response("403 Forbidden");
                 }

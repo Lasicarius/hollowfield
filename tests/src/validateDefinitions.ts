@@ -1,7 +1,6 @@
 import { Perks } from "@common/definitions/items/perks";
 import { Modes, type ModeName } from "@common/definitions/modes";
 import { HitboxType, RectangleHitbox } from "@common/utils/hitbox";
-import { Config as ClientConfig } from "../../client/src/scripts/config";
 import { FireMode, GameConstants, Layers, RotationMode } from "../../common/src/constants";
 import { Buildings } from "../../common/src/definitions/buildings";
 import { Bullets } from "../../common/src/definitions/bullets";
@@ -3750,17 +3749,9 @@ logger.indent("Validating {collection name}s", () => {
 
 */
 
-logger.indent("Validating client config", () => {
-    const errorPath = tester.createPath("configs", "client config");
-
-    tester.assertReferenceExistsObject({
-        obj: ClientConfig,
-        field: "defaultRegion",
-        collection: ClientConfig.regions,
-        collectionName: "regions",
-        baseErrorPath: errorPath
-    });
-});
+// Upstream validated the client's compiled region table here. This fork's client
+// has none: regions come from the API at run time (see docs/PROTOCOL.md), and the
+// server side of that is covered by tests/src/networkTest.ts.
 
 const { fatalErrors, errors, warnings } = tester;
 const flags = process.argv.slice(2);

@@ -5,9 +5,16 @@ import { DefinitionType } from "./utils/objectDefinitions";
 
 const inventorySlotTypings = Object.freeze([DefinitionType.Gun, DefinitionType.Gun, DefinitionType.Melee, DefinitionType.Throwable] as const);
 export const GameConstants = {
-    // !!!!! NOTE: Increase this every time a byte stream change is made between latest release and master
-    // or a new item is added to a definition list
-    protocolVersion: 77,
+    // !!!!! NOTE: Increase this every time a byte stream change is made
+    // or an item is added to, removed from or reordered in a definition list.
+    //
+    // This fork counts from 1001 so its versions can never equal an upstream
+    // Suroi version (77 when we forked): an upstream client and one of ours must
+    // never look compatible by coincidence. When a merge from upstream changes
+    // the byte stream, bump this by one as for any other change.
+    //   1001: join packet starts with the frozen prefix (version, platform, build id)
+    //         and carries the anonymous player token; survivor and zombie skins added
+    protocolVersion: 1001,
     tps: 40,
     gridSize: 32,
     maxPosition: 1924,
@@ -25,7 +32,7 @@ export const GameConstants = {
         maxWeapons: inventorySlotTypings.length,
         nameMaxLength: 16,
         defaultName: "Player",
-        defaultSkin: "hazel_jumpsuit",
+        defaultSkin: "survivor",
         killLeaderMinKills: 3,
         maxMouseDist: 256,
         reviveTime: 8,

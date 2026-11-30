@@ -3,6 +3,7 @@ import { Numeric } from "@common/utils/math";
 import $ from "jquery";
 import { InputManager, type CompiledAction, type CompiledTuple } from "../managers/inputManager";
 import { FloatingWindow } from "../utils/floatingWindow";
+import { Store, StoreKeys } from "../utils/storage";
 import { sanitizeHTML } from "../utils/misc";
 import { type Command } from "./commands";
 import { evalQuery, extractCommandsAndArgs } from "./internals";
@@ -107,7 +108,6 @@ export class GameConsoleClass extends FloatingWindow<{
 
     private readonly _entries: ConsoleData[] = [];
 
-    private readonly _localStorageKey = "suroi_config";
 
     private readonly _history = new (class HistoryManager<T> {
         private readonly _backingSet = new Set<T>();
@@ -154,11 +154,11 @@ export class GameConsoleClass extends FloatingWindow<{
             binds: InputManager.binds.getAll()
         };
 
-        localStorage.setItem(this._localStorageKey, JSON.stringify(settings));
+        Store.set(StoreKeys.settings, JSON.stringify(settings));
     }
 
     readFromLocalStorage(): void {
-        const storedConfig = localStorage.getItem(this._localStorageKey);
+        const storedConfig = Store.get(StoreKeys.settings);
 
         const binds = JSON.parse(JSON.stringify(defaultBinds)) as GameSettings["binds"];
         let rewriteToLS = false;

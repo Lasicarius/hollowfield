@@ -196,6 +196,92 @@
             "required": ["url", "apiKey"],
             "additionalProperties": false
         },
+        "publicUrl": {
+            "description": "Public base URL of this main (API) server, as clients reach it, for example \"https://play.example.com\". Sent to clients in the region list. Defaults to http://<hostname>:<port>. Can also be set with the PUBLIC_URL environment variable.",
+            "type": "string"
+        },
+        "gameAddress": {
+            "description": "Public WebSocket address of a game server, sent to clients by /api/getGame. Placeholders: <port> is the game's real port (port + gameID + 1), <gameID> is the 0-based game ID, <slot> is gameID + 1.\nExample behind NGINX: \"wss://play.example.com/game/<port>\". Defaults to ws://<hostname>:<port>. Can also be set with the GAME_ADDRESS environment variable.",
+            "type": "string"
+        },
+        "region": {
+            "description": "The region this server belongs to. Shown in the client's server list.",
+            "type": "object",
+            "properties": {
+                "id": {
+                    "description": "Short identifier, for example \"eu\".",
+                    "type": "string"
+                },
+                "name": {
+                    "description": "Name shown to players.",
+                    "type": "string"
+                },
+                "flag": {
+                    "description": "Optional emoji flag shown before the name.",
+                    "type": "string"
+                }
+            },
+            "required": ["id", "name"],
+            "additionalProperties": false
+        },
+        "regions": {
+            "description": "Other regions a client may switch to. This server's own region is always listed first and must not be repeated here.",
+            "type": "array",
+            "items": {
+                "type": "object",
+                "properties": {
+                    "id": {
+                        "type": "string"
+                    },
+                    "name": {
+                        "type": "string"
+                    },
+                    "flag": {
+                        "type": "string"
+                    },
+                    "apiUrl": {
+                        "description": "Public base URL of that region's main server.",
+                        "type": "string"
+                    }
+                },
+                "required": ["id", "name", "apiUrl"],
+                "additionalProperties": false
+            }
+        },
+        "allowedOrigins": {
+            "description": "Web origins allowed to call the API and open sockets, for example [\"https://play.example.com\", \"capacitor://localhost\"]. \"*\" inside an entry matches any run of host characters (\"https://*.example.com\"); the single entry \"*\" allows everything. If omitted, every origin is allowed, which is only appropriate for local development.\nRequests without an Origin header (non-browser clients) are always allowed. Can also be set with the ALLOWED_ORIGINS environment variable (comma-separated).",
+            "type": "array",
+            "items": {
+                "type": "string"
+            }
+        },
+        "clientBuild": {
+            "description": "Which client build this server expects. Used to tell cached clients that they are out of date.",
+            "type": "object",
+            "properties": {
+                "id": {
+                    "description": "The expected build ID. Usually left unset so it is read from \"file\". Can also be set with the CLIENT_BUILD_ID environment variable.",
+                    "type": "string"
+                },
+                "file": {
+                    "description": "Path to the build.json written by the client build, relative to the server directory. Defaults to \"../client/dist/build.json\". Ignored in development.",
+                    "type": "string"
+                },
+                "enforce": {
+                    "description": "If true (the default), a client whose build ID differs from the expected one is refused and told to update. If false, the mismatch is only reported by the API.",
+                    "type": "boolean"
+                }
+            },
+            "additionalProperties": false
+        },
+        "identitySecret": {
+            "description": "Secret used to sign anonymous player IDs. Every server that should accept the same IDs must share it. If omitted, a random secret is generated and stored in identity.secret next to config.json. Can also be set with the IDENTITY_SECRET environment variable.",
+            "type": "string"
+        },
+        "matchLog": {
+            "description": "Path of the file match results are appended to, one JSON object per line, relative to the server directory. Defaults to \"logs/matches.jsonl\". Set to false to disable.",
+            "type": ["string", "boolean"]
+        },
         "ipHeader": {
             "description": "If this option is specified, the given HTTP header will be used to determine IP addresses.\nIf using nginx with the sample config, set it to \"X-Real-IP\".\nIf using Cloudflare, set it to \"CF-Connecting-IP\".\nIf not using a reverse proxy, this option should be omitted.",
             "type": "string"

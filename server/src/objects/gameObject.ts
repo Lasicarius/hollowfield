@@ -2,7 +2,7 @@ import { Layer, ObjectCategory } from "@common/constants";
 import { DamageSources } from "@common/packets/killPacket";
 import { makeGameObjectTemplate } from "@common/utils/gameObject";
 import { type Hitbox } from "@common/utils/hitbox";
-import { ObjectSerializations, type FullData } from "@common/utils/objectsSerializations";
+import { ObjectSerializations, writeObjectHeader, type FullData } from "@common/utils/objectsSerializations";
 import { SuroiByteStream } from "@common/utils/suroiByteStream";
 import { type Vector } from "@common/utils/vector";
 import { type Game } from "../game";
@@ -98,8 +98,7 @@ export abstract class BaseGameObject<Cat extends ObjectCategory = ObjectCategory
         const stream = this.partialStream;
         stream.index = 0;
 
-        stream.writeObjectId(this.id);
-        stream.writeObjectType(this.type);
+        writeObjectHeader(stream, this.id, this.type);
 
         ObjectSerializations[this.type].serializePartial(stream, this.data);
     }

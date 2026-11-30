@@ -3,11 +3,26 @@ import { Badges, type BadgeDefinition } from "../definitions/badges";
 import { Emotes, type EmoteDefinition } from "../definitions/emotes";
 import { type SkinDefinition } from "../definitions/items/skins";
 import { Loots } from "../definitions/loots";
+import { BUILD_ID_MAX_LENGTH, PLAYER_TOKEN_MAX_LENGTH, type Platform, readShortAscii, writeShortAscii } from "../handshake";
 import { Packet, PacketType } from "./packet";
 
 export interface JoinData {
     readonly type: PacketType.Join
+
+    // --- Frozen prefix: present and identical in every protocol version ---
     readonly protocolVersion: number
+    readonly platform: Platform
+    readonly buildId: string
+
+    /**
+     * False when the sender's protocol version is not ours. Nothing after the
+     * prefix was decoded in that case, so no other field may be read.
+     */
+    readonly compatible: boolean
+
+    // --- Version-specific body ---
+    /** Server-issued anonymous identity token, if the client has one. */
+    readonly playerToken?: string
     readonly name: string
     readonly isMobile: boolean
 
@@ -17,12 +32,30 @@ export interface JoinData {
     readonly emotes: ReadonlyArray<EmoteDefinition | undefined>
 }
 
-// protocol version is automatically set; use this type when
-// creating an object for use by a JoinPacket
-export type JoinPacketCreation = Omit<JoinData, "protocolVersion">;
+// The protocol version and the compatibility flag are set by the packet itself;
+// use this type when creating an object for use by a JoinPacket
+export type JoinPacketCreation = Omit<JoinData, "protocolVersion" | "compatible">;
 
+/*
+    Wire layout. The first three fields are the frozen prefix: every client we
+    ever ship, in any shell, sends them first and in this encoding, so a server
+    can always tell which version it is talking to before it tries to decode
+    anything else. Never reorder, resize or insert before them.
+
+        uint16   protocolVersion
+        uint8    platform           (Platform enum)
+        uint8+n  buildId            (length byte, then ASCII)
+        ---- everything below may change between protocol versions ----
+        2 bytes  flags              (isMobile, hasBadge, emote slots 0-7)
+        uint8+n  playerToken        (length byte, then ASCII; length 0 = none)
+        name, skin, badge?, emotes
+*/
 export const JoinPacket = new Packet<JoinPacketCreation, JoinData>(PacketType.Join, {
     serialize(stream, data) {
+        stream.writeUint16(GameConstants.protocolVersion);
+        stream.writeUint8(data.platform);
+        writeShortAscii(stream, data.buildId, BUILD_ID_MAX_LENGTH);
+
         const emotes = data.emotes;
         const hasBadge = data.badge !== undefined;
         stream.writeBooleanGroup2(
@@ -38,7 +71,7 @@ export const JoinPacket = new Packet<JoinPacketCreation, JoinData>(PacketType.Jo
             emotes[7] !== undefined
         );
 
-        stream.writeUint16(GameConstants.protocolVersion);
+        writeShortAscii(stream, data.playerToken ?? "", PLAYER_TOKEN_MAX_LENGTH);
         stream.writePlayerName(data.name);
 
         Loots.writeToStream(stream, data.skin);
@@ -55,6 +88,20 @@ export const JoinPacket = new Packet<JoinPacketCreation, JoinData>(PacketType.Jo
     },
 
     deserialize(stream, data) {
+        data.protocolVersion = stream.readUint16();
+        data.platform = stream.buffer.byteLength > stream.index ? stream.readUint8() : 0;
+        data.buildId = readShortAscii(stream, BUILD_ID_MAX_LENGTH);
+
+        if (data.protocolVersion !== GameConstants.protocolVersion) {
+            // The rest of the message was laid out by another protocol version.
+            // Decoding it would read garbage or run off the end of the buffer,
+            // so skip it and let the receiver answer with a version mismatch.
+            data.compatible = false;
+            stream.index = stream.buffer.byteLength;
+            return;
+        }
+        data.compatible = true;
+
         const [
             isMobile,
             hasBadge,
@@ -62,7 +109,9 @@ export const JoinPacket = new Packet<JoinPacketCreation, JoinData>(PacketType.Jo
         ] = stream.readBooleanGroup2();
         data.isMobile = isMobile;
 
-        data.protocolVersion = stream.readUint16();
+        const playerToken = readShortAscii(stream, PLAYER_TOKEN_MAX_LENGTH);
+        if (playerToken) data.playerToken = playerToken;
+
         data.name = stream.readPlayerName().split(/<[^>]+>/g).join("").trim(); // Regex strips out HTML
 
         data.skin = Loots.readFromStream(stream);

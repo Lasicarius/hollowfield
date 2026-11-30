@@ -1,6 +1,7 @@
 import { PacketDataIn, PacketDataOut, PacketType } from "@common/packets/packet";
 import { WebSocket, type MessageEvent } from "ws";
 import { GameConstants, InputActions, ObjectCategory } from "../../common/src/constants";
+import { Platform } from "../../common/src/handshake";
 import { EmoteCategory, Emotes, type EmoteDefinition } from "../../common/src/definitions/emotes";
 import { Skins, type SkinDefinition } from "../../common/src/definitions/items/skins";
 import { InputPacket, areDifferent, type InputAction, type InputData } from "../../common/src/packets/inputPacket";
@@ -14,14 +15,39 @@ import { Vec, type Vector } from "../../common/src/utils/vector";
 
 console.log("start");
 
+/*
+    Load test: connects simulated clients over real WebSockets and reports what
+    each one costs in bandwidth.
+
+    Settings come from the environment, so the same script runs against a local
+    server and against staging:
+      API_URL        API base URL                         (default http://127.0.0.1:8000)
+      BOT_COUNT      number of clients                    (default 70)
+      JOIN_DELAY     milliseconds between joins           (default 10)
+      DURATION       stop after this many seconds         (default: run until all bots are dead)
+      TOUCH_SHARE    fraction of bots that send touch input instead of keyboard and mouse (default 0)
+      REJOIN         "true" to rejoin a bot when it dies  (default false)
+      PASSIVE        "true" makes bots walk but never attack, so the match stays full for the whole run
+      ORIGIN         Origin header to send, for servers with an origin allow-list
+
+    The server's tick duration is not visible from here; read it from the game
+    server's log ("ms/tick: ...").
+*/
+const env = (name: string): string | undefined => process.env[name]?.trim() || undefined;
+
 const config = {
-    mainAddress: "http://127.0.0.1:8000",
-    gameAddress: "ws://127.0.0.1:<gameID>",
-    offset: 8001,
-    botCount: 70,
-    joinDelay: 10,
-    rejoinOnDeath: false
+    mainAddress: (env("API_URL") ?? "http://127.0.0.1:8000").replace(/\/+$/, ""),
+    botCount: Number(env("BOT_COUNT") ?? 70),
+    joinDelay: Number(env("JOIN_DELAY") ?? 10),
+    duration: Number(env("DURATION") ?? 0),
+    touchShare: Number(env("TOUCH_SHARE") ?? 0),
+    rejoinOnDeath: env("REJOIN") === "true",
+    passive: env("PASSIVE") === "true",
+    origin: env("ORIGIN")
 };
+
+/** Bytes and messages across all bots, for the bandwidth report. */
+const traffic = { bytesIn: 0, bytesOut: 0, messagesIn: 0, messagesOut: 0, largestMessage: 0 };
 
 const skins: readonly ReferenceTo<SkinDefinition>[] = Skins.definitions
     .filter(({ hideFromLoadout, rolesRequired }) => !hideFromLoadout && !rolesRequired)
@@ -80,9 +106,12 @@ class Bot {
 
     private _lastInputPacket?: InputData;
 
-    constructor(readonly id: number, gameID: number) {
+    /** Touch bots send an analogue direction, as a phone does; the rest send the four direction keys. */
+    readonly touch = Math.random() < config.touchShare;
+
+    constructor(readonly id: number, gameID: number, address: string) {
         this.gameID = gameID;
-        this._ws = new WebSocket(`${config.gameAddress.replace("<gameID>", (gameID + config.offset).toString())}/play`);
+        this._ws = new WebSocket(`${address}/play`, config.origin ? { origin: config.origin } : undefined);
         this._ws.addEventListener("error", console.error);
 
         this._ws.addEventListener("open", this.join.bind(this));
@@ -97,6 +126,11 @@ class Bot {
         this._emotes = Array.from({ length: 6 }, () => pickRandomInArray(emotes));
 
         this._ws.onmessage = (message: MessageEvent): void => {
+            const size = (message.data as ArrayBuffer).byteLength;
+            traffic.bytesIn += size;
+            traffic.messagesIn++;
+            if (size > traffic.largestMessage) traffic.largestMessage = size;
+
             const stream = new PacketStream(message.data as ArrayBuffer);
             while (true) {
                 try {
@@ -182,8 +216,10 @@ class Bot {
 
         this.sendPacket(
             JoinPacket.create({
+                platform: this.touch ? Platform.WebMobile : Platform.WebDesktop,
+                buildId: env("BUILD_ID") ?? "loadtest",
                 name,
-                isMobile: false,
+                isMobile: this.touch,
                 skin: Skins.reify(pickRandomInArray(skins)),
                 emotes: this._emotes
             })
@@ -194,7 +230,10 @@ class Bot {
         this._stream.stream.index = 0;
         this._stream.serialize(packet);
 
-        this._ws.send(this._stream.getBuffer());
+        const buffer = this._stream.getBuffer();
+        traffic.bytesOut += buffer.byteLength;
+        traffic.messagesOut++;
+        this._ws.send(buffer);
     }
 
     private _dontCommitGrenadeSuicideTimer?: NodeJS.Timeout;
@@ -252,10 +291,16 @@ class Bot {
             actions.push({ type: InputActions.EquipItem, slot: random(0, 1) });
         }
 
+        const { up, down, left, right } = this._moving;
+        const moving = up || down || left || right;
         const inputPacket = InputPacket.create({
-            movement: { ...this._moving },
-            attacking: (this._shootStart || aimhax) && !this._grenadeSuicidePrevention,
-            isMobile: false,
+            movement: this.touch ? { up: false, down: false, left: false, right: false } : { ...this._moving },
+            attacking: !config.passive && (this._shootStart || aimhax) && !this._grenadeSuicidePrevention,
+            ...(
+                this.touch
+                    ? { isMobile: true, mobile: { moving, angle: Math.atan2(+down - +up, +right - +left) } }
+                    : { isMobile: false }
+            ),
             turning: true,
             rotation: this._angle,
             distanceToMouse: this._distanceToMouse,
@@ -319,16 +364,54 @@ class Bot {
 }
 
 const createBot = async(id: number): Promise<Bot> => {
+    const query = new URLSearchParams({
+        protocol: GameConstants.protocolVersion.toString(),
+        build: env("BUILD_ID") ?? "loadtest",
+        platform: "web-desktop"
+    });
     const gameData = await (
-        await fetch(`${config.mainAddress}/api/getGame`)
-    ).json() as { success: true, gameID: number } | { success: false };
+        await fetch(`${config.mainAddress}/api/getGame?${query.toString()}`, config.origin ? { headers: { origin: config.origin } } : undefined)
+    ).json() as { success: true, gameID: number, address: string } | { success: false, reason?: string };
 
     if (!gameData.success) {
-        throw new Error("Error finding game.");
+        throw new Error(`Error finding game: ${gameData.reason ?? "no reason given"}`);
     }
 
-    return new Bot(id, gameData.gameID);
+    // The game's address comes from the API, exactly as it does for the real client
+    return new Bot(id, gameData.gameID, gameData.address);
 };
+
+const startTime = Date.now();
+let lastReport = { time: startTime, ...traffic };
+
+function report(final = false): void {
+    const now = Date.now();
+    const seconds = (now - lastReport.time) / 1000;
+    const clients = Math.max(bots.filter(bot => bot.connected).length, 1);
+    const perClient = (bytes: number): string => (bytes / seconds / clients).toFixed(0);
+
+    console.log(
+        `[load] t=${((now - startTime) / 1000).toFixed(0)}s clients=${bots.filter(bot => bot.connected).length}`,
+        `| down ${perClient(traffic.bytesIn - lastReport.bytesIn)} B/s per client, ${((traffic.messagesIn - lastReport.messagesIn) / seconds / clients).toFixed(1)} msg/s`,
+        `| up ${perClient(traffic.bytesOut - lastReport.bytesOut)} B/s per client, ${((traffic.messagesOut - lastReport.messagesOut) / seconds / clients).toFixed(1)} msg/s`,
+        `| largest message ${traffic.largestMessage} B`
+    );
+    lastReport = { time: now, ...traffic };
+
+    if (final) {
+        const total = (now - startTime) / 1000;
+        console.log(`[load] totals over ${total.toFixed(0)}s: ${(traffic.bytesIn / 1024).toFixed(0)} KiB down, ${(traffic.bytesOut / 1024).toFixed(0)} KiB up across all clients`);
+    }
+}
+setInterval(report, 5000);
+
+if (config.duration > 0) {
+    setTimeout(() => {
+        report(true);
+        console.log(`Duration of ${config.duration}s reached, exiting.`);
+        process.exit();
+    }, config.duration * 1000);
+}
 
 void (async() => {
     const { botCount, joinDelay } = config;
@@ -362,6 +445,7 @@ setInterval(async() => {
     }
 
     if (bots.length === 0 && allBotsJoined) {
+        report(true);
         console.log("All bots died or disconnected, exiting.");
         process.exit();
     }

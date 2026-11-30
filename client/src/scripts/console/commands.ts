@@ -17,7 +17,9 @@ import { Numeric } from "@common/utils/math";
 import { handleResult, type Result } from "@common/utils/misc";
 import { DefinitionType, type ReferenceTo } from "@common/utils/objectDefinitions";
 import { Rectangle, RendererType, Sprite, VERSION } from "pixi.js";
-import { Config, type ServerInfo } from "../config";
+import { platformTag } from "@common/handshake";
+import { ClientConfig } from "../config";
+import { Store } from "../utils/storage";
 import { Game } from "../game";
 import { CameraManager } from "../managers/cameraManager";
 import { EmoteWheelManager, MapPingWheelManager } from "../managers/emoteWheelManager";
@@ -1699,7 +1701,9 @@ export function setUpCommands(): void {
         function(raw): undefined {
             const data = {
                 version: APP_VERSION,
-                api_url: API_URL,
+                build_id: ClientConfig.buildId,
+                platform: platformTag(ClientConfig.platform),
+                api_url: ClientConfig.apiUrl,
                 client_protocol_version: GameConstants.protocolVersion,
                 pixi: {
                     version: VERSION,
@@ -1713,8 +1717,7 @@ export function setUpCommands(): void {
                     language: navigator.language,
                     online: navigator.onLine
                 },
-                regions: Config.regions as unknown as Record<string, ServerInfo>,
-                default_region: Config.defaultRegion
+                persistent_storage: Store.persistent
             };
 
             if (handleResult(Casters.toBoolean(raw ?? "false"), () => false)) {
@@ -1736,21 +1739,7 @@ export function setUpCommands(): void {
                         }
 
                         return `${retVal}</ul>`;
-                    })({
-                        ...data,
-                        regions: Object.fromEntries(
-                            Object.entries(data.regions).map(
-                                ([k, v]) => [
-                                    k,
-                                    {
-                                        ...v,
-                                        ...(typeof v.teamModeSwitchTime === "number" ? { teamModeSwitchTime: new Date(v.teamModeSwitchTime) } : {}),
-                                        ...(typeof v.teamMode === "number" ? { teamMode: TeamMode[v.teamMode] } : {})
-                                    }
-                                ]
-                            )
-                        )
-                    })
+                    })(data)
                 );
             }
         },

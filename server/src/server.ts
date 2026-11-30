@@ -1,7 +1,9 @@
 import Cluster from "node:cluster";
 import { URLSearchParams } from "node:url";
+import { Brand } from "@common/brand";
 import { GameConstants, TeamMode } from "@common/constants";
 import { Badges } from "@common/definitions/badges";
+import { checkVersion, platformFromTag } from "@common/handshake";
 import { Skins } from "@common/definitions/items/skins";
 import { CustomTeamMessage, PunishmentMessage } from "@common/typings";
 import os from "os";
@@ -10,7 +12,8 @@ import { GameManager } from "./gameManager";
 import { CustomTeam, CustomTeamPlayer, CustomTeamPlayerContainer } from "./team";
 import { Config } from "./utils/config";
 import { cleanUsername } from "./utils/misc";
-import { corsHeaders, getIP, getPunishment, getSearchParams, parseRole, RateLimiter, serverError, serverLog } from "./utils/serverHelpers";
+import * as Net from "./utils/net";
+import { getIP, getPunishment, getSearchParams, parseRole, RateLimiter, serverError, serverLog, serverWarn } from "./utils/serverHelpers";
 
 let customTeams: Map<string, CustomTeam> | undefined;
 let teamsCreated: RateLimiter | undefined;
@@ -114,20 +117,60 @@ if (Cluster.isPrimary && require.main === module) {
         ? new RateLimiter(Config.maxCustomTeams)
         : undefined;
 
+    // New anonymous identities one address may request per minute. Generous,
+    // because a whole household or office can sit behind one address.
+    const identitiesIssued = new RateLimiter(30, 60000);
+
+    /**
+     * Wraps an API handler with the origin allow-list, CORS headers and the
+     * preflight reply, so no route can forget them. A handler returns either a
+     * plain object, sent as JSON, or a Response.
+     */
+    type ApiServer = Parameters<typeof getIP>[1];
+    const api = (
+        handler: (req: Bun.BunRequest, server: ApiServer) => unknown
+    ) => async(req: Bun.BunRequest, server: ApiServer): Promise<Response> => {
+        const origin = req.headers.get("origin");
+        if (!Net.isOriginAllowed(origin)) {
+            return Response.json({ success: false, reason: "origin_not_allowed" }, { status: 403 });
+        }
+
+        const headers = Net.corsHeadersFor(origin);
+        if (req.method === "OPTIONS") return new Response(null, { status: 204, headers });
+
+        const result = await handler(req, server);
+        if (result instanceof Response) {
+            for (const [name, value] of Object.entries(headers)) result.headers.set(name, value);
+            return result;
+        }
+        // Version and matchmaking answers must never come from a cache
+        return Response.json(result, { headers: { ...headers, "Cache-Control": "no-store" } });
+    };
+
     Bun.serve({
         hostname: Config.hostname,
         port: Config.port,
         routes: {
-            "/api/serverInfo": async(req, res) => {
+            "/api/serverInfo": api(async(req, res) => {
+                // Set DEBUG_CLIENT_IP=1 briefly after changing proxies to check that the
+                // address used for per-address limits is the player's and not a proxy's.
+                // It only writes to the server log; nothing is added to the response.
+                if (process.env.DEBUG_CLIENT_IP === "1") {
+                    serverLog(`DEBUG_CLIENT_IP: request seen from "${getIP(req, res)}"`);
+                }
+
                 let punishment: PunishmentMessage | undefined;
-                if (new URLSearchParams(req.url.slice(req.url.indexOf("?"))).get("checkPunishments") === "true") {
+                if (getSearchParams(req).get("checkPunishments") === "true") {
                     punishment = await getPunishment(getIP(req, res));
                 }
 
                 const { playerCount, teamMode, map, mode, nextMode } = gameManager;
 
-                return Response.json({
-                    protocolVersion: GameConstants.protocolVersion,
+                return {
+                    ...Net.versionInfo(),
+                    serverVersion: version,
+                    region: Net.region.id,
+                    regions: Net.regions,
                     playerCount,
                     teamMode: teamMode.current,
                     nextTeamMode: teamMode.next,
@@ -136,25 +179,69 @@ if (Cluster.isPrimary && require.main === module) {
                     nextMode,
                     modeSwitchTime: map.nextSwitch ? map.nextSwitch - Date.now() : undefined,
                     punishment
-                }, corsHeaders);
-            },
-            "/api/getGame": async req => {
+                };
+            }),
+            "/api/getGame": api(async req => {
+                const searchParams = getSearchParams(req);
+                const versions = Net.versionInfo();
+
+                // A client that states its version gets a straight answer before it
+                // opens a socket. Clients that do not (older tools) are still caught
+                // by the same check when their join packet arrives.
+                const clientProtocol = searchParams.get("protocol");
+                if (clientProtocol !== null) {
+                    const verdict = checkVersion(
+                        { protocolVersion: Number(clientProtocol), buildId: searchParams.get("build") ?? "" },
+                        versions
+                    );
+                    if (verdict !== "ok") {
+                        const platform = platformFromTag(searchParams.get("platform"));
+                        serverWarn(
+                            `Refused matchmaking: ${verdict} mismatch`,
+                            `(client protocol ${clientProtocol}, build ${searchParams.get("build") ?? "-"},`,
+                            `platform ${platform === undefined ? "-" : searchParams.get("platform")})`
+                        );
+                        return { success: false, reason: "update_required", mismatch: verdict, ...versions };
+                    }
+                }
+
                 let gameID: number | undefined;
-                const teamID = gameManager.teamMode.current !== TeamMode.Solo && getSearchParams(req).get("teamID");
+                const teamID = gameManager.teamMode.current !== TeamMode.Solo && searchParams.get("teamID");
                 if (teamID) {
                     gameID = customTeams?.get(teamID)?.gameID;
                 } else {
                     gameID = await gameManager.findGame();
                 }
 
-                return Response.json(
-                    gameID !== undefined
-                        ? { success: true, gameID, mode: gameManager.mode }
-                        : { success: false },
-                    corsHeaders
-                );
-            },
+                return gameID !== undefined
+                    ? {
+                        success: true,
+                        gameID,
+                        mode: gameManager.mode,
+                        address: Net.gameAddressFor(gameID),
+                        region: Net.region.id,
+                        ...versions
+                    }
+                    : { success: false, reason: "no_game_available", ...versions };
+            }),
+            "/api/identity": api((req, res) => {
+                if (req.method !== "POST") {
+                    return Response.json({ success: false, reason: "method_not_allowed" }, { status: 405 });
+                }
+
+                const ip = getIP(req, res);
+                if (identitiesIssued.isLimited(ip)) {
+                    return Response.json({ success: false, reason: "rate_limited" }, { status: 429 });
+                }
+                identitiesIssued.increment(ip);
+
+                return { success: true, playerToken: Net.issuePlayerToken() };
+            }),
             "/team": async(req, res) => {
+                if (!Net.isOriginAllowed(req.headers.get("origin"))) {
+                    return new Response("403 Forbidden", { status: 403 });
+                }
+
                 const ip = getIP(req, res);
                 const searchParams = getSearchParams(req);
                 let punishmentMessage: string | undefined;
@@ -237,8 +324,18 @@ if (Cluster.isPrimary && require.main === module) {
     });
 
     process.stdout.write("\x1Bc"); // clears screen
-    serverLog(`Suroi Server v${version}`);
+    serverLog(`${Brand.name} Server v${version} (protocol ${GameConstants.protocolVersion})`);
     serverLog(`Listening on ${Config.hostname}:${Config.port}`);
+    serverLog(`Public URL: ${Net.publicUrl} | region: ${Net.region.id} | games at: ${Net.gameAddressFor(0)}`);
+    serverLog(`Allowed origins: ${Net.allowedOriginsSummary}`);
+    {
+        const { clientBuildId, enforceClientBuild } = Net.versionInfo();
+        serverLog(
+            clientBuildId === undefined
+                ? "Expected client build: unknown (any build may join)"
+                : `Expected client build: ${clientBuildId} (${enforceClientBuild ? "enforced" : "reported only"})`
+        );
+    }
     serverLog("Press Ctrl+C to exit.");
 
     void gameManager.newGame(0);

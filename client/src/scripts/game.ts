@@ -11,6 +11,7 @@ import { type LootDefinition, type WeaponDefinition } from "@common/definitions/
 import type { ColorKeys, ModeDefinition, ModeName } from "@common/definitions/modes";
 import { Modes } from "@common/definitions/modes";
 import type { JoinedData } from "@common/packets/joinedPacket";
+import { DisconnectCode, requiresUpdate } from "@common/handshake";
 import { JoinPacket } from "@common/packets/joinPacket";
 import { PacketType, type DataSplit, type PacketDataIn, type PacketDataOut } from "@common/packets/packet";
 import { PacketStream } from "@common/packets/packetStream";
@@ -30,6 +31,7 @@ import $ from "jquery";
 import { Application, Color, Container, loadTextures } from "pixi.js";
 import "pixi.js/prepare";
 import { setUpCommands } from "./console/commands";
+import { ClientConfig } from "./config";
 import { GameConsole } from "./console/gameConsole";
 import { defaultClientCVars } from "./console/variables";
 import { CameraManager } from "./managers/cameraManager";
@@ -58,7 +60,9 @@ import { autoPickup, fetchServerData, finalizeUI, resetPlayButtons, setUpUI, tea
 import { EMOTE_SLOTS, LAYER_TRANSITION_DELAY, PERK_MESSAGE_FADE_TIME, PIXI_SCALE, UI_DEBUG_MODE } from "./utils/constants";
 import { DebugRenderer } from "./utils/debugRenderer";
 import { setUpNetGraph } from "./utils/graph/netGraph";
+import { Identity } from "./utils/identity";
 import { loadSpritesheets, SuroiSprite } from "./utils/pixi";
+import { showUpdateScreenForClose } from "./utils/updateScreen";
 import { translate, initTranslation } from "./utils/translations/translations";
 import { type TranslationKeys } from "./utils/translations/typings";
 import { Tween, type TweenOptions } from "./utils/tween";
@@ -859,6 +863,9 @@ export const Game = new (class Game {
 
             let skin: typeof defaultClientCVars["cv_loadout_skin"];
             this.sendPacket(JoinPacket.create({
+                platform: ClientConfig.platform,
+                buildId: ClientConfig.buildId,
+                playerToken: Identity.token,
                 isMobile: InputManager.isMobile,
                 name: GameConsole.getBuiltInCVar("cv_player_name"),
                 skin: Skins.fromStringSafe(
@@ -953,10 +960,10 @@ export const Game = new (class Game {
 
             const reason = e.reason || "Connection lost";
 
-            if (reason.startsWith("Invalid game version")) {
-                alert(reason);
-                // reload the page with a time stamp to try clearing cache
-                location.search = `t=${Date.now()}`;
+            // The server acts on close codes, not on the reason text: these two
+            // mean this copy of the client is too old to play (see DisconnectCode)
+            if (requiresUpdate(e.code)) {
+                showUpdateScreenForClose(e.code === DisconnectCode.ProtocolMismatch ? "protocol" : "build");
             }
 
             if (!this.gameOver) {

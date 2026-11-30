@@ -7,6 +7,7 @@
     "spawn": { "mode": "default" },
     "maxPlayersPerGame": 80,
     "maxGames": 5,
+    "region": { "id": "local", "name": "Local server" },
     "roles": {
         "developr": { "password": "developr", "isDev": true },
         "dev_managr": { "password": "dev_managr" },

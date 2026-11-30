@@ -1,4 +1,5 @@
 import { AnimationType, GameConstants, InputActions, Layer, ObjectCategory, PlayerActions, SpectateActions } from "@common/constants";
+import { DisconnectCode, type Platform } from "@common/handshake";
 import { type BadgeDefinition } from "@common/definitions/badges";
 import { Emotes, type EmoteDefinition } from "@common/definitions/emotes";
 import { Ammos } from "@common/definitions/items/ammos";
@@ -401,6 +402,21 @@ export class Player extends BaseGameObject.derive(ObjectCategory.Player) {
 
     isMobile!: boolean;
 
+    /** Which shell the client runs in, from the join packet. Undefined for server-side bots. */
+    platform?: Platform;
+
+    /** The client's build id, from the join packet. */
+    buildId?: string;
+
+    /**
+     * Server-issued anonymous identity, present when the client sent a token
+     * that we signed. Match results are logged against it.
+     */
+    playerId?: string;
+
+    /** True once this player's result has been written to the match log. */
+    resultLogged = false;
+
     /**
      * Whether the player is attacking as of last update
      */
@@ -679,12 +695,12 @@ export class Player extends BaseGameObject.derive(ObjectCategory.Player) {
 
         game.addTimeout(() => {
             if (!this.joined) {
-                this.disconnect("JoinPacket not received after 5 seconds");
+                this.disconnect("JoinPacket not received after 5 seconds", DisconnectCode.JoinTimeout);
             }
         }, 5000);
 
         this.loadout = {
-            skin: Loots.fromString("hazel_jumpsuit"),
+            skin: Loots.fromString(GameConstants.player.defaultSkin),
             emotes: [
                 Emotes.fromStringSafe("happy_face"),
                 Emotes.fromStringSafe("thumbs_up"),
@@ -2598,8 +2614,12 @@ export class Player extends BaseGameObject.derive(ObjectCategory.Player) {
         this._packets.push(packet);
     }
 
-    disconnect(reason?: string): void {
-        this.game.removePlayer(this, reason);
+    /**
+     * @param reason Text for the close frame; shown to the player and logged
+     * @param code WebSocket close code from {@link DisconnectCode}. Clients act on this, not on the text
+     */
+    disconnect(reason?: string, code?: DisconnectCode): void {
+        this.game.removePlayer(this, reason, code);
     }
 
     sendData(buffer: ArrayBuffer): void {
