@@ -1367,12 +1367,30 @@ async function child(): Promise<void> {
                 const bot = brain.adoptBot(b) as unknown as { _clear: (a: number, d: number) => boolean, _backAway: (e: PlayerT, now: number) => void, _scan: (now: number) => void };
                 for (let i = 0; i < 8; i++) bot._clear(i, 3);
                 for (let i = 0; i < 4; i++) bot._backAway(human, game.now);
+                // Guns it wants, within its loot range but out of its sight and farther than the
+                // 3 units at which it takes loot without a sight check: every look uses its checks.
+                // The bot stands inside a building, the guns lie outside its walls
+                const { Loots } = await import("../../common/src/definitions/loots");
+                const room = brain.places.places.find(place => place.layer === Layer.Ground && brain.places.pointInside(nav, place, 2) !== undefined);
+                const spot = room === undefined ? undefined : brain.places.pointInside(nav, room, 2);
+                if (spot !== undefined) teleport(b, Vec(spot.x, spot.y));
+                const at = { x: b.position.x, y: b.position.y, layer: b.layer };
+                let guns = 0;
+                for (let i = 0; i < 20000 && guns < 12; i++) {
+                    const a = Math.random() * Math.PI * 2;
+                    const r = 5 + Math.random() * (Tuning.bots.lootRange - 7);
+                    const c = Vec(b.position.x + Math.cos(a) * r, b.position.y + Math.sin(a) * r);
+                    if (!openGround(nav, c.x, c.y, Layer.Ground) || losOwn(at, { x: c.x, y: c.y, layer: Layer.Ground })) continue;
+                    if (game.addLoot(Loots.fromString("ak47"), c, Layer.Ground, { pushVel: 0, jitterSpawn: false }) !== undefined) guns++;
+                }
                 losArgs.clear();
                 calls = 0;
                 for (let i = 0; i < 4; i++) bot._scan(game.now);
                 check("sight and straight-walk checks reuse their points (canSee, _clear, _backAway, _scan)",
-                    losCanSee <= 2 && walkArgs.size <= 2 && losArgs.size <= 2,
+                    losCanSee <= 2 && walkArgs.size <= 2 && losArgs.size <= 2 && calls > 0,
                     `distinct points: canSee ${losCanSee}, walking ${walkArgs.size}, loot sight ${losArgs.size} over ${calls} checks`);
+                check(`${guns} wanted guns in range, none in sight: at most ${Tuning.ai.sightChecks} sight checks per look for loot`,
+                    guns >= 8 && calls > 0 && calls <= 4 * Tuning.ai.sightChecks, `${calls} checks over 4 looks`);
                 sight.hasLineOfSight = losOwn;
                 sight.canWalkStraight = walkOwn;
                 endGame(game);
@@ -1380,7 +1398,9 @@ async function child(): Promise<void> {
                 Tuning.zombies.initialCount = 35;
             }
             {
-                // The game refuses three bots: the fill makes up for them
+                // The game refuses three bots: the fill makes up for them. No zombies, which join
+                // through the same event and come first: the refusals must fall on bots
+                Tuning.zombies.initialCount = 0;
                 const game = newGame(109);
                 let connects = 0;
                 let refused = 0;
@@ -1400,8 +1420,10 @@ async function child(): Promise<void> {
                     if (participants(game) >= Tuning.match.targetParticipants) fullAt = (game.now - t0) / 1000;
                 }
                 check(`${refused} bots refused by the game: the match still fills to ${Tuning.match.targetParticipants} within 15 s`,
-                    refused === 3 && fullAt !== undefined && fullAt <= 15, `full after ${fmt(fullAt ?? NaN)} s, ${participants(game)} participants`);
+                    refused === 3 && game.livingZombies.size === 0 && fullAt !== undefined && fullAt <= 15,
+                    `full after ${fmt(fullAt ?? NaN)} s, ${participants(game)} participants, ${game.livingZombies.size} zombies`);
                 endGame(game);
+                Tuning.zombies.initialCount = 35;
             }
             {
                 // Ten bots between botSightRange and a real player in plain sight: they are not
