@@ -574,7 +574,19 @@ export class CustomTeam {
             .catch((e: unknown) => serverError("Starting a party's match failed:", e));
     }
 
+    /**
+     * Forgets the party's game. Keys nobody used are taken back while that same
+     * game is still in its slot (an unstarted game gone idle, a match the party
+     * moved on from), so they hold no places there.
+     */
     private _forgetGame(): void {
+        const game = this._game;
+        if (game !== undefined && this._keys.size > 0) {
+            const { container, generation } = game;
+            if (this.gameManager.games[container.id] === container && container.generation === generation && !container.dead) {
+                container.admitParty(this.id, [], [...this._keys.values()]);
+            }
+        }
         this._game = undefined;
         this._keys.clear();
         this._keysById.clear();
@@ -605,12 +617,7 @@ export class CustomTeam {
             return;
         }
 
-        // Keys of an earlier Start into this same game are taken back first
-        const earlier = this._game !== undefined
-            && this._game.container === container
-            && this._game.generation === container.generation
-            ? [...this._keys.values()]
-            : [];
+        // Keys of an earlier Start that nobody used are taken back first
         this._forgetGame();
         this._game = { container, generation: container.generation };
 
@@ -621,7 +628,7 @@ export class CustomTeam {
             this._keys.set(player, key);
             if (player.playerId !== undefined) this._keysById.set(player.playerId, key);
         }
-        container.admitParty(this.id, [...this._keys.values()], earlier);
+        container.admitParty(this.id, [...this._keys.values()]);
         for (const player of this.players) {
             player.sendMessage({ type: CustomTeamMessages.Started, key: this._keys.get(player) });
         }
