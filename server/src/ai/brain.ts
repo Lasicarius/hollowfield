@@ -270,19 +270,24 @@ export class AiPlugin extends GamePlugin {
      * The nearest participant (a real player or a bot, never a zombie) within `range` that
      * `viewer` can see. `current` is kept unless another visible one is closer than `ratio`
      * times its distance. `notice`, when given, can rule out a candidate before its line of
-     * sight is checked (it gets the squared distance). At most `ai.sightChecks` line of sight
-     * checks are made besides the one for `current`.
+     * sight is checked (it gets the squared distance). Bots farther than `botRange` are not
+     * candidates at all, except `exempt` (so a crowd of far bots cannot use up the checks before
+     * a real player is reached). At most `ai.sightChecks` line of sight checks are made besides
+     * the one for `current`.
      */
     nearestVisibleParticipant(
         viewer: Player,
         range: number,
         current?: Player,
         ratio = 1,
-        notice?: (other: Player, distanceSq: number) => boolean
+        notice?: (other: Player, distanceSq: number) => boolean,
+        botRange = range,
+        exempt?: Player
     ): Player | undefined {
         const vx = viewer.position.x;
         const vy = viewer.position.y;
         const range2 = range * range;
+        const botRange2 = botRange * botRange;
         let currentD = Infinity;
         if (current !== undefined && !current.dead && !current.disconnected) {
             const d = (current.position.x - vx) ** 2 + (current.position.y - vy) ** 2;
@@ -301,6 +306,7 @@ export class AiPlugin extends GamePlugin {
             for (const p of this.game.livingPlayers) {
                 if (p === viewer || p === current || p.isZombie || p.dead) continue;
                 const d = (p.position.x - vx) ** 2 + (p.position.y - vy) ** 2;
+                if (d > botRange2 && p.isBot && p !== exempt) continue;
                 if (d > floor && d < nextD) {
                     nextD = d;
                     next = p;

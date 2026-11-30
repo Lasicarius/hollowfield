@@ -216,6 +216,9 @@ export class BotAgent extends Agent {
     private readonly _stance = { position: { x: 0, y: 0 }, rotation: 0, sizeMod: 1 };
     /** Whether a participant this bot has in sight counts as noticed (see `_noticed`); made once. */
     private readonly _notice = (other: Player, distanceSq: number): boolean => this._noticed(other, distanceSq);
+    /** The same for a bot without a gun that can fire: only those it would act on count; made once. */
+    private readonly _noticeGunless = (other: Player, distanceSq: number): boolean =>
+        this._gunlessFights(other, this._now) && this._noticed(other, distanceSq);
 
     constructor(brain: AiPlugin, player: Player) {
         super(brain, player);
@@ -250,7 +253,10 @@ export class BotAgent extends Agent {
         this._punching = undefined;
         this._now = now;
 
-        const enemy = this._perceive(now);
+        // With a gun every enemy in sight is fought; without one only some are, and the
+        // bot otherwise carries on as if they were not there
+        const gun = this._bestGun();
+        const enemy = this._perceive(now, gun === -1);
         const reacted = enemy !== undefined && now - this._enemySince >= this.reaction;
         const move = this._move;
         move.angle = undefined;
@@ -258,9 +264,6 @@ export class BotAgent extends Agent {
         move.rotation = undefined;
         move.distance = undefined;
 
-        // With a gun every enemy in sight is fought; without one only some are, and the
-        // bot otherwise carries on as if they were not there
-        const gun = this._bestGun();
         const fightable = enemy !== undefined && (gun !== -1 || this._gunlessFights(enemy, now));
 
         const zone = this._zoneGoal();
@@ -425,7 +428,12 @@ export class BotAgent extends Agent {
 
     // ------------------------------------------------------------------ perception
 
-    private _perceive(now: number): Player | undefined {
+    /**
+     * Picks the enemy for this decision. A bot without a gun that can fire (`gunless`) picks
+     * among those it would act on (see `_gunlessFights`), so someone it leaves alone standing
+     * nearer does not hide a zombie clawing it, an armed player or whoever is hitting it.
+     */
+    private _perceive(now: number, gunless: boolean): Player | undefined {
         const brain = this.brain;
         const p = this.player;
         const B = Tuning.bots;
@@ -433,7 +441,16 @@ export class BotAgent extends Agent {
         const py = p.position.y;
 
         this._here = brain.places.placeAt(px, py, p.layer);
-        let best = brain.nearestVisibleParticipant(p, B.sightRange, this.enemy?.isZombie ? undefined : this.enemy, 0.7, this._notice);
+        const a = this._attacker;
+        if (a !== undefined && (now > this._attackerUntil || a.dead || a.disconnected)) this._attacker = undefined;
+        const hitBy = this._attacker;
+        const current = this.enemy?.isZombie ? undefined : this.enemy;
+        let best = brain.nearestVisibleParticipant(p, B.sightRange, current, 0.7, gunless ? this._noticeGunless : this._notice, B.botSightRange, hitBy);
+        // Whether `best` is one this bot acts on (always, with a gun)
+        let bestActs = best !== undefined;
+        // Nobody it would act on: the nearest one it leaves alone is still kept in mind, so the
+        // reaction time is not started over each time they come and go out of reach
+        if (gunless && best === undefined) best = brain.nearestVisibleParticipant(p, B.sightRange, current, 0.7, this._notice, B.botSightRange, hitBy);
         let bestD = best === undefined ? Infinity : (best.position.x - px) ** 2 + (best.position.y - py) ** 2;
 
         // Zombies only when they get close
@@ -441,23 +458,22 @@ export class BotAgent extends Agent {
         for (const z of brain.game.livingZombies) {
             if (z.dead) continue;
             const d = (z.position.x - px) ** 2 + (z.position.y - py) ** 2;
-            if (d > zr2 || d >= bestD) continue;
+            if (d > zr2) continue;
+            const acts = !gunless || this._gunlessFights(z, now);
+            // One it acts on comes before one it does not, whatever the distance
+            if (acts !== bestActs ? !acts : d >= bestD) continue;
             if (!brain.canSee(p, z)) continue;
             best = z;
             bestD = d;
+            bestActs = acts;
         }
 
-        // Whoever just hurt it, if it can see them
-        const a = this._attacker;
-        if (a !== undefined) {
-            if (now > this._attackerUntil || a.dead || a.disconnected) {
-                this._attacker = undefined;
-            } else if (a !== best) {
-                const d = (a.position.x - px) ** 2 + (a.position.y - py) ** 2;
-                if (d < B.sightRange * B.sightRange && d < bestD * 1.5 && brain.canSee(p, a)) {
-                    best = a;
-                    bestD = d;
-                }
+        // Whoever just hurt it, if it can see them, however far: a hit is always worth an answer
+        if (hitBy !== undefined && hitBy !== best) {
+            const d = (hitBy.position.x - px) ** 2 + (hitBy.position.y - py) ** 2;
+            if ((d < bestD * 1.5 || (gunless && !bestActs)) && brain.canSee(p, hitBy)) {
+                best = hitBy;
+                bestD = d;
             }
         }
 
