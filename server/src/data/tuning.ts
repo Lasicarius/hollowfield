@@ -183,6 +183,15 @@ export const DefaultTuning = {
         /** Seconds after the start during which real players can still join. */
         joinWindow: 25,
         /**
+         * Where players start: a random point in a band around the edge of the land. `inner` and
+         * `outer` are the band's distances in from the land's edge (where the beach ends), in game
+         * units. `spacing` is the distance kept from every living player when one spawns; it is
+         * lowered a little at a time only if the band has no such point left.
+         */
+        edgeSpawn: { inner: 4, outer: 44, spacing: 50 },
+        /** Radius of the gas circle before the first stage, as a fraction of the map's size (0.71 reaches the corners). */
+        gasStartRadius: 0.76,
+        /**
          * The gas, one entry per stage: wait, then shrink to `radius` (a fraction of the
          * map's size, as in the default table) over `shrink` seconds, with `dps` damage
          * per second to anyone outside. The whole table is about five minutes.

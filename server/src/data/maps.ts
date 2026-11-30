@@ -22,6 +22,8 @@ import { GamePlugin } from "../pluginManager";
 import { getLootFromTable } from "../utils/lootHelpers";
 import { LootTables } from "./lootTables";
 import { ConfigSchema } from "../utils/config.d";
+import { type GasStage } from "./gasStages";
+import { Village } from "./villageMap";
 
 export interface RiverDefinition {
     readonly minAmount: number
@@ -55,7 +57,7 @@ export interface MapDefinition {
     readonly width: number
     readonly height: number
     readonly mode?: ModeName
-    readonly spawn?: SpawnOptions
+    readonly spawn?: SpawnOptions | EdgeSpawnOptions
     readonly oceanSize: number
     readonly beachSize: number
     readonly rivers?: RiverDefinition
@@ -86,6 +88,19 @@ export interface MapDefinition {
         readonly name: string
         readonly position: Vector
     }>
+    /**
+     * Draw place labels exactly at their positions. By default each label is moved by a random
+     * amount of up to 4% of the map's size, which on a small map can put it on the wrong building.
+     */
+    readonly exactPlaces?: boolean
+
+    /** A gas schedule for this map instead of the default one. Neither needs a client change. */
+    readonly gas?: {
+        /** The stage list (see `gasStagesFromTable`). Every duration must fit in 255 seconds. */
+        readonly stages?: readonly GasStage[]
+        /** The zone finally closes on a random point in this rectangle, every circle inside the one before. */
+        readonly finalArea?: { readonly min: Vector, readonly max: Vector }
+    }
 
     readonly onGenerate?: (map: GameMap, params: string[]) => void
 }
@@ -119,6 +134,19 @@ export const enum SpawnMode {
 }
 
 export type SpawnOptions = ConfigSchema["spawn"];
+
+/**
+ * Players start at random points in a band around the edge of the land, spaced apart, never in
+ * water or inside an object. The band's size and the spacing are map tuning values.
+ */
+export interface EdgeSpawnOptions {
+    readonly mode: "edge"
+    /** Distance of the band's inner and outer edges from the land's edge (where the beach ends), in game units. */
+    readonly inner: number
+    readonly outer: number
+    /** Wanted distance between two living players when one spawns; lowered step by step if the band is full. */
+    readonly spacing: number
+}
 
 const maps = {
     normal: {
@@ -1896,6 +1924,7 @@ const maps = {
             { name: "Decayedwood", position: Vec(0.5, 0.65) }
         ]
     },
+    village: Village
 } satisfies Record<string, MapDefinition>;
 
 export type MapName = keyof typeof maps;
