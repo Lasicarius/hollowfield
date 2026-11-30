@@ -7193,6 +7193,31 @@ export const Obstacles = new ObjectDefinitions<ObstacleDefinition>(([
         hitbox: RectangleHitbox.fromRect(34.6, 14.23)
         // chuck will make sure to go vroom vroom on u if u dare to touch his definition
     },
+    // Abandoned vehicles for the village streets: solid cover that cannot be destroyed.
+    // Each hitbox is the body without the wheels, so the sprite overhangs it slightly.
+    ...([
+        ["wreck_car_1", "Wrecked Car", RectangleHitbox.fromRect(25.4, 10.1)],
+        ["wreck_car_2", "Wrecked Car", RectangleHitbox.fromRect(25.4, 10.1)],
+        ["wreck_car_burnt", "Burnt-out Car", RectangleHitbox.fromRect(25.4, 10.1)],
+        ["wreck_van", "Wrecked Van", RectangleHitbox.fromRect(29.4, 11.7)],
+        ["wreck_helicopter", "Crashed Helicopter", new GroupHitbox(
+            RectangleHitbox.fromRect(22.2, 9.8, Vec(2.46, 0.19)), // fuselage
+            RectangleHitbox.fromRect(13.6, 4, Vec(-14.4, -1.5)) // tail boom
+        )]
+    ] as const).map(([idString, name, hitbox]) => ({
+        idString,
+        name,
+        defType: DefinitionType.Obstacle,
+        rotationMode: RotationMode.Limited,
+        health: 1000,
+        indestructible: true,
+        reflectBullets: true,
+        material: "metal_heavy",
+        hitbox,
+        frames: {
+            particle: "metal_particle"
+        }
+    } as const)),
     {
         idString: "hollow_log_wall",
         name: "Hollow Log Wall",
