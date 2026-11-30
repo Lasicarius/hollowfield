@@ -354,7 +354,9 @@ export const Village: MapDefinition = {
     },
     gas: {
         stages: gasStagesFromTable(Tuning.village.gas, Tuning.village.gasStartRadius),
-        finalArea: VillageLayout.core
+        finalArea: VillageLayout.core,
+        finalClearance: Tuning.village.gasFinal.clearance,
+        finalAttempts: Tuning.village.gasFinal.attempts
     },
     fixedRivers: [CREEK],
     places,

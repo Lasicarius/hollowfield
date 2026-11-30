@@ -54,10 +54,13 @@ export class Gas {
         const mapGas = this.game.map.mapDef.gas;
         this.stages = mapGas?.stages ?? GasStages;
         if (mapGas?.finalArea) {
-            // Prefer open ground: a final point under a roof leaves the last players walled apart
+            // Close on open ground: a final point under a roof, in a wall or in an obstacle leaves
+            // the last players walled apart or the circle closing where nobody can stand
             const { min, max } = mapGas.finalArea;
+            const clearance = mapGas.finalClearance ?? 10;
+            const attempts = mapGas.finalAttempts ?? 50;
             let position = Vec(randomFloat(min.x, max.x), randomFloat(min.y, max.y));
-            for (let i = 0; i < 50 && this._underRoof(position); i++) {
+            for (let i = 0; i < attempts && !this._isOpenGround(position, clearance); i++) {
                 position = Vec(randomFloat(min.x, max.x), randomFloat(min.y, max.y));
             }
             this.finalPosition = position;
@@ -226,13 +229,22 @@ export class Gas {
         return Vec.add(this.oldPosition, Vec.scale(Vec.sub(final, this.oldPosition), step / distance));
     }
 
-    /** True if a circle of radius 10 around the point touches the inside of a ground-floor building. */
-    private _underRoof(position: Vector): boolean {
-        const probe = new CircleHitbox(10, position);
-        for (const object of this.game.grid.intersectsHitbox(probe)) {
-            if (object.isBuilding && object.layer === Layer.Ground && object.scopeHitbox?.collidesWith(probe)) return true;
+    /**
+     * True if a circle of the given radius around the point is clear of water, of every ground-floor
+     * building's walls and roofed inside, and of every obstacle that blocks movement.
+     */
+    private _isOpenGround(position: Vector, radius: number): boolean {
+        if (this.game.map.isInWater(position)) return false;
+        const probe = new CircleHitbox(radius, position);
+        for (const object of this.game.grid.intersectsHitbox(probe, Layer.Ground)) {
+            if (object.layer !== Layer.Ground) continue;
+            if (object.isBuilding) {
+                if (object.scopeHitbox?.collidesWith(probe) || object.hitbox?.collidesWith(probe)) return false;
+            } else if (object.isObstacle) {
+                if (object.collidable && !object.dead && object.hitbox.collidesWith(probe)) return false;
+            }
         }
-        return false;
+        return true;
     }
 
     isInGas(position: Vector): boolean {

@@ -202,7 +202,13 @@ export const DefaultTuning = {
             { wait: 22, shrink: 24, radius: 0.2, dps: 4 },
             { wait: 16, shrink: 20, radius: 0.1, dps: 7 },
             { wait: 12, shrink: 30, radius: 0, dps: 12 }
-        ]
+        ],
+        /**
+         * Where the zone finally closes: a random point in the village core with `clearance` game
+         * units of open ground around it (no water, walls, roofs or blocking obstacles), tried up to
+         * `attempts` times.
+         */
+        gasFinal: { clearance: 10, attempts: 200 }
     }
 };
 

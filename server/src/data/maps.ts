@@ -110,6 +110,10 @@ export interface MapDefinition {
         readonly stages?: readonly GasStage[]
         /** The zone finally closes on a random point in this rectangle, every circle inside the one before. */
         readonly finalArea?: { readonly min: Vector, readonly max: Vector }
+        /** Game units around the final point that must be open ground (no water, walls, roofs or blocking obstacles). Default 10. */
+        readonly finalClearance?: number
+        /** How many points in `finalArea` are tried for open ground before the last one is kept. Default 50. */
+        readonly finalAttempts?: number
     }
 
     readonly onGenerate?: (map: GameMap, params: string[]) => void
