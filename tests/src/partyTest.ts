@@ -318,6 +318,8 @@ interface Player {
     /** Update packets received, and the largest count of participants alive any of them carried */
     updates: number
     maxAlive: number
+    /** The count of participants alive in the latest update */
+    alive: number
     leave(): void
 }
 
@@ -343,6 +345,7 @@ function play(address: string, name: string, teamID?: string, key?: string, join
         }),
         updates: 0,
         maxAlive: 0,
+        alive: 0,
         leave: () => socket.close()
     };
     player.opened.catch(() => { /* checked where it matters */ });
@@ -375,7 +378,10 @@ function play(address: string, name: string, teamID?: string, key?: string, join
             } else if (packet.type === PacketType.Update) {
                 player.updates++;
                 const alive = (packet as unknown as { aliveCount?: number }).aliveCount;
-                if (alive !== undefined) player.maxAlive = Math.max(player.maxAlive, alive);
+                if (alive !== undefined) {
+                    player.maxAlive = Math.max(player.maxAlive, alive);
+                    player.alive = alive;
+                }
             }
         }
     });
@@ -1554,7 +1560,14 @@ async function sizeLimit(): Promise<void> {
         await sleep(600); // bots start arriving
         // Forty more at once, straight to the game, past matchmaking
         const crowd = Array.from({ length: 40 }, (_, i) => play(first.address ?? "", `crowd${i}`));
-        const closes = await Promise.all(crowd.map(p => Promise.race([p.closed, sleep(10000).then(() => undefined)])));
+        // Each of the forty is either in or told the match is full within moments. Not a fixed
+        // long wait: a match under way loses participants, and every death frees a place.
+        const closes = await Promise.all(crowd.map(async p => {
+            let closed: { code: number, reason: string } | undefined;
+            void p.closed.then(c => { closed = c; });
+            for (const deadline = Date.now() + 10000; closed === undefined && p.joined === undefined && Date.now() < deadline;) await sleep(25);
+            return closed;
+        }));
         await sleep(1500);
         const joined = crowd.filter(p => p.joined !== undefined).length;
         const full = closes.filter(c => c?.code === DisconnectCode.GameFull);
@@ -1563,10 +1576,15 @@ async function sizeLimit(): Promise<void> {
         check(`forty joins at once with bots filling: at most 30 alive in any update (largest seen ${seen}; ${joined} joined, ${full.length} told the match is full)`,
             seen <= 30 && seen >= 29 && joined + full.length === 40 && others.length === 0 && full.every(c => c?.reason === "This match is full."),
             `others ${JSON.stringify(others.slice(0, 3))}`);
-        // Matchmaking sends no one into a full match: with one slot it says no game
+        // Matchmaking sends no one into a full match: with one slot it says no game. A
+        // participant who died meanwhile has freed a place, and only that many are handed out.
+        const aliveBefore = opener.player.alive;
         const answers = await Promise.all(Array.from({ length: 10 }, () => getGame(server)));
-        check("matchmaking then has no place for more players in the full match",
-            answers.every(a => a.success === false && a.reason === "no_game_available"), JSON.stringify(answers[0]));
+        await sleep(100);
+        const free = Math.max(0, 30 - Math.min(aliveBefore, opener.player.alive));
+        const handed = answers.filter(a => a.success).length;
+        check(`matchmaking then hands out no more places than the match has free (${free} free, ${handed} handed out of 10 asked)`,
+            handed <= free && answers.every(a => a.success || a.reason === "no_game_available"), JSON.stringify(answers.find(a => !a.success) ?? answers[0]));
         for (const p of [opener.player, ...crowd]) p.leave();
     } finally {
         await server.stop();
