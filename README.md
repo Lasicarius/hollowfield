@@ -21,6 +21,8 @@ bun dev           # client on http://127.0.0.1:3000, game server on :8000, both 
 
 `bun dev:client` and `bun dev:server` run the two halves separately; both must be running to play.
 
+The server's first start copies `server/config.example.json` to `server/config.json`. That config runs the plain `normal` map, which has no zombies or bots. To play the village described above, start with `SERVER_MAP=village bun dev` (or set `"map": "village"` in `server/config.json`). Party lobbies are off in that config; add `"parties": { "teamMode": "squad", "maxSize": 4 }` to `server/config.json` to get Play with friends. Analytics are off unless `ANALYTICS_DB` is set; see "Analytics" in `docs/ARCHITECTURE.md` for a local run with the stats page.
+
 For production:
 
 ```sh
