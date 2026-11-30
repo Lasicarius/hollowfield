@@ -91,9 +91,13 @@ Run exactly **one** replica. With two, in one region or in two, matchmaking and 
 
 ### Settings
 
+Every environment variable the container's start script (`deploy/entrypoint.sh`, with `deploy/prepare-client.sh`), the server and the deploy script (`deploy/railway-up.sh`) read. The entrypoint passes the server's on to it.
+
 | Variable | Default | Meaning |
 | --- | --- | --- |
-| `PUBLIC_URL` | required | The https address players use. |
+| `PUBLIC_URL` | required, or `https://` plus `RAILWAY_PUBLIC_DOMAIN` | The https address players use: a scheme, a host and an optional port, nothing else. It becomes the client's `apiUrl` and `webUrl` in `config.js` (the invite links use `webUrl`) and replaces the `__PUBLIC_URL__` token in the built pages. |
+| `RAILWAY_PUBLIC_DOMAIN` | set by Railway | Used for `PUBLIC_URL` when that is unset, and makes `TRUST_PROXY` default to `x-real-ip`. |
+| `ALLOW_INSECURE` | `0` | `1` accepts an `http://` `PUBLIC_URL`, for a local test only. |
 | `PORT` | `8080` | Port NGINX listens on. |
 | `ALLOWED_ORIGINS` | `PUBLIC_URL` | Comma-separated origins allowed to call the API and open sockets. `*` inside an entry is a wildcard. Add native-shell origins when those exist, for example `capacitor://localhost,https://localhost`. A Telegram mini app loads your own URL, so it needs no extra entry. |
 | `GAME_ADDRESS` | `PUBLIC_URL` as `wss` plus `/game/<port>` | Template for game sockets. |
@@ -101,7 +105,7 @@ Run exactly **one** replica. With two, in one region or in two, matchmaking and 
 | `IDENTITY_SECRET` | generated into `/data/identity.secret` | Signs anonymous player tokens. Keep it stable: changing it turns every existing player into a new one. Servers that should recognise the same players must share it. |
 | `CLIENT_BUILD_ID` | read from `client/dist/build.json` | The client build the server requires. |
 | `ENFORCE_CLIENT_BUILD` | `true` | Set to `false` to report a newer build without refusing older ones. |
-| `MATCH_LOG` | `/data/matches.jsonl` | Where match results are appended, one file per UTC day: `/data/matches.jsonl` means `/data/matches-2026-11-30.jsonl` and so on. `off` disables it. |
+| `MATCH_LOG` | `/data/matches.jsonl` | Where match results are appended, one file per UTC day: `/data/matches.jsonl` means `/data/matches-2026-11-30.jsonl` and so on. A file at the undated path itself, from before logs were dated, is deleted once nothing has been written to it for the retention period. `off` disables it. |
 | `LOG_RETENTION_DAYS` | `90` | Days the dated match logs and the analytics events are kept; older ones are deleted at start and once a day. A whole number from 1 to 36500; the entrypoint drops anything else with a warning. |
 | `ANALYTICS_DB` | `/data/analytics.db` in the container, unset elsewhere | The analytics database (SQLite) in the main server. `off` in the container, or unset outside it, records nothing. |
 | `STATS_SECRET` | unset | Password of the stats page at `/api/stats` (HTTP basic authentication, any user name). Unset, the page does not exist. Use a long random value, for example `openssl rand -hex 24`: a value shorter than 20 characters leaves the page off, with a warning at start, because the right password is always let in and only its length makes guessing from many addresses hopeless. |
@@ -116,7 +120,19 @@ Run exactly **one** replica. With two, in one region or in two, matchmaking and 
 | `WATCHDOG` | on | `off` runs the container without the watchdog. Its timing (`WATCHDOG_GRACE_MS` 60000, `WATCHDOG_INTERVAL_MS` 15000, `WATCHDOG_TIMEOUT_MS` 10000, `WATCHDOG_FAILURES` 4, `WATCHDOG_KILL_AFTER_MS` 10000) is described in `deploy/watchdog.ts`; leave it alone unless a restart is needed sooner. |
 | `RAILWAY_DEPLOYMENT_DRAINING_SECONDS` | Railway's own default, 0 | Railway only, read by Railway: seconds between `SIGTERM` and `SIGKILL` when it stops the service. Set it to 10 (see "Railway"), or a stop records no result for the matches in progress. |
 | `GAME_CREATION_TIMEOUT_MS`, `GAME_HEARTBEAT_MS`, `GAME_SILENCE_MS` | `30000`, `5000`, `30000` | How the main server watches its game processes (see "When something fails"). For tests; production keeps the defaults. |
+| `DEBUG_CLIENT_IP` | unset | `1` logs, for each `/api/serverInfo` request, the address the server takes it to come from (see "Checks after a deploy"). Remove it afterwards: the line holds addresses. |
+| `NODE_ENV` | unset | `development` makes the server ignore `client/dist/build.json` (so it requires no client build unless `CLIENT_BUILD_ID` is set) and act on the Debug packet. Never set it on a deployment. |
+| `SERVER_HOSTNAME`, `SERVER_PORT` | set by the entrypoint: `127.0.0.1`, `8000` | Where the main server listens, and the game processes from the next port up. Outside the container they default to the config file's `hostname` and `port`. |
+| `WATCHDOG_URL` | `http://127.0.0.1:8000/api/health` | What the watchdog polls. `SERVER_PID`, the process it ends, is set by the entrypoint. |
+| `APP_DIR`, `DATA_DIR`, `NGINX_TEMPLATE`, `NGINX_CONF` | `/app`, `/data`, `deploy/nginx.conf.template`, `/etc/nginx/nginx.conf` | Entrypoint only: where it finds the application, keeps its data and reads and writes the NGINX config, so the script can be tried outside the image. |
 | `TUNING` | unset | JSON with a partial copy of `DefaultTuning` (`server/src/data/tuning.ts`): match filling, zombies, bots, path finding, the village's gas and spawns. It wins over the config file's `tuning` key, value by value. For example `TUNING='{"village":{"joinWindow":40}}'`. At start the server logs `Tuning overrides: ...` for what it applied and one `Tuning override ignored (...)` warning for each unknown name, value whose type differs from the default, or invalid JSON. The entries of a list are not checked, so a malformed gas table is applied as given. |
+| `RAILWAY_PROJECT_ID`, `RAILWAY_SERVICE` | required, or from `deploy/railway.local.env` | Deploy script only (`deploy/railway-up.sh`, on the machine that deploys): the Railway project and service to upload to. |
+| `RAILWAY_ENVIRONMENT` | `production` | Deploy script only: the Railway environment. |
+| `ART_OVERLAY_DIR` | unset | Deploy script and client build: the private art overlay to pack in. Unset, the repository's art is used. |
+| `DEPLOY_REF` | `HEAD` | Deploy script only: the commit, tag or branch to deploy (see "Rolling back"). With `HEAD` the working tree must be clean. |
+| `ALLOW_UNPUSHED` | `0` | Deploy script only: `1` deploys a commit that is on no remote branch, for a private test deployment nobody else can reach. |
+| `DEPLOY_DIR` | `../.deploy-export` beside the repository | Deploy script only: the folder the commit is exported to before the upload; it is emptied first. |
+| `DEPLOY_RECORD` | `deploy/deploys.log` | Deploy script only: the file each deploy appends its line to. |
 
 A value of `MAX_GAMES`, `MAX_PLAYERS_PER_GAME`, `MAX_SOCKETS_PER_ADDRESS`, `MAX_JOINS_PER_ADDRESS` or `JOIN_WINDOW_MS` that is not a whole number in its range is ignored: the server logs `Setting ignored (...)` and keeps the config file's value. At start it logs `Settings from the environment: ...` for the ones it applied and `Capacity: <n> games of up to <n> participants`, so a loose setting left behind after a measurement shows in the log.
 
@@ -286,8 +302,10 @@ Run these from a checkout of the commit that was deployed:
 cd tests && bun src/uptimeCheck.ts https://staging.example.com
 
 # From the outside, the way a client reaches it: https redirect, static files and
-# their cache headers, the API, the origin allow-list, the update answers for an
-# outdated build and a wrong protocol, and one real join over a game socket
+# their cache headers, the pages (title, share preview, favicon,
+# release-host.txt and the noindex rule), the API and /api/health, the origin
+# allow-list, the update answers for an outdated build and a wrong protocol, and
+# one real join over a game socket
 cd tests && bun src/deployCheck.ts https://staging.example.com
 
 # 40 simulated clients for two minutes; read tick times from the server log
@@ -387,7 +405,7 @@ DEPLOY_REF=<commit> ART_OVERLAY_DIR=/path/to/private/overlay sh deploy/railway-u
 
 The simulated clients count as real players, so the zombies and bots around them work at full rate, which is the right load. They never attack, so a real match with combat costs somewhat more. Party games use slots too.
 
-**When it is exceeded.** Every slot holds a match nobody can join: matchmaking answers `no_game_available`, `/api/health` answers 503 with `reason: "full"` (the uptime check fails with "every game slot is taken"), and the client tells the player no game is free so they can try again. Then, in this order: raise `MAX_GAMES` if the last measurement allows it; otherwise move to a larger instance (on Railway, a plan with more than 8 vCPU and 8 GB); otherwise add a second region as a separate deployment listed in `regions`. Never run a second replica of the same service (see "Region" above).
+**When it is exceeded.** Every slot holds a match nobody can join: matchmaking answers `no_game_available`, `/api/health` answers 503 with `reason: "full"` (the uptime check fails with "every game slot is taken"), and the client tries three more times, after 2, 4 and 6 seconds, then tells the player that all matches are full and to try again in a moment. Then, in this order: raise `MAX_GAMES` if the last measurement allows it; otherwise move to a larger instance (on Railway, a plan with more than 8 vCPU and 8 GB); otherwise add a second region as a separate deployment listed in `regions`. Never run a second replica of the same service (see "Region" above).
 
 ## Uptime check
 
