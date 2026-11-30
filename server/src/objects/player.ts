@@ -3467,7 +3467,9 @@ export class Player extends BaseGameObject.derive(ObjectCategory.Player) {
         }));
 
         const packet = GameOverPacket.create({
-            rank: won ? 1 as const : this.game.aliveCount + 1,
+            // Rank 1 means a win to the client, so someone who did not win never gets
+            // it (a lone player killed by a zombie before the match starts would)
+            rank: won ? 1 as const : Numeric.max(this.game.aliveCount + 1, 2),
             teammates
         });
 
