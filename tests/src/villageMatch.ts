@@ -6,8 +6,10 @@
  *
  *     cd tests && bun src/villageMatch.ts [players=30] [seed=1]
  *
- * The players walk toward the next safe zone and shoot the nearest player they can see. They are
- * not the real bots; they only make a match end the way one would.
+ * The players walk toward the nearest player they can see and shoot it, head for the next safe
+ * zone when they are in the gas, and walk round whatever they are stuck on. They are not the real
+ * bots; they only make a match end the way one would. The clock starts at a fixed time and
+ * Math.random is seeded, so a seed always gives the same match.
  */
 import { mkdtempSync, writeFileSync } from "fs";
 import { tmpdir } from "os";
@@ -122,9 +124,15 @@ async function main(): Promise<void> {
         }
     });
 
+    // Where each player was a second ago, and a way round an obstacle it is stuck on
+    const lastSpot = new Map<AnyObject, { x: number, y: number, at: number }>();
+    const detour = new Map<AnyObject, { dx: number, dy: number, until: number }>();
     const think = (): void => {
         for (const p of players) {
             if (p.dead) continue;
+            // They do not loot, so their spare ammunition is topped up instead; without it the last
+            // two can run dry and both die to the gas in the same second, with no winner
+            if (p.inventory.items.getItem("762mm") < 60) p.inventory.items.setItem("762mm", 300);
             let nearest: AnyObject;
             let best = 50 * 50;
             for (const o of game.grid.intersectsHitbox(p.screenHitbox ?? p.hitbox)) {
@@ -132,9 +140,29 @@ async function main(): Promise<void> {
                 const d = (o.position.x - p.position.x) ** 2 + (o.position.y - p.position.y) ** 2;
                 if (d < best) { best = d; nearest = o; }
             }
-            const goal = nearest?.position ?? game.gas.newPosition;
-            const dx = goal.x - p.position.x;
-            const dy = goal.y - p.position.y;
+            // Out in the gas, head for the safe zone and only shoot on the way
+            const inGas = game.gas.isInGas(p.position);
+            const goal = !inGas && nearest ? nearest.position : game.gas.newPosition;
+            let dx = goal.x - p.position.x;
+            let dy = goal.y - p.position.y;
+
+            // Stuck against a wall for a second: walk a random other way for a while
+            const spot = lastSpot.get(p);
+            if (!spot || clock - spot.at >= 1000) {
+                if (spot && Math.hypot(p.position.x - spot.x, p.position.y - spot.y) < 1 && Math.hypot(dx, dy) > 4) {
+                    const angle = Math.random() * Math.PI * 2;
+                    detour.set(p, { dx: Math.cos(angle) * 10, dy: Math.sin(angle) * 10, until: clock + 1500 });
+                }
+                lastSpot.set(p, { x: p.position.x, y: p.position.y, at: clock });
+            }
+            const way = detour.get(p);
+            const aimX = dx;
+            const aimY = dy;
+            if (way && clock < way.until) {
+                dx = way.dx;
+                dy = way.dy;
+            }
+
             // A little sideways wander so nobody stays stuck on a wall corner
             const wander = Math.sin(clock / 1500 + p.id) * 4;
             p.processInputs({
@@ -143,7 +171,7 @@ async function main(): Promise<void> {
                 attacking: nearest !== undefined,
                 isMobile: false,
                 turning: true,
-                rotation: Math.atan2(dy, dx) + (Math.random() - 0.5) * 0.3,
+                rotation: Math.atan2(nearest ? nearest.position.y - p.position.y : aimY, nearest ? nearest.position.x - p.position.x : aimX) + (Math.random() - 0.5) * 0.3,
                 distanceToMouse: 50,
                 pingSeq: 0,
                 actions: []
