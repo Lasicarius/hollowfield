@@ -267,6 +267,8 @@ export class Game implements GameData {
     get dt(): number { return this._dt; }
 
     private readonly _tickTimes: number[] = [];
+    /** Time spent in `game_tick` plugin handlers, one entry per tick, matching `_tickTimes` */
+    private readonly _pluginTimes: number[] = [];
 
     private readonly _idAllocator = new IDAllocator(16);
 
@@ -600,23 +602,34 @@ export class Game implements GameData {
         // It measures the time it takes to calculate a tick, not the time between ticks.
         // Measured with the high-resolution clock: at 40 TPS the budget is 25 ms,
         // and whole milliseconds are too coarse to see how much of it is used.
+        // Plugins run their per-tick work (the AI among them) in `game_tick`, after
+        // the tick proper; that time is measured separately and reported as `ai`.
         const tickTime = performance.now() - tickStart;
+        const pluginStart = performance.now();
+
+        this.pluginManager.emit("game_tick", this);
+
+        const pluginTime = performance.now() - pluginStart;
         this._tickTimes.push(tickTime);
+        this._pluginTimes.push(pluginTime);
 
         if (this._tickTimes.length >= 200) {
             const mspt = Statistics.average(this._tickTimes);
             const stddev = Statistics.stddev(this._tickTimes);
             const worst = Math.max(...this._tickTimes);
-            const overBudget = this._tickTimes.filter(time => time > this.idealDt).length;
+            const aiAverage = Statistics.average(this._pluginTimes);
+            const aiWorst = Math.max(...this._pluginTimes);
+            // The budget is for the whole tick: the tick proper plus the plugins
+            const overBudget = this._tickTimes.filter((time, i) => time + this._pluginTimes[i] > this.idealDt).length;
             this.log(
                 `ms/tick: ${mspt.toFixed(2)} ± ${stddev.toFixed(2)} | max ${worst.toFixed(2)}`
+                + ` | ai ${aiAverage.toFixed(2)} max ${aiWorst.toFixed(2)}`
                 + ` | over ${this.idealDt} ms budget: ${overBudget}/${this._tickTimes.length}`
-                + ` | Load: ${((mspt / this.idealDt) * 100).toFixed(1)}% | players: ${this.connectedPlayers.size}`
+                + ` | Load: ${(((mspt + aiAverage) / this.idealDt) * 100).toFixed(1)}% | players: ${this.connectedPlayers.size}`
             );
             this._tickTimes.length = 0;
+            this._pluginTimes.length = 0;
         }
-
-        this.pluginManager.emit("game_tick", this);
 
         if (!this._stopped) {
             setTimeout(this.tick.bind(this), this.idealDt - (Date.now() - now));
