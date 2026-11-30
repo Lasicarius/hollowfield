@@ -31,14 +31,26 @@ interface MatchResult {
     readonly outcome: "won" | "died" | "left"
     /** Final placement; 1 is the winner. Null when the player left a map where leaving does not kill */
     readonly rank: number | null
+    /** Kills of participants (real players and bots) */
     readonly kills: number
+    /** Zombies killed; these are not in `kills` */
+    readonly zombieKills: number
+    /** Real players that had joined this match when the result was decided, this player included */
+    readonly realPlayers: number
+    /** Bots that had joined this match when the result was decided */
+    readonly bots: number
     readonly damageDone: number
     readonly damageTaken: number
     /** Seconds between joining and the result */
     readonly timeAlive: number
-    /** What killed the player: for `died`, and for `left` on maps where leaving kills (`disconnect`, or `player` when an attacker gets the credit) */
+    /**
+     * What killed the player: for `died`, and for `left` on maps where leaving kills
+     * (`disconnect`, or the attacker's kind when an attacker gets the credit). The
+     * attacker's kind is `player` (a real player), `bot` or `zombie`; `self` is the
+     * player's own doing; the rest are damage sources such as `gas`.
+     */
     readonly cause?: string
-    /** The killer's anonymous id, when another identified player got the kill */
+    /** The killer's anonymous id, when another identified real player got the kill */
     readonly killerId?: string
 }
 
@@ -69,8 +81,17 @@ export default class MatchLogPlugin extends GamePlugin {
             if (typeof source === "number") {
                 cause = DamageSources[source]?.toLowerCase();
             } else if (source !== undefined && "isPlayer" in source && source.isPlayer) {
-                cause = source === player ? "self" : "player";
-                if (source !== player) killerId = (source as Player).playerId;
+                const killer = source as Player;
+                if (killer === player) {
+                    cause = "self";
+                } else if (killer.isZombie) {
+                    cause = "zombie";
+                } else if (killer.isBot) {
+                    cause = "bot";
+                } else {
+                    cause = "player";
+                    killerId = killer.playerId;
+                }
             } else if (source !== undefined) {
                 cause = "object";
             }
@@ -110,6 +131,9 @@ export default class MatchLogPlugin extends GamePlugin {
             outcome,
             rank,
             kills: player.kills,
+            zombieKills: player.zombieKills,
+            realPlayers: game.realPlayersJoined,
+            bots: game.botsJoined,
             damageDone: Math.round(player.damageDone),
             damageTaken: Math.round(player.damageTaken),
             timeAlive: Math.round((game.now - player.joinTime) / 100) / 10,
@@ -120,7 +144,7 @@ export default class MatchLogPlugin extends GamePlugin {
         game.log(
             `Result: "${result.name}" ${outcome}`,
             rank === null ? "" : `rank ${rank}`,
-            `kills ${result.kills}, ${result.timeAlive}s`,
+            `kills ${result.kills}, zombies ${result.zombieKills}, ${result.timeAlive}s`,
             `[${result.platform}, id ${result.playerId ?? "none"}]`
         );
 
