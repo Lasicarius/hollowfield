@@ -230,6 +230,8 @@ $tap: 44px; // smallest tap target (Apple's guideline; Android's 48dp is close t
         touch-action: pan-y;
         justify-content: center;
         justify-content: safe center;
+        // anything wider than the screen starts at its left edge instead of off it
+        align-items: safe center;
     }
 
     // The team panel of a party match: in a column to the right of the minimap's round
@@ -247,8 +249,16 @@ $tap: 44px; // smallest tap target (Apple's guideline; Android's 48dp is close t
     html.touch-controls #game-over-buttons-holder {
         transform: none;
         bottom: auto;
+        max-width: 100%;
         flex-wrap: wrap;
         justify-content: center;
+
+        // Play again and Play with friends need about 385 px side by side: on a
+        // narrower phone held upright they go on two lines
+        .game-over-buttons-row {
+            flex-wrap: wrap;
+            max-width: 100%;
+        }
 
         .btn {
             min-height: $tap;
