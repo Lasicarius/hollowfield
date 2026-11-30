@@ -163,6 +163,8 @@ export function callPartyHook(hook: keyof typeof PartyHooks, playerId: string | 
 /** What a lobby socket carries from the upgrade request to the moment it opens. */
 export interface LobbyRequest {
     readonly ip: string
+    /** `addressKey` of `ip`, under which a new lobby counts against `maxCustomTeams` */
+    readonly creatorKey: string
     /** Code of the lobby to join; undefined to create a new one */
     readonly teamID?: string
     readonly name: string
@@ -247,8 +249,8 @@ export class CustomTeam {
         readonly id: string,
         /** Team mode of the games this party is sent to */
         readonly teamMode: TeamMode,
-        /** Address that opened the lobby, for the per-address lobby limit */
-        readonly creatorIp: string
+        /** Key of the address that opened the lobby (`addressKey`), for the per-address lobby limit */
+        readonly creatorKey: string
     ) {
         // Send a keep alive message every minute so the WebSocket connection isn't terminated
         this._keepAliveInterval = setInterval(() => {

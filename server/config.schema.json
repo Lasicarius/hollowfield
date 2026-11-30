@@ -312,8 +312,25 @@
             "required": ["count", "duration"],
             "additionalProperties": false
         },
+        "maxLobbyRequests": {
+            "description": "Limits the number of party lobby sockets, new lobbies and joins by code together (\"count\"), that one IP address (an IPv6 address by its /64) may open within the given duration (\"duration\", in milliseconds). Absent means no limit.",
+            "properties": {
+                "count": {
+                    "description": "The number of lobby sockets to allow within the given \"duration\".",
+                    "type": "number",
+                    "minimum": 1
+                },
+                "duration": {
+                    "description": "The amount of time (in milliseconds) during which the given number of lobby sockets (\"count\") should be allowed.",
+                    "type": "number",
+                    "exclusiveMinimum": 0
+                }
+            },
+            "required": ["count", "duration"],
+            "additionalProperties": false
+        },
         "maxCustomTeams": {
-            "description": "Limits the number of party lobbies (custom teams) that one IP address may have open at the same time. Joining someone else's lobby does not count.",
+            "description": "Limits the number of party lobbies (custom teams) that one IP address (an IPv6 address by its /64) may have open at the same time. Joining someone else's lobby does not count.",
             "type": "number",
             "minimum": 0
         },

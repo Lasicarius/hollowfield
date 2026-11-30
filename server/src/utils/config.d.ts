@@ -253,7 +253,20 @@ export interface ConfigSchema {
     duration: number;
   };
   /**
-   * Limits the number of party lobbies (custom teams) that one IP address may have open at the same time. Joining someone else's lobby does not count.
+   * Limits the number of party lobby sockets, new lobbies and joins by code together ("count"), that one IP address (an IPv6 address by its /64) may open within the given duration ("duration", in milliseconds). Absent means no limit.
+   */
+  maxLobbyRequests?: {
+    /**
+     * The number of lobby sockets to allow within the given "duration".
+     */
+    count: number;
+    /**
+     * The amount of time (in milliseconds) during which the given number of lobby sockets ("count") should be allowed.
+     */
+    duration: number;
+  };
+  /**
+   * Limits the number of party lobbies (custom teams) that one IP address (an IPv6 address by its /64) may have open at the same time. Joining someone else's lobby does not count.
    */
   maxCustomTeams?: number;
   /**

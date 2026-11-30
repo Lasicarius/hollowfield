@@ -169,7 +169,12 @@ export class RateLimiter {
 
     /** Whether the address has already used all `max` it is allowed */
     isLimited(ip?: string): boolean {
-        return (this._ipMap.get(addressKey(ip)) ?? 0) >= this.max;
+        return this.count(ip) >= this.max;
+    }
+
+    /** How many the address has used */
+    count(ip?: string): number {
+        return this._ipMap.get(addressKey(ip)) ?? 0;
     }
 
     reset(): void {

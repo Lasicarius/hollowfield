@@ -5,13 +5,14 @@
     them the way a client does: the lobby over the /team WebSocket (JSON), the
     API over HTTP, and games over /play with the real packet serializers.
 
-    It covers: the lobby route and its refusals, lobby codes, the party hooks,
-    the limits on the lobby socket, starting a party into a squad game of its
+    It covers: the lobby route and its refusals (with CORS headers for an
+    allowed origin), lobby codes, the party hooks, the limits on the lobby
+    socket, the per-address limits on lobbies and on guessing codes, starting a party into a squad game of its
     own, and matchmaking by team mode (plain Play only ever gets a solo game, a
     party only ever a squad game, also while a game of the other mode is being
     built and after a slot is reused), who may enter a party's game, lobby
-    names that could become markup, an unstarted game nobody uses, and a game
-    worker that dies or hangs while its game is built.
+    names that could become markup, an unstarted game nobody uses (also while
+    its party keeps asking for it), and a game worker that dies or hangs while its game is built.
 
     Until squad games have bots, a squad game only starts with two parties, so
     the match checks here use two parties.
@@ -433,6 +434,15 @@ async function lobbies(): Promise<void> {
         const fifthStatus = await upgradeStatus(server, { teamID: code });
         check("a fifth member is refused (HTTP 409)", fifthRefused && fifthStatus === 409, `status ${fifthStatus}`);
         check("an unknown code is refused with HTTP 404", (await fetch(`${server.apiUrl}/team?teamID=zzzzzz`)).status === 404);
+        // A page on another allowed origin must be able to read why it was refused
+        const corsOf = async(query: string, origin: string): Promise<string> => {
+            const response = await fetch(`${server.apiUrl}/team${query}`, { headers: { Origin: origin } });
+            return `${response.status} ${response.headers.get("access-control-allow-origin") ?? "none"}`;
+        };
+        const corsAnswers = [await corsOf("?teamID=zzzzzx", allowed), await corsOf(`?teamID=${code}`, allowed), await corsOf("", allowed)];
+        check("refusals of /team to an allowed origin carry its CORS header (gone 404, full 409, not an upgrade 426)",
+            corsAnswers.join(",") === `404 ${allowed},409 ${allowed},426 ${allowed}`, corsAnswers.join(","));
+        check("a refusal to a disallowed origin carries none", await corsOf("?teamID=zzzzzx", "https://evil.example") === "403 none");
         check("a request that is not a WebSocket upgrade gets HTTP 426", (await fetch(`${server.apiUrl}/team`)).status === 426);
 
         const evil = openLobby(server, {}, { origin: "https://evil.example" });
@@ -461,8 +471,9 @@ async function lobbies(): Promise<void> {
         await until(() => leader.last(CustomTeamMessages.Settings)?.locked === true);
         noToken.socket.close();
         await until(() => (leader.last(CustomTeamMessages.Update)?.players as unknown[] | undefined)?.length === 3);
-        const locked = await fetch(`${server.apiUrl}/team?teamID=${code}`);
-        check("a locked lobby refuses joins (HTTP 403)", locked.status === 403, `status ${locked.status}`);
+        const locked = await fetch(`${server.apiUrl}/team?teamID=${code}`, { headers: { Origin: allowed } });
+        check("a locked lobby refuses joins (HTTP 403), readable from an allowed origin",
+            locked.status === 403 && locked.headers.get("access-control-allow-origin") === allowed, `status ${locked.status}`);
         leader.send({ type: CustomTeamMessages.Settings, locked: false });
         await until(() => leader.last(CustomTeamMessages.Settings)?.locked === false);
 
@@ -753,6 +764,130 @@ async function lobbyLimit(): Promise<void> {
     }
 }
 
+async function addresses(): Promise<void> {
+    console.log("\nLobbies and lobby codes per address");
+    const server = await startServer("addresses", 18424, {
+        parties: { teamMode: "squad", maxSize: 4 },
+        maxCustomTeams: 3,
+        maxLobbyRequests: { count: 6, duration: 600000 },
+        ipHeader: "X-Real-IP",
+        maxGames: 1
+    });
+    const from = (address: string): Record<string, string> => ({ "X-Real-IP": address });
+    const lobbyFrom = async(address: string, query: Record<string, string> = {}): Promise<{ client: LobbyClient, code: string }> => {
+        const client = openLobby(server, query, from(address));
+        await client.opened.catch(() => undefined);
+        await until(() => client.count(CustomTeamMessages.Join) > 0, 3000);
+        return { client, code: String(client.last(CustomTeamMessages.Join)?.teamID) };
+    };
+    const teamStatus = async(address: string, teamID?: string): Promise<number> =>
+        (await fetch(`${server.apiUrl}/team${teamID === undefined ? "" : `?teamID=${teamID}`}`, { headers: from(address) })).status;
+    try {
+        // Every address of a /64 counts as one, as for the other per-address limits
+        const open = [];
+        for (let i = 1; i <= 3; i++) open.push(await lobbyFrom(`2001:db8:5:5::${i}`));
+        const fourth = await upgradeStatus(server, {}, from("2001:db8:5:5::4"));
+        const elsewhere = await lobbyFrom("2001:db8:5:6::1");
+        check("maxCustomTeams 3: a fourth lobby from another address of the same IPv6 /64 is refused (HTTP 429)",
+            open.every(o => o.client.isOpen()) && fourth === 429, `status ${fourth}`);
+        check("a lobby from the next /64 is not counted with them", elsewhere.client.isOpen() && elsewhere.code.length === 6);
+        open[0].client.socket.close();
+        await open[0].client.closed;
+        await sleep(200);
+        const reopened = await lobbyFrom("2001:db8:5:5::5");
+        check("closing one of them frees its place for the whole /64", reopened.client.isOpen() && reopened.code.length === 6);
+
+        // maxLobbyRequests 6: lobby sockets one address opens in the window, new lobbies and joins together
+        const busy = "192.0.2.40";
+        const made = [await lobbyFrom(busy), await lobbyFrom(busy)];
+        await lobbyFrom(busy, { teamID: reopened.code });
+        for (const m of made) {
+            m.client.socket.close();
+            await m.client.closed;
+        }
+        await sleep(200);
+        const again = [await lobbyFrom(busy), await lobbyFrom(busy), await lobbyFrom(busy)];
+        const seventh = await upgradeStatus(server, {}, from(busy));
+        const seventhJoin = await upgradeStatus(server, { teamID: reopened.code }, from(busy));
+        check("maxLobbyRequests 6: an address that opened and closed lobbies in a loop is refused its 7th lobby socket (HTTP 429)",
+            again.every(a => a.client.isOpen()) && seventh === 429 && seventhJoin === 429, `new ${seventh}, join ${seventhJoin}`);
+        check("other addresses are not affected", (await upgradeStatus(server, { teamID: reopened.code }, from("192.0.2.41"))) === 101);
+
+        // Lobby codes cannot be guessed: 20 unknown codes a minute per address
+        const guesser = "198.51.100.7";
+        const guesses: number[] = [];
+        for (let i = 0; i < 25; i++) guesses.push(await teamStatus(guesser, `zz${String(i).padStart(4, "0")}`));
+        check("an address asking for unknown codes gets 404 twenty times, then 429",
+            guesses.slice(0, 20).every(status => status === 404) && guesses.slice(20).every(status => status === 429), guesses.join(","));
+        check("once refused, it learns nothing about a code that exists (429)", await teamStatus(guesser, reopened.code) === 429);
+        const guessed = await fetch(`${server.apiUrl}/api/getGame?teamID=zzzzzz`, { headers: from(guesser) });
+        check("getGame with a code is refused to it as well (429)", guessed.status === 429, String(guessed.status));
+        check("another address still reaches the lobby by its code", await teamStatus("198.51.100.8", reopened.code) === 426);
+        const known = await (await fetch(`${server.apiUrl}/api/getGame?teamID=${reopened.code}`, { headers: from("198.51.100.8") })).json() as GameAnswer;
+        check("and getGame with a real code never counts as a guess", known.reason === "no_game_available"
+            && (await Promise.all(Array.from({ length: 25 }, () => fetch(`${server.apiUrl}/api/getGame?teamID=${reopened.code}`, { headers: from("198.51.100.8") }))))
+                .every(response => response.status === 200));
+
+        // Over all addresses: 600 unknown codes, then each address gets one a minute
+        let spent = 0;
+        let cut = 0;
+        for (let a = 0; a < 40; a++) {
+            const answers = await Promise.all(Array.from({ length: 20 }, (_, i) => teamStatus(`2001:db8:77:${a.toString(16)}::1`, `y${a}x${i}`)));
+            spent += answers.filter(status => status === 404).length;
+            cut += answers.filter(status => status === 429).length;
+        }
+        const fresh = [await teamStatus("2001:db8:88::1", "qqqqqq"), await teamStatus("2001:db8:88::1", "qqqqqr")];
+        check("800 unknown codes from 40 addresses: past about 600 they are refused, and a new address then gets one answer and 429",
+            spent >= 550 && spent < 700 && cut > 100 && fresh.join(",") === "404,429", `${spent} answered 404, ${cut} refused; then ${fresh.join(",")}`);
+        check("while that limit is spent, a friend with a real code still gets in", await teamStatus("2001:db8:99::1", reopened.code) === 426);
+
+        for (const l of [...open.slice(1), elsewhere, reopened, ...again]) l.client.socket.close();
+    } finally {
+        await server.stop();
+    }
+}
+
+async function pinned(): Promise<void> {
+    console.log("\nA party that keeps asking for a game nobody joins");
+    for (const [phase, port] of [["lookups", 18432], ["starts", 18456]] as const) {
+        const server = await startServer(`pin-${phase}`, port, { parties: { teamMode: "squad", maxSize: 4 }, maxGames: 2, maxPlayersPerGame: 2 });
+        try {
+            const { leader, code } = await newLobby(server, { name: "holder" });
+            const startedAt = Date.now();
+            const result = await startParty(leader);
+            const party = await getGame(server, code);
+            // The solo game is full, so plain Play needs the party's slot
+            const p1 = await joinedMode((await getGame(server)).address ?? "", "solo1");
+            const p2 = await joinedMode((await getGame(server)).address ?? "", "solo2");
+            let freedAfter: number | undefined;
+            let third: Awaited<ReturnType<typeof joinedMode>> | undefined;
+            while (Date.now() - startedAt < 60000 && freedAfter === undefined) {
+                // The party keeps asking for its game, or keeps pressing Start
+                if (phase === "lookups") await getGame(server, code);
+                else await startParty(leader, 2000);
+                const plain = await getGame(server);
+                if (plain.success === true && plain.gameID === party.gameID) {
+                    freedAfter = Date.now() - startedAt;
+                    third = await joinedMode(plain.address ?? "", "solo3");
+                }
+                await sleep(4000);
+            }
+            const bound = phase === "lookups" ? 25000 : 55000;
+            check(phase === "lookups"
+                ? "asking for the party's game every 4 s does not keep it: plain Play gets the slot once it is idle"
+                : "pressing Start every 4 s holds an empty game at most 30 s more: plain Play then gets the slot",
+            result === "started" && party.gameID === 1 && p1.teamMode === TeamMode.Solo && p2.teamMode === TeamMode.Solo
+            && freedAfter !== undefined && freedAfter <= bound && third?.teamMode === TeamMode.Solo,
+            `${result} ${JSON.stringify(party)}, freed after ${freedAfter} ms`);
+            if (phase === "lookups") check("the party's code then gives out no game", (await getGame(server, code)).success === false);
+            for (const p of [p1, p2, third]) p?.player.leave();
+            leader.socket.close();
+        } finally {
+            await server.stop();
+        }
+    }
+}
+
 async function guards(): Promise<void> {
     console.log("\nWho may enter a party's game, and lobby names");
     const server = await startServer("guards", 18454, { parties: { teamMode: "squad", maxSize: 3 }, maxGames: 2 });
@@ -895,6 +1030,8 @@ async function main(): Promise<void> {
         ["nogame", noGame],
         ["reuse", matchesAndReuse],
         ["limit", lobbyLimit],
+        ["addresses", addresses],
+        ["pinned", pinned],
         ["guards", guards],
         ["idle", idleSlots],
         ["dead", deadWorkers]

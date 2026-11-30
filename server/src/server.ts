@@ -17,11 +17,15 @@ import { logRetentionDays } from "./utils/datedLog";
 import { cleanUsername } from "./utils/misc";
 import { TuningOverrides, TuningProblems } from "./data/tuning";
 import * as Net from "./utils/net";
-import { getIP, getPunishment, getSearchParams, parseRole, RateLimiter, serverError, serverLog, serverWarn, TokenBucket } from "./utils/serverHelpers";
+import { addressKey, getIP, getPunishment, getSearchParams, parseRole, RateLimiter, serverError, serverLog, serverWarn, TokenBucket } from "./utils/serverHelpers";
 
 /** Open party lobbies by code (primary process) */
 let customTeams: Map<string, CustomTeam> | undefined;
-/** Open lobbies per creating address, for `maxCustomTeams`. Kept in memory only, never logged. */
+/**
+ * Open lobbies per creating address, for `maxCustomTeams`, under the address's
+ * `addressKey` (an IPv6 address by its /64, like every other per-address
+ * limit). Kept in memory only, never logged.
+ */
 const lobbiesByAddress = new Map<string, number>();
 
 /** Largest lobby frame accepted, in bytes; a client's lobby messages are a few dozen bytes */
@@ -34,9 +38,9 @@ function lobbyClosed(team: CustomTeam): void {
     if (customTeams?.get(team.id) !== team) return; // already dropped by resetTeams
     customTeams.delete(team.id);
 
-    const count = (lobbiesByAddress.get(team.creatorIp) ?? 1) - 1;
-    if (count > 0) lobbiesByAddress.set(team.creatorIp, count);
-    else lobbiesByAddress.delete(team.creatorIp);
+    const count = (lobbiesByAddress.get(team.creatorKey) ?? 1) - 1;
+    if (count > 0) lobbiesByAddress.set(team.creatorKey, count);
+    else lobbiesByAddress.delete(team.creatorKey);
 }
 
 export function resetTeams(): void {
@@ -61,9 +65,13 @@ function lobbyName(raw: string | null): string {
     return cleanUsername(cut.split(/<[^>]+>/g).join("").replace(/[<>&"'`]/g, "").trim());
 }
 
-/** A plain-text refusal of a lobby request, with a real HTTP status. */
-function refuseLobby(status: number, reason: string): Response {
-    return new Response(reason, { status, headers: { "Content-Type": "text/plain; charset=utf-8" } });
+/**
+ * A plain-text refusal of a lobby request, with a real HTTP status, and the CORS
+ * headers of an allowed origin, so a page served from another origin can read
+ * the status.
+ */
+function refuseLobby(status: number, reason: string, cors: Record<string, string> = {}): Response {
+    return new Response(reason, { status, headers: { ...cors, "Content-Type": "text/plain; charset=utf-8" } });
 }
 
 // ------------------------------------------------------------------ analytics
@@ -82,6 +90,10 @@ function recordEvent(event: AnalyticsEvent, at?: number): void {
 
 /** Longest the primary waits on shutdown for the games to end their matches, in ms */
 const shutdownGraceMs = 1500;
+
+/** Invite events recorded over all addresses: a burst of 300, then one every 5 s */
+const inviteEventBurst = 300;
+const inviteEventsPerSecond = 0.2;
 
 /** Largest body accepted by `POST /api/session`, in bytes; a real one is under 150 */
 const sessionMaxBody = 1024;
@@ -329,8 +341,21 @@ if (Cluster.isPrimary && require.main === module) {
         gameManager.onEvent = (event, at) => recordEvent(event, at);
         // Party lobbies: a new lobby is an invite created, a member arriving by
         // its code an invite joined. The lobby code itself is never recorded.
-        PartyHooks.created = playerId => recordEvent({ kind: "invite_created", pid: playerId });
-        PartyHooks.joined = playerId => recordEvent({ kind: "invite_joined", pid: playerId });
+        // A client that opens and closes lobbies in a loop could write rows
+        // without end: past a budget over all addresses the events are dropped
+        // (the lobbies themselves are limited separately, per address).
+        const inviteEvents = new TokenBucket(inviteEventBurst, inviteEventsPerSecond);
+        let inviteCapLoggedAt = 0;
+        const recordInvite = (event: AnalyticsEvent): void => {
+            if (inviteEvents.take()) {
+                recordEvent(event);
+            } else if (Date.now() - inviteCapLoggedAt >= 3_600_000) {
+                inviteCapLoggedAt = Date.now();
+                serverWarn("Analytics: more invite events than the budget allows; the rest are not recorded");
+            }
+        };
+        PartyHooks.created = playerId => recordInvite({ kind: "invite_created", pid: playerId });
+        PartyHooks.joined = playerId => recordInvite({ kind: "invite_joined", pid: playerId });
     }
 
     // Page loads one address may report per minute, and failed stats logins
@@ -380,8 +405,29 @@ if (Cluster.isPrimary && require.main === module) {
     const lobbies = customTeams;
 
     // New anonymous identities one address may request per minute. Generous,
-    // because a whole household or office can sit behind one address.
+    // because a whole household or office can sit behind one address. Over all
+    // addresses: a burst of 600, then one a second.
     const identitiesIssued = new RateLimiter(30, 60000);
+    const allIdentities = new TokenBucket(600, 1);
+
+    // Lobby codes cannot be guessed: unknown codes one address may ask for per
+    // minute (on /team and /api/getGame), and over all addresses a burst of 600
+    // then 10 a second. While the latter is spent, an address that already
+    // asked for an unknown code in this minute gets no further one. Asking for
+    // a code that exists never counts.
+    const failedLookups = new RateLimiter(20, 60000);
+    const allFailedLookups = new TokenBucket(600, 10);
+    const lookupsRefused = (ip: string): boolean =>
+        failedLookups.isLimited(ip) || (failedLookups.count(ip) > 0 && allFailedLookups.empty);
+    const lookupFailed = (ip: string): void => {
+        failedLookups.increment(ip);
+        allFailedLookups.take();
+    };
+
+    // Lobby sockets (new lobbies and joins by code) one address may open, when configured
+    const lobbyRequests = Config.maxLobbyRequests
+        ? new RateLimiter(Config.maxLobbyRequests.count, Config.maxLobbyRequests.duration)
+        : undefined;
 
     /**
      * Wraps an API handler with the origin allow-list, CORS headers and the
@@ -445,7 +491,7 @@ if (Cluster.isPrimary && require.main === module) {
                     punishment
                 };
             }),
-            "/api/getGame": api(async req => {
+            "/api/getGame": api(async(req, res) => {
                 const searchParams = getSearchParams(req);
                 const versions = Net.versionInfo();
 
@@ -475,7 +521,13 @@ if (Cluster.isPrimary && require.main === module) {
                 let gameID: number | undefined;
                 const teamID = searchParams.get("teamID");
                 if (teamID) {
-                    gameID = lobbies.get(teamID)?.gameID;
+                    const ip = getIP(req, res);
+                    if (lookupsRefused(ip)) {
+                        return Response.json({ success: false, reason: "rate_limited", ...versions }, { status: 429 });
+                    }
+                    const team = lobbies.get(teamID);
+                    if (team === undefined) lookupFailed(ip);
+                    gameID = team?.gameID;
                 } else {
                     gameID = await gameManager.findGame(gameManager.teamMode.current);
                 }
@@ -497,7 +549,7 @@ if (Cluster.isPrimary && require.main === module) {
                 }
 
                 const ip = getIP(req, res);
-                if (identitiesIssued.isLimited(ip)) {
+                if (identitiesIssued.isLimited(ip) || !allIdentities.take()) {
                     return Response.json({ success: false, reason: "rate_limited" }, { status: 429 });
                 }
                 identitiesIssued.increment(ip);
@@ -551,30 +603,46 @@ if (Cluster.isPrimary && require.main === module) {
             "/api/stats": statsRoute(false),
             "/api/stats.json": statsRoute(true),
             "/team": async(req, res) => {
-                if (!Net.isOriginAllowed(req.headers.get("origin"))) {
+                const origin = req.headers.get("origin");
+                if (!Net.isOriginAllowed(origin)) {
                     return refuseLobby(403, "Origin not allowed");
                 }
+                // Every other answer carries the CORS headers of the origin
+                const cors = Net.corsHeadersFor(origin);
+                const refuse = (status: number, reason: string): Response => refuseLobby(status, reason, cors);
                 if (!Parties) {
-                    return refuseLobby(404, "Party lobbies are off on this server");
+                    return refuse(404, "Party lobbies are off on this server");
                 }
 
                 const ip = getIP(req, res);
                 const searchParams = getSearchParams(req);
+                const teamID = searchParams.get("teamID") ?? undefined;
+
+                // Limits come first, so a refused request costs no lookup
+                if (teamID !== undefined && lookupsRefused(ip)) {
+                    return refuse(429, "Too many unknown lobby codes; try again later");
+                }
+                if (lobbyRequests?.isLimited(ip)) {
+                    return refuse(429, "Too many lobby requests; try again later");
+                }
 
                 const punishmentMessage = (await getPunishment(ip))?.message;
                 if (punishmentMessage !== undefined && punishmentMessage !== "noname") {
-                    return refuseLobby(403, "Forbidden");
+                    return refuse(403, "Forbidden");
                 }
 
                 // Join a lobby by its code, or open a new one
-                const teamID = searchParams.get("teamID") ?? undefined;
+                const creatorKey = addressKey(ip);
                 if (teamID !== undefined) {
                     const team = lobbies.get(teamID);
-                    if (!team) return refuseLobby(404, "No such lobby");
-                    if (team.locked) return refuseLobby(403, "Lobby is locked");
-                    if (team.players.length >= Parties.maxSize) return refuseLobby(409, "Lobby is full");
-                } else if (Config.maxCustomTeams && (lobbiesByAddress.get(ip) ?? 0) >= Config.maxCustomTeams) {
-                    return refuseLobby(429, "Too many lobbies open");
+                    if (!team) {
+                        lookupFailed(ip);
+                        return refuse(404, "No such lobby");
+                    }
+                    if (team.locked) return refuse(403, "Lobby is locked");
+                    if (team.players.length >= Parties.maxSize) return refuse(409, "Lobby is full");
+                } else if (Config.maxCustomTeams && (lobbiesByAddress.get(creatorKey) ?? 0) >= Config.maxCustomTeams) {
+                    return refuse(429, "Too many lobbies open");
                 }
 
                 // Get name, skin, badge, & role
@@ -600,11 +668,13 @@ if (Cluster.isPrimary && require.main === module) {
                 // A missing or bad token is no reason to refuse: the member has no id.
                 const playerId = Net.verifyPlayerToken(searchParams.get("token") ?? undefined);
 
-                const request: LobbyRequest = { ip, teamID, name, skin, badge, nameColor, playerId };
+                const request: LobbyRequest = { ip, creatorKey, teamID, name, skin, badge, nameColor, playerId };
                 const upgraded = res.upgrade(req, {
                     data: { request, messageCount: 0, messageWindowStart: 0 } satisfies CustomTeamPlayerContainer
                 });
-                return upgraded ? undefined : refuseLobby(426, "Expected a WebSocket upgrade");
+                if (!upgraded) return refuse(426, "Expected a WebSocket upgrade");
+                lobbyRequests?.increment(ip);
+                return undefined;
             }
         },
         websocket: {
@@ -627,9 +697,9 @@ if (Cluster.isPrimary && require.main === module) {
                     }
                     team = existing;
                 } else if (Parties) {
-                    team = new CustomTeam(gameManager, CustomTeam.newCode(code => lobbies.has(code)), Parties.teamMode, request.ip);
+                    team = new CustomTeam(gameManager, CustomTeam.newCode(code => lobbies.has(code)), Parties.teamMode, request.creatorKey);
                     lobbies.set(team.id, team);
-                    lobbiesByAddress.set(request.ip, (lobbiesByAddress.get(request.ip) ?? 0) + 1);
+                    lobbiesByAddress.set(request.creatorKey, (lobbiesByAddress.get(request.creatorKey) ?? 0) + 1);
                 } else {
                     socket.close(1008, "Party lobbies are off");
                     return;
