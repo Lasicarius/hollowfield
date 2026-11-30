@@ -148,8 +148,19 @@ function sessionEvent(text: string): AnalyticsEvent | string {
     };
 }
 
-/** The stats page's password, from `STATS_SECRET`. Unset means the page does not exist. */
-const statsSecret = process.env.STATS_SECRET?.trim() ? process.env.STATS_SECRET : undefined;
+/**
+ * Shortest stats password accepted. A right password is always let in, so a
+ * guesser with many addresses learns at once whether a guess was right: only a
+ * long password keeps guessing hopeless.
+ */
+const statsSecretMinLength = 20;
+
+/**
+ * The stats page's password, from `STATS_SECRET`. Unset, or shorter than
+ * `statsSecretMinLength`, means the page does not exist.
+ */
+const statsSecretSetting = process.env.STATS_SECRET?.trim() ? process.env.STATS_SECRET : undefined;
+const statsSecret = statsSecretSetting !== undefined && statsSecretSetting.length >= statsSecretMinLength ? statsSecretSetting : undefined;
 
 /** Days the stats page covers when not asked, and the most it covers */
 const statsDefaultDays = 14;
@@ -327,8 +338,7 @@ if (Cluster.isPrimary && require.main === module) {
     const statsFailures = new RateLimiter(10, 60000);
     // The same over all addresses together, for clients that can change their
     // address at will: 1200 page loads a minute (20 a second on average, a
-    // burst of 1200), and 100 failed stats logins an hour. Past the second, the
-    // page answers nobody until the hour has given some back.
+    // burst of 1200), and 100 failed stats logins an hour.
     const allSessions = new TokenBucket(1200, 20);
     const allStatsFailures = new TokenBucket(100, 100 / 3600);
 
@@ -341,11 +351,16 @@ if (Cluster.isPrimary && require.main === module) {
             if (statsSecret === undefined) return plain(404, "Not found");
             if (req.method !== "GET" && req.method !== "HEAD") return plain(405, "Method not allowed", { Allow: "GET, HEAD" });
 
+            // The right password is let in whatever others have guessed, so
+            // nobody can lock the operator out. Wrong guesses are limited per
+            // address, and over all addresses together; a guess refused for the
+            // latter still counts against its own address, so one address
+            // cannot take every guess the hour gives back.
             const ip = getIP(req, server);
-            if (statsFailures.isLimited(ip) || allStatsFailures.empty) return plain(429, "Too many failed attempts; try again later");
+            if (statsFailures.isLimited(ip)) return plain(429, "Too many failed attempts; try again later");
             if (!statsAuthorized(req, statsSecret)) {
                 statsFailures.increment(ip);
-                allStatsFailures.take();
+                if (!allStatsFailures.take()) return plain(429, "Too many failed attempts; try again later");
                 return plain(401, "Authentication required", { "WWW-Authenticate": 'Basic realm="stats", charset="UTF-8"' });
             }
 
@@ -685,7 +700,11 @@ if (Cluster.isPrimary && require.main === module) {
             ? "Analytics: off (ANALYTICS_DB is not set)"
             : `Analytics: recording to ${analyticsPath}, kept ${logRetentionDays()} days`
     );
-    serverLog(`Stats page: ${statsSecret === undefined ? "off (STATS_SECRET is not set)" : "on, at /api/stats"}`);
+    if (statsSecretSetting !== undefined && statsSecret === undefined) {
+        serverWarn(`Stats page: off, because STATS_SECRET is shorter than ${statsSecretMinLength} characters; use a long random value`);
+    } else {
+        serverLog(`Stats page: ${statsSecret === undefined ? "off (STATS_SECRET is not set)" : "on, at /api/stats"}`);
+    }
     if (ConfigOverrides.length) serverLog(`Settings from the environment: ${ConfigOverrides.join(", ")}`);
     for (const problem of ConfigProblems) serverWarn(`Setting ignored (${problem})`);
     serverLog(`Capacity: ${Config.maxGames} games of up to ${Config.maxPlayersPerGame} participants`);

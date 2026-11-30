@@ -396,7 +396,7 @@ async function lobbyJoined(lobby: LobbyClient): Promise<boolean> {
 
 // ------------------------------------------------------------------ stats
 
-const statsSecret = "wiring-stats-secret";
+const statsSecret = "wiring-stats-secret-long-enough";
 const basic = (password: string, user = "operator"): Record<string, string> =>
     ({ Authorization: `Basic ${Buffer.from(`${user}:${password}`).toString("base64")}` });
 
@@ -650,6 +650,21 @@ async function analyticsOn(): Promise<void> {
         check("wrong passwords from ever new addresses are cut off by a limit over all addresses",
             refusedGuesses > 0 && guesses.filter(status => status === 401).length <= 100,
             `${guesses.filter(status => status === 401).length} answered 401, ${refusedGuesses} refused`);
+        // One address keeps guessing while the limit over all addresses is spent:
+        // the operator, with the right password, still gets in every time
+        const attacker = "2001:db8:dead::1";
+        const attackerAnswers: number[] = [];
+        const operatorAnswers: number[] = [];
+        for (let i = 0; i < 15; i++) {
+            attackerAnswers.push((await fetch(`${server.apiUrl}/api/stats`, { headers: { ...basic(`guess-again-${i}`), ...from(attacker) } })).status);
+            operatorAnswers.push((await fetch(`${server.apiUrl}/api/stats.json?days=1`, { headers: { ...basic(statsSecret), ...from(9) } })).status);
+        }
+        check("while guesses keep the limit over all addresses spent, the right password is still answered 200",
+            operatorAnswers.every(status => status === 200) && attackerAnswers.every(status => status === 429),
+            `operator ${operatorAnswers.join(",")}; guesser ${attackerAnswers.join(",")}`);
+        const attackerRight = await fetch(`${server.apiUrl}/api/stats.json?days=1`, { headers: { ...basic(statsSecret), ...from(attacker) } });
+        check("refused guesses count against their own address, which then gets nothing for a while",
+            attackerRight.status === 429, String(attackerRight.status));
 
         console.log("\nA restart during a match");
         const stayerToken = await newToken(server, 12);
