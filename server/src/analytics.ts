@@ -11,7 +11,9 @@
  *   events       every event as recorded (time, kind, id, platform, the other
  *                fields as JSON); deleted after the retention period by `prune`
  *   players      one row per id: the UTC day and time it was first seen and the
- *                platform it was seen on then
+ *                platform it was seen on then; ids first seen on a day older than
+ *                the retention period are folded into `daily` by `prune` and
+ *                deleted, so an id seen again after that counts as new again
  *   player_days  one row per id and UTC day it was seen on, with the platform it
  *                was first seen on that day; days older than the retention period
  *                are folded into `daily` by `prune` and deleted
@@ -20,6 +22,11 @@
  *
  * "Seen" means a session start or a match start with that id. Days are UTC
  * days, stored as whole days since 1970-01-01.
+ *
+ * `record` never waits for the database: it checks the event and queues it, and
+ * the queue is written in one transaction about once a second (and before every
+ * report, prune and close). When another process holds the database lock the
+ * queue is kept and written on a later attempt.
  *
  * Every database call is guarded: an error is logged once per operation and the
  * server carries on. Analytics can never take the server down.
@@ -213,6 +220,13 @@ function validate(raw: unknown): CleanEvent | undefined {
 
 // ---------------------------------------------------------------------------- database
 
+/** Longest wait for another connection's lock, in ms */
+const busyTimeout = 10;
+/** Delay between a first queued event and the write of the queue, in ms */
+const flushDelay = 1000;
+/** Most events kept in the queue while the database is locked; newer ones are lost */
+const maxQueue = 50_000;
+
 const schema = `
 CREATE TABLE IF NOT EXISTS events (
     at INTEGER NOT NULL,
@@ -276,7 +290,8 @@ class Store {
         try {
             this.db.exec("PRAGMA journal_mode = WAL");
             this.db.exec("PRAGMA synchronous = NORMAL");
-            this.db.exec("PRAGMA busy_timeout = 2000");
+            // Wait for another process's lock only briefly: the queue is kept and retried
+            this.db.exec(`PRAGMA busy_timeout = ${busyTimeout}`);
             this.db.exec(schema);
 
             const db = this.db;
@@ -327,6 +342,9 @@ class Store {
 // ---------------------------------------------------------------------------- module state
 
 let store: Store | undefined;
+/** Checked events waiting to be written; an entry without an event counts one dropped */
+let queue: Array<{ at: number, event?: CleanEvent }> = [];
+let flushTimer: ReturnType<typeof setTimeout> | undefined;
 /** Operations that have already logged an error */
 const warned = new Set<string>();
 /** Malformed events dropped since start that could not be counted in the database */
@@ -361,17 +379,62 @@ function current(): Store | undefined {
     return store;
 }
 
-function countDropped(at: number): void {
-    const s = current();
-    if (s === undefined) {
-        droppedUncounted++;
+function enqueue(entry: { at: number, event?: CleanEvent }): void {
+    if (queue.length >= maxQueue) {
+        warnOnce("queueing an event while the database stays locked", new Error(`more than ${maxQueue} events waiting`));
         return;
     }
+    queue.push(entry);
+    if (flushTimer === undefined) {
+        flushTimer = setTimeout(() => {
+            flushTimer = undefined;
+            flush();
+        }, flushDelay);
+        flushTimer.unref?.();
+    }
+}
+
+const isBusy = (e: unknown): boolean => {
+    const code = (e as { code?: unknown } | null)?.code;
+    return code === "SQLITE_BUSY" || code === "SQLITE_LOCKED" || (e instanceof Error && /database is (locked|busy)/i.test(e.message));
+};
+
+/** Writes the queue in one transaction; keeps it when the database is locked */
+function flush(): void {
     try {
-        s.statements.count.run(dayOf(at), "", "dropped", 1);
+        if (queue.length === 0) return;
+        const s = current();
+        const batch = queue;
+        queue = [];
+        if (s === undefined) {
+            droppedUncounted += batch.filter(entry => entry.event === undefined).length;
+            return;
+        }
+        try {
+            s.db.transaction(() => {
+                for (const { at, event } of batch) {
+                    if (event === undefined) s.statements.count.run(dayOf(at), "", "dropped", 1);
+                    else writeEvent(s, event, at);
+                }
+            })();
+        } catch (e) {
+            if (isBusy(e)) {
+                // Another process holds the lock: try again later, oldest first
+                queue = batch.concat(queue).slice(0, maxQueue);
+                warnOnce("writing events while the database is locked", e);
+                if (flushTimer === undefined) {
+                    flushTimer = setTimeout(() => {
+                        flushTimer = undefined;
+                        flush();
+                    }, flushDelay);
+                    flushTimer.unref?.();
+                }
+            } else {
+                warnOnce("recording an event", e);
+            }
+        }
     } catch (e) {
-        droppedUncounted++;
-        warnOnce("counting a dropped event", e);
+        warnOnce("recording an event", e);
     }
 }
 
@@ -418,7 +481,8 @@ const metricNames = {
     party_matches: "partyMatches",
     matches_finished: "matchesFinished",
     players: "players",
-    returned: "returned"
+    returned: "returned",
+    new_players: "newPlayers"
 } as const;
 
 interface Tally {
@@ -528,11 +592,11 @@ function buildReport(s: Store, days: number, now: number): StatsReport {
     for (const row of statements.playersByDay.all(from, today) as Array<{ day: number, platform: string, n: number }>) {
         tallyOf(row.day, row.platform).players += row.n;
     }
-    for (const row of statements.newByDay.all(from, today) as Array<{ day: number, platform: string, n: number }>) {
+    // Days already folded have their new players and return count in `daily`
+    const liveFrom = Math.max(from, s.foldedBefore);
+    for (const row of statements.newByDay.all(liveFrom, today) as Array<{ day: number, platform: string, n: number }>) {
         tallyOf(row.day, row.platform).newPlayers += row.n;
     }
-    // Cohorts already folded have their return count in `daily`
-    const liveFrom = Math.max(from, s.foldedBefore);
     for (const row of statements.returnedByDay.all(liveFrom, today) as Array<{ day: number, platform: string, n: number }>) {
         tallyOf(row.day, row.platform).returned += row.n;
     }
@@ -723,18 +787,18 @@ export const Analytics = {
             const clean = validate(event);
             const s = current();
             if (time === undefined || clean === undefined || (s !== undefined && dayOf(time) < s.foldedBefore)) {
-                countDropped(time ?? Date.now());
+                enqueue({ at: time ?? Date.now() });
                 return;
             }
-            if (s === undefined) return;
-            try {
-                s.db.transaction(() => writeEvent(s, clean, time))();
-            } catch (e) {
-                warnOnce("recording an event", e);
-            }
+            enqueue({ at: time, event: clean });
         } catch (e) {
             warnOnce("recording an event", e);
         }
+    },
+
+    /** Writes the queued events now (otherwise done about once a second, and by `stats`, `prune` and `close`). Never throws. */
+    flush(): void {
+        flush();
     },
 
     /** The figures for the last `days` UTC days, today included. */
@@ -743,6 +807,7 @@ export const Analytics = {
         const now = Date.now();
         const s = current();
         if (s === undefined) return emptyReport(span, now, true);
+        flush();
         try {
             return buildReport(s, span, now);
         } catch (e) {
@@ -756,10 +821,11 @@ export const Analytics = {
         return renderPage(report);
     },
 
-    /** Deletes raw events older than `days`; keeps the daily figures. */
+    /** Deletes raw events, player-days and ids first seen before the last `days` days; keeps the daily figures. */
     prune(days: number): void {
         const s = current();
         if (s === undefined || !Number.isInteger(days) || days < 1) return;
+        flush();
         try {
             const today = dayOf(Date.now());
             // Keep today and the `days - 1` days before it
@@ -781,7 +847,13 @@ export const Analytics = {
                     + "WHERE p.first_day >= ? AND p.first_day < ? GROUP BY p.first_day, p.platform "
                     + "ON CONFLICT (day, platform, metric) DO UPDATE SET n = n + excluded.n"
                 ).run(s.foldedBefore, foldBefore);
+                s.db.prepare(
+                    "INSERT INTO daily (day, platform, metric, n) "
+                    + "SELECT first_day, platform, 'new_players', COUNT(*) FROM players WHERE first_day >= ? AND first_day < ? GROUP BY first_day, platform "
+                    + "ON CONFLICT (day, platform, metric) DO UPDATE SET n = n + excluded.n"
+                ).run(s.foldedBefore, foldBefore);
                 s.db.prepare("DELETE FROM player_days WHERE day < ?").run(foldBefore);
+                s.db.prepare("DELETE FROM players WHERE first_day < ?").run(foldBefore);
                 s.db.prepare("UPDATE meta SET value = ? WHERE key = 'folded_before'").run(foldBefore);
             })();
             s.foldedBefore = Math.max(s.foldedBefore, foldBefore);
@@ -791,6 +863,15 @@ export const Analytics = {
     },
 
     close(): void {
+        flush();
+        if (queue.length > 0) {
+            warnOnce("writing events before closing", new Error(`${queue.length} events not written: the database is locked`));
+            queue = [];
+        }
+        if (flushTimer !== undefined) {
+            clearTimeout(flushTimer);
+            flushTimer = undefined;
+        }
         const s = store;
         store = undefined;
         if (s === undefined) return;

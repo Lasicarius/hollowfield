@@ -348,12 +348,13 @@ async function main(): Promise<void> {
 
     // ------------------------------------------------------------------ prune
 
-    const rawCount = (): { events: number, playerDays: number } => {
+    const rawCount = (): { events: number, playerDays: number, players: number } => {
         const db = new Database(dbPath, { readonly: true });
         const events = (db.query("SELECT COUNT(*) AS n FROM events").get() as { n: number }).n;
         const playerDays = (db.query("SELECT COUNT(*) AS n FROM player_days").get() as { n: number }).n;
+        const players = (db.query("SELECT COUNT(*) AS n FROM players").get() as { n: number }).n;
         db.close();
-        return { events, playerDays };
+        return { events, playerDays, players };
     };
     const before = rawCount();
     Analytics.prune(2);
@@ -362,6 +363,8 @@ async function main(): Promise<void> {
     check("pruning to 2 days deletes the raw events of the older days (29 -> 8) and folds their player-days (9 -> 4)",
         before.events === 29 && after.events === 8 && before.playerDays === 9 && after.playerDays === 4,
         `events ${before.events} -> ${after.events}, player-days ${before.playerDays} -> ${after.playerDays}`);
+    check("pruning to 2 days also deletes the ids first seen on the folded days (5 -> 1: only E, first seen 2026-11-28, is kept)",
+        before.players === 5 && after.players === 1, `players ${before.players} -> ${after.players}`);
     check("every daily figure is the same after pruning",
         JSON.stringify(pruned.perDay) === JSON.stringify(first.perDay),
         JSON.stringify(pruned.perDay[3]));
@@ -376,6 +379,54 @@ async function main(): Promise<void> {
     check("an event older than the folded days is dropped, not added to a folded day",
         Analytics.stats(4).perDay.find(d => d.day === "2026-11-26")?.sessions === 4 && Analytics.stats(4).perDay.find(d => d.day === "2026-11-26")?.dropped === 1);
     Analytics.close();
+
+    // ------------------------------------------------------------------ writes off the caller's path
+
+    realLog("\nAnalytics: recording never waits for the database");
+    {
+        const queuedPath = join(dir, "queued.db");
+        const flush = (): void => { Analytics.flush(); };
+        const rows = (): number => {
+            const db = new Database(queuedPath, { readonly: true });
+            const n = (db.query("SELECT COUNT(*) AS n FROM events").get() as { n: number }).n;
+            db.close();
+            return n;
+        };
+        Analytics.open(queuedPath);
+        Analytics.record({ kind: "session_start", pid: A, platform: wd }, at("2026-11-29", "04:00:00"));
+        const beforeFlush = rows();
+        flush();
+        const afterFlush = rows();
+        check("record only queues the event; the queue is written in one transaction later", beforeFlush === 0 && afterFlush === 1,
+            `rows ${beforeFlush} before the write, ${afterFlush} after`);
+
+        // Another process (here another connection) holds the write lock
+        const locker = new Database(queuedPath);
+        locker.exec("BEGIN IMMEDIATE");
+        locker.exec("INSERT INTO meta (key, value) VALUES ('lock-test', 1)");
+        console.log = quietLog;
+        let slowest = 0;
+        for (let i = 0; i < 3; i++) {
+            const t = realNow();
+            Analytics.record({ kind: "match_start", pid: A, matchId: `q${i}`, platform: wd }, at("2026-11-29", "04:01:00"));
+            flush();
+            slowest = Math.max(slowest, realNow() - t);
+        }
+        const t = realNow();
+        const lockedStats = Analytics.stats(1);
+        slowest = Math.max(slowest, realNow() - t);
+        console.log = realLog;
+        locker.exec("ROLLBACK");
+        locker.close();
+        check("while another connection holds the write lock, record, write and stats each return within 100 ms",
+            slowest < 100, `slowest ${slowest.toFixed(1)} ms`);
+        flush();
+        const unlocked = Analytics.stats(1);
+        check("the events queued during the lock are written once it is released",
+            lockedStats.totals.matchesStarted === 0 && unlocked.totals.matchesStarted === 3 && rows() === 4,
+            `matches ${lockedStats.totals.matchesStarted} during the lock, ${unlocked.totals.matchesStarted} after; rows ${rows()}`);
+        Analytics.close();
+    }
 
     // ------------------------------------------------------------------ unusable path
 
@@ -449,6 +500,7 @@ async function main(): Promise<void> {
         Analytics.open(join(dir, "random.db"));
         const started = realNow();
         for (const [time, event] of events) Analytics.record(event, time);
+        Analytics.flush();
         const recordMs = realNow() - started;
         const report = Analytics.stats(spanDays);
         Analytics.close();
@@ -567,7 +619,7 @@ async function main(): Promise<void> {
         compare("total players", report.totals.players, distinct);
         check(`every figure of ${checkedDays} days by ${platforms.length} platforms matches the separate computation`,
             checkedDays === spanDays && mismatches.length === 0, mismatches.slice(0, 5).join("\n        "));
-        realLog(`        (5,000 events recorded in ${recordMs.toFixed(0)} ms, ${(recordMs * 1000 / 5000).toFixed(1)} µs each)`);
+        realLog(`        (5,000 events recorded and written in ${recordMs.toFixed(0)} ms, ${(recordMs * 1000 / 5000).toFixed(1)} µs each)`);
         clock = Date.UTC(2026, 10, 29, 12);
     }
 
