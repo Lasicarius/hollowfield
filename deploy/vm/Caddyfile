@@ -1,0 +1,23 @@
+# TLS in front of the game container on a virtual machine.
+# NOT REHEARSED. See docs/DEPLOY.md, "A region on a virtual machine".
+#
+# Caddy writes no access log unless a site has a `log` directive, and this file
+# has none: no player address is written to disk. Keep it that way, or the
+# privacy page no longer describes the server.
+{
+	# Only problems in Caddy's own log, not every request
+	log {
+		level WARN
+	}
+}
+
+{$DOMAIN} {
+	# WebSocket upgrades (/team, /game/<port>/play) are proxied as they are.
+	# X-Real-IP is overwritten with the address the connection came from, so a
+	# value a client sends never reaches the game (TRUST_PROXY=x-real-ip).
+	reverse_proxy game:8080 {
+		header_up X-Real-IP {remote_host}
+		# Matches and lobbies hold their sockets for the whole match
+		flush_interval -1
+	}
+}

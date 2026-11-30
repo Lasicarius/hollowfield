@@ -1,0 +1,54 @@
+# One region on a virtual machine of its own: the game image behind Caddy,
+# which gets and renews the TLS certificate for the region's domain by itself.
+# NOT REHEARSED: written from the documentation of Docker Compose and Caddy,
+# never run. See docs/DEPLOY.md, "A region on a virtual machine".
+#
+#   cp region.env.example region.env    # then fill it in
+#   docker compose --env-file region.env up -d
+#
+# --env-file makes GAME_IMAGE and DOMAIN below come from region.env too
+# (env_file only passes the variables into the game container).
+#
+# The image contains the private art overlay when it was built with one, so it
+# comes from a private registry (GAME_IMAGE in region.env); never push it to a
+# public one.
+
+services:
+  game:
+    image: ${GAME_IMAGE:?set GAME_IMAGE in region.env}
+    env_file: region.env
+    environment:
+      # Caddy is the one proxy in front and overwrites X-Real-IP (see Caddyfile)
+      TRUST_PROXY: x-real-ip
+      PORT: "8080"
+    volumes:
+      - game-data:/data
+    restart: unless-stopped
+    # Time to end the matches on a stop: the server's grace is 1.5 s
+    stop_grace_period: 15s
+    logging:
+      driver: json-file
+      options: { max-size: "20m", max-file: "5" }
+
+  caddy:
+    image: caddy:2
+    depends_on: [game]
+    ports:
+      - "80:80"
+      - "443:443"
+      - "443:443/udp"
+    environment:
+      DOMAIN: ${DOMAIN:?set DOMAIN in region.env}
+    volumes:
+      - ./Caddyfile:/etc/caddy/Caddyfile:ro
+      - caddy-data:/data
+      - caddy-config:/config
+    restart: unless-stopped
+    logging:
+      driver: json-file
+      options: { max-size: "20m", max-file: "5" }
+
+volumes:
+  game-data:
+  caddy-data:
+  caddy-config:
