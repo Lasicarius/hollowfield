@@ -264,7 +264,7 @@ The server logs one line per game every five seconds:
 ms/tick: <average> ± <deviation> | max <worst> | ai <average> max <worst> | over 25 ms budget: <n>/200 | Load: <percent>% | players: <n>
 ```
 
-The first figures are the tick itself (average, deviation, worst). `ai` is the average and worst time spent after it in `game_tick` plugin handlers, which is where server-controlled players are driven; it is near 0 while nothing drives them. The budget is 25 ms at 40 ticks a second, and both `over ... budget` and `Load` count the tick and the `ai` time together. `players` counts connections, bots and zombies included (`Game.connectedPlayers`).
+The first figures are the tick itself (average, deviation, worst). `ai` is the average and worst time spent after it in `game_tick` plugin handlers, which is where server-controlled players are driven. It is near 0 while nothing drives them. The budget is 25 ms at 40 ticks a second, and both `over ... budget` and `Load` count the tick and the `ai` time together. `players` counts connections, bots and zombies included (`Game.connectedPlayers`).
 
 Then play: open the URL on a desktop browser and on a phone on mobile data, and finish a match against each other.
 
