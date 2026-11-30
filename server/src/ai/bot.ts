@@ -25,21 +25,28 @@ import { type Place } from "./placement";
 
     1. The zone: outside the next safe zone, in the gas, or too near the zone's edge
        while the gas moves, it walks in (toward a point part-way to the centre). It
-       still shoots at an enemy it has reacted to on the way.
-    2. A fight: an enemy participant it can see within `sightRange`, a zombie closer
-       than `zombieRange`, or whoever just hit it. Only after its own reaction time
-       does it turn to the enemy, with its own aiming error (larger against a moving
-       target, and no leading), and fire in short bursts when its gun has ammunition
-       and the enemy is within `maxFiringRange` and the gun's range, stepping
-       sideways now and then. With no usable gun it punches an unarmed enemy (or a
-       zombie) that is close (a participant only if this bot is a brawler, see
-       `brawlChance`, or that participant has just hit it), and backs away from one
-       holding a gun that is closer than `fleeRange` or has just hit it; anyone else
-       it leaves alone and goes on
-       with what follows (healing included). It does not notice a participant
-       inside a building it is not in unless closer than `sightIntoBuildings` (from
-       outside one sees the roof), or that participant has just hit it.
-    3. Healing: below `healBelow` health with no enemy in sight, it uses its best
+       treats the next zone as at least `zoneFloor` of the current circle, so when the
+       last circle closes to nothing the bots spread over what is left of it. It still
+       shoots at an enemy it has reacted to on the way.
+    2. A fight: an enemy participant it can see within `sightRange` (another bot only
+       within `botSightRange`), a zombie in sight closer than `zombieRange`, or whoever
+       just hit it, if it can see them: at any distance when there is nobody else,
+       otherwise when they are at most about 1.2 times as far as the one it would pick
+       (always, for a bot without a gun whose pick is one it would leave alone). Only
+       after its own reaction time does it turn to the enemy, with its own aiming
+       error (larger against a moving target, and no leading), and fire in short
+       bursts when its gun has ammunition and the enemy is within `maxFiringRange`
+       and the gun's range, stepping sideways now and then. With no usable gun it
+       punches an unarmed participant or a zombie closer than `fistRange` (a
+       participant only if this bot is a brawler, see `brawlChance`, or that
+       participant has just hit it; a zombie farther away only if it has just hit
+       it), and backs away from one holding a gun that is closer than `fleeRange` or
+       has just hit it; anyone else it leaves alone and goes on with what follows
+       (healing included). It does not notice a participant inside a building it is
+       not in unless closer than `sightIntoBuildings` (from outside one sees the
+       roof), or that participant has just hit it.
+    3. Healing: below `healBelow` health with no enemy it would fight (a bot without a
+       gun heals with an armed participant it leaves alone in view), it uses its best
        healing item and stands still while it works.
     4. Loot: it walks to useful loot it can see within `lootRange` and picks it up,
        and breaks open loot containers (not explosive ones) with its fists, facing
@@ -47,15 +54,20 @@ import { type Place } from "./placement";
     5. Exploring: it heads for a building it has not been in, goes inside and looks
        around, then moves on; passing the church it sometimes goes down into the
        bunker (`enterBunkerChance`) and comes back up.
-    6. A goal it cannot reach, or one it makes no progress toward for `giveUpAfter`
-       seconds, is dropped for another.
+
+    After every decision, whatever it did: a bot that has not moved more than 3 units
+    for `giveUpAfter` seconds (time spent fighting, healing or punching a container
+    does not count) drops the loot, container, building (while exploring) and zone
+    point it was going for and picks again. A goal the path finder cannot reach is dropped at once.
 
     It opens doors with the interact action (unless loot lies nearer, which the
     action would pick up instead), uses its best gun, reloads an empty gun when
     nobody is close, and switches to fists when it has no ammunition left. One
     decision asks for at most one weapon: the first request wins. Something
     breakable in its way (not explosive) is punched through with fists; one that
-    does not lose health for `hitGiveUp` seconds is left alone.
+    does not lose health for `hitGiveUp` seconds is left alone. It never swings its
+    fists while another participant (not the one it is fighting) is in the swing,
+    and does not turn while a swing is landing.
 */
 
 export const enum BotTask {

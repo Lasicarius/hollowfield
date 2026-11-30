@@ -47,11 +47,15 @@ export const DefaultTuning = {
         hitDamage: 8,
         /** Time between two hits by the same zombie. */
         hitCooldown: 0.9,
-        /** A player this close and in plain sight is chased. */
+        /** A participant (a real player or a bot) this close and in line of sight is chased. */
         sightRange: 20,
         /** A chase is given up after this long without seeing the player. */
         loseSightAfter: 6,
-        /** A gunshot pulls in every zombie within this distance of the shooter. */
+        /**
+         * A gunshot pulls in every idle or investigating zombie within this distance of the
+         * shooter; one chasing or searching does not hear it. See `noiseReachesBunker` for shots
+         * above and below the ground.
+         */
         noiseRange: 60,
         /** How long a zombie keeps heading for the place a shot came from. */
         noiseMemory: 10,
@@ -85,7 +89,10 @@ export const DefaultTuning = {
             spacing: 9,
             /** Units kept between a zombie and the inner edge of the band where players start. */
             edgeClearance: 24,
-            /** Units kept between a new zombie and every real player. */
+            /**
+             * Units kept between each of the first zombies and every living player (bots too)
+             * and every real player's view (a dead one's is the player it watches), on any layer.
+             */
             playerClearance: 40
         },
         /** Zombies do not take gas damage, so the ones outside the zone are still there when it closes. */
@@ -107,7 +114,11 @@ export const DefaultTuning = {
 
     /** Computer-controlled participants that fill the lobby. They should lose to an average human. */
     bots: {
-        /** How far a bot notices enemies and loot. */
+        /**
+         * How far a bot notices another participant in line of sight (another bot only within
+         * `botSightRange`); whoever has just hit it is noticed however far. Loot has its own
+         * `lootRange`.
+         */
         sightRange: 50,
         /**
          * How far a bot notices another bot that has not hurt it. Shorter than `sightRange`, so
@@ -128,7 +139,11 @@ export const DefaultTuning = {
         strafeTime: { min: 0.6, max: 1.6 },
         /** Chance that a bot moves sideways during a strafe period rather than standing its ground. */
         strafeChance: 0.6,
-        /** Zombies closer than this many units are fought; farther ones are left alone (shots draw more). */
+        /**
+         * Zombies in sight closer than this many units are fought by a bot with a usable gun;
+         * farther ones are left alone (shots draw more) unless one hits it. A bot without a
+         * usable gun punches only one closer than `fistRange`, or one that hit it.
+         */
         zombieRange: 14,
         /** A bot without a usable gun fights with its fists only an unarmed enemy (or a zombie) closer than this (see `fleeRange` for the others). */
         fistRange: 8,

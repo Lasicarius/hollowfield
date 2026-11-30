@@ -14,17 +14,21 @@ import { setZombieSpeed } from "./participants";
       `wanderRadius` of its anchor, pausing in between. With `followZone`, an idle
       zombie whose anchor is outside the next safe zone takes a new anchor inside
       it and walks there.
-    - Chase: a participant within `sightRange` and in line of sight is chased at
-      `chaseSpeed` and clawed once within `attackRange`. Sight is checked at every
-      decision; the target is kept unless another is clearly closer. Without sight
-      it heads for where it last saw the target; after `loseSightAfter` seconds
-      the chase ends.
-    - Search: after a chase, walks to the last place the target was seen (for at
-      most `searchTime` seconds), then idles there.
+    - Chase: a participant (a real player or a bot) within `sightRange` and in line
+      of sight is chased at `chaseSpeed` and clawed once within `attackRange`. Sight
+      is checked at every decision, into buildings as anywhere else; the target is
+      kept unless another is clearly closer (`switchTargetRatio`). Without sight it
+      heads for where it last saw the target; after `loseSightAfter` seconds the
+      chase ends.
+    - Search: after a chase, walks at `idleSpeed` to the last place the target was
+      seen (for at most `searchTime` seconds), then idles there.
     - Investigate: a gunshot within `noiseRange` pulls an idle (or already
       investigating) zombie to where the shot was fired, at `chaseSpeed`, for at
-      most `noiseMemory` seconds, then it idles there. It shows the zombie face
-      emote once, when it first hears the shot.
+      most `noiseMemory` seconds, then it idles there. A chasing or searching zombie
+      does not hear shots. With `noiseReachesBunker` off, a shot under the ground
+      (the bunker and its stairs) is heard only by zombies under the ground, and a
+      shot above it only by zombies above (see `AiPlugin`, which hears the shots).
+      It shows the zombie face emote once, when it first hears the shot.
 
     Doors in the way are hit (a melee hit opens a door). A goal the follower cannot
     reach is dropped and the zombie idles where it is.
