@@ -29,6 +29,24 @@ export interface SoundOptions {
 
 PixiSound.sound.disableAutoPause = true;
 
+/**
+ * WebKit (Safari 16.4 and later, and an app's web view) puts the device's audio session in
+ * playback mode as soon as an audio element plays: the player's own music stops and the
+ * silent switch is ignored. Asking for the ambient type, before anything can play, keeps
+ * the game mixed with other sound and silent on silent. Browsers without the setting are
+ * left alone.
+ */
+{
+    const session = (navigator as Navigator & { readonly audioSession?: { type: string } }).audioSession;
+    if (session !== undefined) {
+        try {
+            session.type = "ambient";
+        } catch {
+            // Not allowed here: keep the browser's own choice
+        }
+    }
+}
+
 export class GameSound {
     id: string;
     name: string;
