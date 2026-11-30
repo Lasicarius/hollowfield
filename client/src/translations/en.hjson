@@ -318,6 +318,7 @@
 "party_err_locked": "That party does not take new players."
 "party_err_off": "Playing with friends is not available on this server."
 "party_err_busy": "Too many parties are open from here. Close one and try again."
+"party_err_wait": "Too many tries. Wait a minute and try again."
 "party_err_open": "Could not open a party. Try again."
 "party_err_join": "Could not join that party. It may be full or gone."
 "party_code_invalid": "That is not a party code or link."

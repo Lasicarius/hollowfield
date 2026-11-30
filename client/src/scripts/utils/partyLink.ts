@@ -117,20 +117,27 @@ export function matchmakingRetryDelay(attempt: number): number | undefined {
 }
 
 /** Why a party lobby could not be opened or joined. */
-export type LobbyRefusal = "full" | "gone" | "locked" | "off" | "busy" | "unknown";
+export type LobbyRefusal = "full" | "gone" | "locked" | "off" | "busy" | "wait" | "unknown";
 
 /**
  * Reads a refused lobby. A browser's WebSocket never sees the HTTP status of a refused
  * handshake, so the client asks the same address again over plain HTTP and passes the
- * status here (`undefined` when that also failed). A lobby that filled or closed
- * between the two requests is closed by the server with a reason text instead.
+ * status and the answer's text here (`undefined` when that also failed). A lobby that
+ * filled or closed between the two requests is closed by the server with a reason
+ * text instead.
+ *
+ * A 429 is "busy" when this address has too many lobbies open, and "wait" when it
+ * sent too many requests or unknown codes in a short time: then only waiting helps.
  */
-export function lobbyRefusal(status: number | undefined, closeReason?: string): LobbyRefusal {
+export function lobbyRefusal(status: number | undefined, closeReason?: string, body?: string): LobbyRefusal {
     switch (status) {
         case 404: return "gone";
         case 403: return "locked";
         case 409: return "full";
-        case 429: return "busy";
+        case 429: {
+            const text = (body ?? "").toLowerCase();
+            return text.includes("too many unknown lobby codes") || text.includes("too many lobby requests") ? "wait" : "busy";
+        }
     }
     const reason = (closeReason ?? "").toLowerCase();
     if (reason.includes("off")) return "off";

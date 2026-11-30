@@ -730,6 +730,13 @@ export async function setUpUI(): Promise<void> {
 
         if (!response?.success) {
             if (partyCode !== undefined) {
+                // Too many tries from this address: the party and its match are
+                // fine, so a started match can still be joined after a wait
+                if (response?.reason === "rate_limited") {
+                    ui.splashMsg.hide();
+                    backToMenu("party_err_wait");
+                    return;
+                }
                 partyJoinFailed();
                 return;
             }
@@ -840,12 +847,15 @@ export async function setUpUI(): Promise<void> {
     /** Why the lobby refused, asked again over plain HTTP: a WebSocket never sees the status. */
     const lobbyRefusalMessage = async(apiUrl: string, code: string | undefined, closeReason: string): Promise<TranslationKeys> => {
         let status: number | undefined;
+        let body: string | undefined;
         try {
             const probe = await fetch(
                 `${apiUrl}/team${code === undefined ? "" : `?teamID=${encodeURIComponent(code)}`}`,
                 { credentials: "omit", cache: "no-store", signal: AbortSignal.timeout(5000) }
             );
             status = probe.status;
+            // A 429 says in its text which limit was reached
+            if (status === 429) body = await probe.text();
         } catch {
             // unreachable, or another origin without CORS on this route: the reason text is all there is
         }
@@ -853,16 +863,17 @@ export async function setUpUI(): Promise<void> {
         // Opening a new lobby: 404 means the server has no party lobbies
         if (code === undefined) {
             if (status === 404) return "party_err_off";
-            if (status === 429) return "party_err_busy";
+            if (status === 429) return lobbyRefusal(status, closeReason, body) === "wait" ? "party_err_wait" : "party_err_busy";
             return lobbyRefusal(undefined, closeReason) === "off" ? "party_err_off" : "party_err_open";
         }
 
-        switch (lobbyRefusal(status, closeReason)) {
+        switch (lobbyRefusal(status, closeReason, body)) {
             case "full": return "party_err_full";
             case "gone": return "party_err_gone";
             case "locked": return "party_err_locked";
             case "off": return "party_err_off";
             case "busy": return "party_err_busy";
+            case "wait": return "party_err_wait";
             default: return "party_err_join";
         }
     };

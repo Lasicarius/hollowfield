@@ -175,6 +175,15 @@ describe("a refused lobby", () => {
         expect(lobbyRefusal(undefined, "")).toBe("unknown");
         expect(lobbyRefusal(undefined)).toBe("unknown");
     });
+
+    test("a 429 for too many lobby requests means waiting, not closing a lobby", () => {
+        expect(lobbyRefusal(429, "", "Too many lobby requests; try again later")).toBe("wait");
+        expect(lobbyRefusal(429, "", "Too many lobbies open")).toBe("busy");
+    });
+
+    test("a 429 for too many unknown codes means waiting too", () => {
+        expect(lobbyRefusal(429, "", "Too many unknown lobby codes; try again later")).toBe("wait");
+    });
 });
 
 describe("deferred", () => {

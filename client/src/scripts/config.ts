@@ -152,7 +152,7 @@ export type GetGameResponse = Partial<VersionInfo> & (
     }
     | {
         readonly success: false
-        readonly reason?: "update_required" | "no_game_available" | "origin_not_allowed"
+        readonly reason?: "update_required" | "no_game_available" | "origin_not_allowed" | "rate_limited"
         readonly mismatch?: "protocol" | "build"
     }
 );
