@@ -465,8 +465,9 @@ async function killed(): Promise<void> {
         const h = await health(server);
         check("/api/health is 200 in normal running", h.status === 200 && h.body.ok === true, JSON.stringify(h));
         const keys = Object.keys(h.body).sort().join(",");
-        check("its answer holds counts and the build only (no player data)",
-            keys === "build,games,ok,protocol,unhandledRejections,uptime" && typeof h.body.uptime === "number"
+        check("its answer holds counts, the build, the region and the identity fingerprint only (no player data)",
+            keys === "build,games,identity,ok,protocol,region,unhandledRejections,uptime" && typeof h.body.uptime === "number"
+            && /^[0-9a-f]{8}$/.test(String(h.body.identity))
             && h.body.protocol === GameConstants.protocolVersion,
             keys);
 

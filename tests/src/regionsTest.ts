@@ -15,7 +15,7 @@
 
 import { existsSync, mkdtempSync, readdirSync, readFileSync, writeFileSync } from "node:fs";
 import { randomBytes } from "node:crypto";
-import { connect as connectTcp } from "node:net";
+import { connect as connectTcp, createServer } from "node:net";
 import { tmpdir } from "node:os";
 import { basename, dirname, join } from "node:path";
 import { WebSocket } from "ws";
@@ -64,14 +64,28 @@ interface TestServer {
     stop(): Promise<void>
 }
 
-/** Each server takes ten ports: the API on the first, its games on the next */
+/** Whether nothing listens on a port of this machine */
+function isFree(port: number): Promise<boolean> {
+    return new Promise(resolve => {
+        const probe = createServer();
+        probe.once("error", () => resolve(false));
+        probe.listen(port, "127.0.0.1", () => probe.close(() => resolve(true)));
+    });
+}
+
+/**
+ * Each server takes ten ports: the API on the first, its games on the next.
+ * A block where something else already listens is skipped.
+ */
 let nextPort = 19100;
-const portFor = (): number => {
-    const port = nextPort;
-    nextPort += 10;
-    if (nextPort > 19200) throw new Error("out of test ports (19100-19199)");
-    return port;
-};
+async function portFor(): Promise<number> {
+    while (nextPort < 19200) {
+        const port = nextPort;
+        nextPort += 10;
+        if (await isFree(port) && await isFree(port + 1)) return port;
+    }
+    throw new Error("out of free test ports (19100-19199)");
+}
 
 async function startServer(name: string, port: number, env: Record<string, string> = {}): Promise<TestServer> {
     const dir = mkdtempSync(join(tmpdir(), `regions-${name}-`));
@@ -336,8 +350,8 @@ async function main(): Promise<void> {
         && rule(serverBuild, serverBuild, false, GameConstants.protocolVersion - 1) === "protocol");
     check("enforcement off admits any build of the right protocol", rule(older, serverBuild, false) === "ok" && rule("dev", serverBuild, false) === "ok");
 
-    const euPort = portFor();
-    const usPort = portFor();
+    const euPort = await portFor();
+    const usPort = await portFor();
     const euApi = `http://127.0.0.1:${euPort}`;
     const usApi = `http://127.0.0.1:${usPort}`;
     const euPage = "https://eu.example.test";
@@ -366,14 +380,14 @@ async function main(): Promise<void> {
         IDENTITY_SECRET: shared,
         CLIENT_BUILD_ID: serverBuild
     });
-    const lonePort = portFor();
+    const lonePort = await portFor();
     const lone = await startServer("lone", lonePort, {
         PUBLIC_URL: `http://127.0.0.1:${lonePort}`,
         REGION_ID: "gulf",
         REGIONS: JSON.stringify([{ id: "eu", name: "Europe", apiUrl: euApi }]),
         ALLOWED_ORIGINS: origins
     });
-    const offPort = portFor();
+    const offPort = await portFor();
     const off = await startServer("off", offPort, { CLIENT_BUILD_ID: serverBuild, ENFORCE_CLIENT_BUILD: "false" });
     const servers = [eu, us, lone, off];
 
@@ -550,7 +564,7 @@ async function main(): Promise<void> {
     console.log("\nSends that met backpressure or were dropped");
     {
         // The tick line every 5 s with a real player, and the end of the match
-        const port = portFor();
+        const port = await portFor();
         const server = await startServer("sends", port, {});
         try {
             const game = await getGame(server, { protocol, build: "x", platform: "web-desktop" });
@@ -594,7 +608,7 @@ async function main(): Promise<void> {
         "value" in parseRegions(JSON.stringify([{ id: "us-east", name: "US East", apiUrl: "https://us.example.com:8443/", flag: "🇺🇸" }])));
 
     // Each kind once against a real server: it starts, warns once, and lists only itself
-    const port = portFor();
+    const port = await portFor();
     const startsWith = async(env: Record<string, string>): Promise<{ regions: string, warnings: string[], output: string }> => {
         const server = await startServer("invalid", port, { REGION_ID: "home", ...env });
         try {
