@@ -480,6 +480,8 @@ export class Game implements GameData {
     private readonly _tickTimes: number[] = [];
     /** Time spent in `game_tick` plugin handlers, one entry per tick, matching `_tickTimes` */
     private readonly _pluginTimes: number[] = [];
+    /** Tick-line windows in a row with no real player and no tick over budget */
+    private _quietWindows = 0;
 
     private readonly _idAllocator = new IDAllocator(16);
 
@@ -534,11 +536,11 @@ export class Game implements GameData {
     }
 
     warn(...message: unknown[]): void {
-        Logger.log(styleText(`[Game ${this.id}] [WARNING]`, ColorStyles.foreground.yellow.normal), ...message);
+        Logger.problem(styleText(`[Game ${this.id}] [WARNING]`, ColorStyles.foreground.yellow.normal), ...message);
     }
 
     error(...message: unknown[]): void {
-        Logger.log(styleText(`[Game ${this.id}] [ERROR]`, ColorStyles.foreground.red.normal), ...message);
+        Logger.problem(styleText(`[Game ${this.id}] [ERROR]`, ColorStyles.foreground.red.normal), ...message);
     }
 
     onMessage(player: Player | undefined, message: ArrayBuffer): void {
@@ -882,12 +884,17 @@ export class Game implements GameData {
             const aiWorst = Math.max(...this._pluginTimes);
             // The budget is for the whole tick: the tick proper plus the plugins
             const overBudget = this._tickTimes.filter((time, i) => time + this._pluginTimes[i] > this.idealDt).length;
-            this.log(
-                `ms/tick: ${mspt.toFixed(2)} ± ${stddev.toFixed(2)} | max ${worst.toFixed(2)}`
-                + ` | ai ${aiAverage.toFixed(2)} max ${aiWorst.toFixed(2)}`
-                + ` | over ${this.idealDt} ms budget: ${overBudget}/${this._tickTimes.length}`
-                + ` | Load: ${(((mspt + aiAverage) / this.idealDt) * 100).toFixed(1)}% | players: ${this.connectedPlayers.size}`
-            );
+            // A game with no real player in it logs its tick line once a minute
+            // (every twelfth), not every five seconds, unless a tick ran over
+            this._quietWindows = this._realPlayerCount > 0 || overBudget > 0 ? 0 : this._quietWindows + 1;
+            if (this._quietWindows === 0 || this._quietWindows % 12 === 1) {
+                this.log(
+                    `ms/tick: ${mspt.toFixed(2)} ± ${stddev.toFixed(2)} | max ${worst.toFixed(2)}`
+                    + ` | ai ${aiAverage.toFixed(2)} max ${aiWorst.toFixed(2)}`
+                    + ` | over ${this.idealDt} ms budget: ${overBudget}/${this._tickTimes.length}`
+                    + ` | Load: ${(((mspt + aiAverage) / this.idealDt) * 100).toFixed(1)}% | players: ${this.connectedPlayers.size}`
+                );
+            }
             this._tickTimes.length = 0;
             this._pluginTimes.length = 0;
         }

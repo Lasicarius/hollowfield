@@ -109,19 +109,26 @@ export function styleText(string: string, ...styles: Array<Colors[Channel][Color
     return `${opening}${string.split(CLOSING_CODE).join(opening)}${CLOSING_CODE}`;
 }
 
+function timestamp(): string {
+    const date = new Date();
+    return styleText(`[${date.toLocaleDateString("en-US")} ${date.toLocaleTimeString("en-US")}]`, ColorStyles.foreground.blue.bright);
+}
+
 export const Logger = {
     log(...message: unknown[]): void {
-        const date = new Date();
-
-        console.log(
-            styleText(`[${date.toLocaleDateString("en-US")} ${date.toLocaleTimeString("en-US")}]`, ColorStyles.foreground.blue.bright),
-            ...message
-        );
+        console.log(timestamp(), ...message);
+    },
+    /**
+     * Same format as `log`, written to standard error, so that hosts which tell
+     * the two streams apart show warnings and errors as such.
+     */
+    problem(...message: unknown[]): void {
+        console.error(timestamp(), ...message);
     },
     warn(...message: unknown[]): void {
-        this.log(styleText("[WARNING]", ColorStyles.foreground.yellow.normal), ...message);
+        this.problem(styleText("[WARNING]", ColorStyles.foreground.yellow.normal), ...message);
     },
     error(...message: unknown[]): void {
-        this.log(styleText("[ERROR]", ColorStyles.foreground.red.normal), ...message);
+        this.problem(styleText("[ERROR]", ColorStyles.foreground.red.normal), ...message);
     }
 };
