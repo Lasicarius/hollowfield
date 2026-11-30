@@ -85,7 +85,7 @@ const CHECKS: readonly CheckSpec[] = [
         what: "bots do not crowd one crate, and never swing their fists while someone else is in reach of them",
         tuning: { bots: { brawlChance: 0 } }
     },
-    { name: "blocker", what: "a bot holding a loaded gun punches through a crate in its way without flipping weapons" },
+    { name: "blocker", what: "a bot holding a loaded gun punches through a crate in its way without flipping weapons; one that takes no damage is given up, an explosive one never punched" },
     {
         name: "sight",
         what: "a bot outside a building notices someone inside only up close, or after being hit by them",
@@ -1089,7 +1089,93 @@ async function child(): Promise<void> {
             check("boxed in by crates with a loaded gun: out within 6 s, at most two weapon switches",
                 outAt !== undefined && outAt <= 6 && switches <= 2,
                 `out after ${fmt(outAt ?? NaN)} s, ${switches} switches, holding slot ${b.inventory.activeWeaponIndex} at the end`);
+
+            // Two weapon requests in one decision (in play the blocker and the upkeep never meet
+            // in one decision, so this asks the bot directly): only the first is sent
+            {
+                const priv = bot as unknown as { _requested: number, _equip: (slot: number) => void, actions: Array<{ type: number, slot?: number }> };
+                b.inventory.setActiveWeaponIndex(0);
+                priv.actions.length = 0;
+                priv._requested = -1;
+                priv._equip(1);
+                priv._equip(2);
+                const sent = priv.actions.filter(a => a.type === InputActions.EquipItem).map(a => a.slot);
+                priv.actions.length = 0;
+                check("two weapon requests in one decision: only the first is sent", sent.length === 1 && sent[0] === 1, `slots sent ${sent.join(", ") || "none"}`);
+            }
             endGame(game);
+
+            /** A bot boxed in by eight obstacles of one kind, which plans through them to a point outside. */
+            const boxIn = (seed: number, kind: string, onDamage: (o: unknown, by: unknown) => void): { game: GameT, b: PlayerT, bot: ReturnType<typeof brain.adoptBot>, box: unknown[] } => {
+                const game = newGame(seed, "lootTest");
+                quiet(() => game.pluginManager.loadPlugin(AiPlugin));
+                const brain = brainOf(game);
+                const record = listen(game);
+                game.pluginManager.loadPlugin(class Unbreakable extends GamePlugin {
+                    protected initListeners(): void {
+                        this.on("obstacle_will_damage", ({ obstacle, source }, event) => {
+                            if (!box.includes(obstacle)) return;
+                            onDamage(obstacle, source);
+                            event.cancel();
+                        });
+                    }
+                });
+                const b = quiet(() => spawnBot(game, "Bot", { position: C, layer: Layer.Ground }));
+                if (b === undefined) throw new Error("could not create the bot");
+                const h = addRealPlayer(game, "Watcher");
+                teleport(h, Vec(120, 190));
+                record.protect.add(h);
+                const box: unknown[] = [];
+                for (const dx of [-1, 0, 1]) {
+                    for (const dy of [-1, 0, 1]) {
+                        if (dx === 0 && dy === 0) continue;
+                        box.push(game.map.generateObstacle(kind, Vec(C.x + dx * 9.2, C.y + dy * 9.2), { rotation: 0, layer: Layer.Ground, scale: 1 }));
+                    }
+                }
+                const bot = brain.adoptBot(b);
+                bot.follower.options = { breaking: true };
+                (bot as unknown as { _wanderPoint?: { x: number, y: number, layer: number } })._wanderPoint = { x: C.x + 45, y: C.y, layer: Layer.Ground };
+                return { game, b, bot, box };
+            };
+
+            // Crates that take no damage: each is given up hitGiveUp seconds after the punching starts
+            {
+                let blows = 0;
+                const { game, b, bot } = boxIn(124, "regular_crate", () => { blows++; });
+                let episode: { o: unknown, since: number } | undefined;
+                let longest = 0;
+                let episodes = 0;
+                for (let i = 0; i < 400; i++) {
+                    run(0.025);
+                    const o = bot.hitting;
+                    if (o === undefined || !b.attacking) { episode = undefined; continue; }
+                    if (episode === undefined || episode.o !== o) { episode = { o, since: game.now }; episodes++; }
+                    longest = Math.max(longest, (game.now - episode.since) / 1000);
+                }
+                check(`crates in its way that take no damage: each is punched for at most ${Tuning.bots.hitGiveUp} s + 1 s, then given up`,
+                    episodes > 0 && blows > 0 && longest <= Tuning.bots.hitGiveUp + 1,
+                    `${episodes} episodes of punching, ${blows} blows, the longest ${fmt(longest)} s`);
+                endGame(game);
+            }
+
+            // Explosive barrels in its way: never punched
+            {
+                let blows = 0;
+                // Decisions in which the path finder reported a barrel in reach in its way
+                let inReach = 0;
+                const { game, b, bot, box } = boxIn(125, "barrel", (_o, by) => { if (by === b) blows++; });
+                const agent = bot as unknown as { step: (now: number) => { blockerInReach: boolean, blocker?: unknown } };
+                const step = agent.step.bind(bot);
+                agent.step = (now: number) => {
+                    const s = step(now);
+                    if (s.blockerInReach && box.includes(s.blocker)) inReach++;
+                    return s;
+                };
+                run(6);
+                check("explosive barrels in its way: never punched", blows === 0 && inReach > 0,
+                    `${blows} blows on a barrel; ${inReach} decisions with a barrel in reach in its way`);
+                endGame(game);
+            }
             break;
         }
 
