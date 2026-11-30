@@ -1,4 +1,4 @@
-import { GameConstants, GasState, MapObjectSpawnMode } from "@common/constants";
+import { GameConstants, GasState, Layer, MapObjectSpawnMode } from "@common/constants";
 import { CircleHitbox } from "@common/utils/hitbox";
 import { Geometry, Numeric } from "@common/utils/math";
 import { randomFloat, randomPointInsideCircle } from "@common/utils/random";
@@ -54,8 +54,13 @@ export class Gas {
         const mapGas = this.game.map.mapDef.gas;
         this.stages = mapGas?.stages ?? GasStages;
         if (mapGas?.finalArea) {
+            // Prefer open ground: a final point under a roof leaves the last players walled apart
             const { min, max } = mapGas.finalArea;
-            this.finalPosition = Vec(randomFloat(min.x, max.x), randomFloat(min.y, max.y));
+            let position = Vec(randomFloat(min.x, max.x), randomFloat(min.y, max.y));
+            for (let i = 0; i < 50 && this._underRoof(position); i++) {
+                position = Vec(randomFloat(min.x, max.x), randomFloat(min.y, max.y));
+            }
+            this.finalPosition = position;
         }
 
         const firstStage = this.stages[0];
@@ -219,6 +224,15 @@ export class Gas {
         const distance = Geometry.distance(this.oldPosition, final);
         if (distance <= step) return Vec.clone(final);
         return Vec.add(this.oldPosition, Vec.scale(Vec.sub(final, this.oldPosition), step / distance));
+    }
+
+    /** True if a circle of radius 10 around the point touches the inside of a ground-floor building. */
+    private _underRoof(position: Vector): boolean {
+        const probe = new CircleHitbox(10, position);
+        for (const object of this.game.grid.intersectsHitbox(probe)) {
+            if (object.isBuilding && object.layer === Layer.Ground && object.scopeHitbox?.collidesWith(probe)) return true;
+        }
+        return false;
     }
 
     isInGas(position: Vector): boolean {
