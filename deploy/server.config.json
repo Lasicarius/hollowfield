@@ -8,10 +8,11 @@
     "maxPlayersPerGame": 30,
     "maxGames": 5,
     "ipHeader": "X-Real-IP",
-    "maxSimultaneousConnections": 8,
-    "maxJoinAttempts": { "count": 30, "duration": 60000 },
+    "maxSimultaneousConnections": 32,
+    "maxJoinAttempts": { "count": 60, "duration": 60000 },
     "parties": { "teamMode": "squad", "maxSize": 4 },
     "maxCustomTeams": 3,
+    "maxLobbyRequests": { "count": 20, "duration": 60000 },
     "matchLog": "/data/matches.jsonl",
     "roles": {}
 }

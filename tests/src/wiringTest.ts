@@ -807,8 +807,9 @@ async function limits(): Promise<void> {
     console.log("\nLimits: stats page without a secret, the session route, the game socket, per address");
     const sockets = deployConfig.maxSimultaneousConnections;
     const joins = deployConfig.maxJoinAttempts.count;
-    check("deploy/server.config.json allows 8 sockets and 30 joins a minute per address",
-        sockets === 8 && joins === 30 && deployConfig.maxJoinAttempts.duration === 60000, JSON.stringify(deployConfig));
+    // Enough for a school, a cafe or a LAN behind one IPv4 address to fill a good part of a match
+    check("deploy/server.config.json allows 32 sockets and 60 joins a minute per address",
+        sockets === 32 && joins === 60 && deployConfig.maxJoinAttempts.duration === 60000, JSON.stringify(deployConfig));
 
     // The deployed counts; the join window is made long so that the fixed
     // window cannot reset in the middle of the check
@@ -968,7 +969,7 @@ async function limits(): Promise<void> {
         await Promise.all([...many.map(client => client.leave()), other.leave()]);
         await sleep(300);
 
-        // Joins so far from this address: the 8 sockets (the refused 9th did not count)
+        // Joins so far from this address: the accepted sockets (the refused one did not count)
         let joinsAccepted = sockets;
         for (let i = sockets; i < joins; i++) {
             const client = play(gameAddress, 60);
