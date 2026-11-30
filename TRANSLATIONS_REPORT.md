@@ -2,7 +2,7 @@
 
 This file is a report of all errors and missing keys in the translation files of this game.
 
-## 🇦🇱 Shqip (52% Complete) - ab.hjson
+## 🇦🇱 Shqip (48% Complete) - ab.hjson
 
 ### Invalid Keys
 
@@ -22,6 +22,9 @@ This file is a report of all errors and missing keys in the translation files of
 - Key `contact` is not defined
 - Key `donate` is not defined
 - Key `wiki` is not defined
+- Key `credits` is not defined
+- Key `terms` is not defined
+- Key `source_code` is not defined
 - Key `bindings_fullscreen` is not defined
 - Key `recording` is not defined
 - Key `settings_explosion_shockwaves` is not defined
@@ -102,6 +105,36 @@ This file is a report of all errors and missing keys in the translation files of
 - Key `create_team_force_start` is not defined
 - Key `create_team_ready` is not defined
 - Key `create_team_not_ready` is not defined
+- Key `play_button` is not defined
+- Key `play_with_friends` is not defined
+- Key `nickname_optional` is not defined
+- Key `party_title` is not defined
+- Key `party_connecting` is not defined
+- Key `party_link_copied` is not defined
+- Key `party_copy_tap` is not defined
+- Key `party_copy_by_hand` is not defined
+- Key `party_copy_from_lobby` is not defined
+- Key `party_share` is not defined
+- Key `party_start` is not defined
+- Key `party_join_match` is not defined
+- Key `party_waiting_for_leader` is not defined
+- Key `party_remove_player` is not defined
+- Key `party_started_notice` is not defined
+- Key `party_no_game` is not defined
+- Key `party_no_game_wait` is not defined
+- Key `party_join_failed` is not defined
+- Key `party_join_failed_leader` is not defined
+- Key `party_err_full` is not defined
+- Key `party_err_gone` is not defined
+- Key `party_err_locked` is not defined
+- Key `party_err_off` is not defined
+- Key `party_err_busy` is not defined
+- Key `party_err_wait` is not defined
+- Key `party_err_open` is not defined
+- Key `party_err_join` is not defined
+- Key `party_code_invalid` is not defined
+- Key `servers_busy_retry` is not defined
+- Key `servers_busy` is not defined
 - Key `report_instructions` is not defined
 - Key `username_placeholder` is not defined
 - Key `power_vest` is not defined
@@ -211,7 +244,7 @@ This file is a report of all errors and missing keys in the translation files of
 - Key `overdrive` is not defined
 - Key `overdrive_desc` is not defined
 
-## 🇧🇷 Português (Brasil) (85% Complete) - br.hjson
+## 🇧🇷 Português (Brasil) (79% Complete) - br.hjson
 
 ### Invalid Keys
 
@@ -222,6 +255,9 @@ This file is a report of all errors and missing keys in the translation files of
 
 - Key `msg_punishment_noname_reason` is not defined
 - Key `msg_punishment_vpn_reason` is not defined
+- Key `credits` is not defined
+- Key `terms` is not defined
+- Key `source_code` is not defined
 - Key `bindings_fullscreen` is not defined
 - Key `recording` is not defined
 - Key `settings_explosion_shockwaves` is not defined
@@ -251,6 +287,36 @@ This file is a report of all errors and missing keys in the translation files of
 - Key `tt_desc` is not defined
 - Key `vaccine_syringe_desc` is not defined
 - Key `go_zombie_kills` is not defined
+- Key `play_button` is not defined
+- Key `play_with_friends` is not defined
+- Key `nickname_optional` is not defined
+- Key `party_title` is not defined
+- Key `party_connecting` is not defined
+- Key `party_link_copied` is not defined
+- Key `party_copy_tap` is not defined
+- Key `party_copy_by_hand` is not defined
+- Key `party_copy_from_lobby` is not defined
+- Key `party_share` is not defined
+- Key `party_start` is not defined
+- Key `party_join_match` is not defined
+- Key `party_waiting_for_leader` is not defined
+- Key `party_remove_player` is not defined
+- Key `party_started_notice` is not defined
+- Key `party_no_game` is not defined
+- Key `party_no_game_wait` is not defined
+- Key `party_join_failed` is not defined
+- Key `party_join_failed_leader` is not defined
+- Key `party_err_full` is not defined
+- Key `party_err_gone` is not defined
+- Key `party_err_locked` is not defined
+- Key `party_err_off` is not defined
+- Key `party_err_busy` is not defined
+- Key `party_err_wait` is not defined
+- Key `party_err_open` is not defined
+- Key `party_err_join` is not defined
+- Key `party_code_invalid` is not defined
+- Key `servers_busy_retry` is not defined
+- Key `servers_busy` is not defined
 - Key `report_instructions` is not defined
 - Key `power_vest` is not defined
 - Key `power_helmet` is not defined
@@ -283,7 +349,7 @@ This file is a report of all errors and missing keys in the translation files of
 - Key `plumpkin_blessing` is not defined
 - Key `plumpkin_blessing_desc` is not defined
 
-## 🇨🇿 Čeština (55% Complete) - cz.hjson
+## 🇨🇿 Čeština (51% Complete) - cz.hjson
 
 ### Invalid Keys
 
@@ -304,6 +370,9 @@ This file is a report of all errors and missing keys in the translation files of
 - Key `contact` is not defined
 - Key `donate` is not defined
 - Key `wiki` is not defined
+- Key `credits` is not defined
+- Key `terms` is not defined
+- Key `source_code` is not defined
 - Key `bindings_fullscreen` is not defined
 - Key `recording` is not defined
 - Key `settings_ambience_volume` is not defined
@@ -374,6 +443,36 @@ This file is a report of all errors and missing keys in the translation files of
 - Key `create_team_force_start` is not defined
 - Key `create_team_ready` is not defined
 - Key `create_team_not_ready` is not defined
+- Key `play_button` is not defined
+- Key `play_with_friends` is not defined
+- Key `nickname_optional` is not defined
+- Key `party_title` is not defined
+- Key `party_connecting` is not defined
+- Key `party_link_copied` is not defined
+- Key `party_copy_tap` is not defined
+- Key `party_copy_by_hand` is not defined
+- Key `party_copy_from_lobby` is not defined
+- Key `party_share` is not defined
+- Key `party_start` is not defined
+- Key `party_join_match` is not defined
+- Key `party_waiting_for_leader` is not defined
+- Key `party_remove_player` is not defined
+- Key `party_started_notice` is not defined
+- Key `party_no_game` is not defined
+- Key `party_no_game_wait` is not defined
+- Key `party_join_failed` is not defined
+- Key `party_join_failed_leader` is not defined
+- Key `party_err_full` is not defined
+- Key `party_err_gone` is not defined
+- Key `party_err_locked` is not defined
+- Key `party_err_off` is not defined
+- Key `party_err_busy` is not defined
+- Key `party_err_wait` is not defined
+- Key `party_err_open` is not defined
+- Key `party_err_join` is not defined
+- Key `party_code_invalid` is not defined
+- Key `servers_busy_retry` is not defined
+- Key `servers_busy` is not defined
 - Key `report_instructions` is not defined
 - Key `username_placeholder` is not defined
 - Key `power_vest` is not defined
@@ -483,7 +582,7 @@ This file is a report of all errors and missing keys in the translation files of
 - Key `overdrive` is not defined
 - Key `overdrive_desc` is not defined
 
-## 🇩🇪 Deutsch (62% Complete) - de.hjson
+## 🇩🇪 Deutsch (57% Complete) - de.hjson
 
 ### Invalid Keys
 
@@ -500,6 +599,9 @@ This file is a report of all errors and missing keys in the translation files of
 - Key `privacy` is not defined
 - Key `contact` is not defined
 - Key `wiki` is not defined
+- Key `credits` is not defined
+- Key `terms` is not defined
+- Key `source_code` is not defined
 - Key `bindings_fullscreen` is not defined
 - Key `recording` is not defined
 - Key `settings_explosion_shockwaves` is not defined
@@ -544,6 +646,36 @@ This file is a report of all errors and missing keys in the translation files of
 - Key `tt_desc` is not defined
 - Key `vaccine_syringe_desc` is not defined
 - Key `go_zombie_kills` is not defined
+- Key `play_button` is not defined
+- Key `play_with_friends` is not defined
+- Key `nickname_optional` is not defined
+- Key `party_title` is not defined
+- Key `party_connecting` is not defined
+- Key `party_link_copied` is not defined
+- Key `party_copy_tap` is not defined
+- Key `party_copy_by_hand` is not defined
+- Key `party_copy_from_lobby` is not defined
+- Key `party_share` is not defined
+- Key `party_start` is not defined
+- Key `party_join_match` is not defined
+- Key `party_waiting_for_leader` is not defined
+- Key `party_remove_player` is not defined
+- Key `party_started_notice` is not defined
+- Key `party_no_game` is not defined
+- Key `party_no_game_wait` is not defined
+- Key `party_join_failed` is not defined
+- Key `party_join_failed_leader` is not defined
+- Key `party_err_full` is not defined
+- Key `party_err_gone` is not defined
+- Key `party_err_locked` is not defined
+- Key `party_err_off` is not defined
+- Key `party_err_busy` is not defined
+- Key `party_err_wait` is not defined
+- Key `party_err_open` is not defined
+- Key `party_err_join` is not defined
+- Key `party_code_invalid` is not defined
+- Key `servers_busy_retry` is not defined
+- Key `servers_busy` is not defined
 - Key `report_instructions` is not defined
 - Key `username_placeholder` is not defined
 - Key `power_vest` is not defined
@@ -659,7 +791,7 @@ This file is a report of all errors and missing keys in the translation files of
 
 ### (No Undefined Keys)
 
-## 🇪🇸 Español (58% Complete) - es.hjson
+## 🇪🇸 Español (54% Complete) - es.hjson
 
 ### Invalid Keys
 
@@ -677,6 +809,9 @@ This file is a report of all errors and missing keys in the translation files of
 - Key `privacy` is not defined
 - Key `contact` is not defined
 - Key `wiki` is not defined
+- Key `credits` is not defined
+- Key `terms` is not defined
+- Key `source_code` is not defined
 - Key `bindings_fullscreen` is not defined
 - Key `recording` is not defined
 - Key `settings_explosion_shockwaves` is not defined
@@ -735,6 +870,36 @@ This file is a report of all errors and missing keys in the translation files of
 - Key `go_zombie_kills` is not defined
 - Key `create_team_force_start` is not defined
 - Key `create_team_not_ready` is not defined
+- Key `play_button` is not defined
+- Key `play_with_friends` is not defined
+- Key `nickname_optional` is not defined
+- Key `party_title` is not defined
+- Key `party_connecting` is not defined
+- Key `party_link_copied` is not defined
+- Key `party_copy_tap` is not defined
+- Key `party_copy_by_hand` is not defined
+- Key `party_copy_from_lobby` is not defined
+- Key `party_share` is not defined
+- Key `party_start` is not defined
+- Key `party_join_match` is not defined
+- Key `party_waiting_for_leader` is not defined
+- Key `party_remove_player` is not defined
+- Key `party_started_notice` is not defined
+- Key `party_no_game` is not defined
+- Key `party_no_game_wait` is not defined
+- Key `party_join_failed` is not defined
+- Key `party_join_failed_leader` is not defined
+- Key `party_err_full` is not defined
+- Key `party_err_gone` is not defined
+- Key `party_err_locked` is not defined
+- Key `party_err_off` is not defined
+- Key `party_err_busy` is not defined
+- Key `party_err_wait` is not defined
+- Key `party_err_open` is not defined
+- Key `party_err_join` is not defined
+- Key `party_code_invalid` is not defined
+- Key `servers_busy_retry` is not defined
+- Key `servers_busy` is not defined
 - Key `report_instructions` is not defined
 - Key `username_placeholder` is not defined
 - Key `power_vest` is not defined
@@ -844,7 +1009,7 @@ This file is a report of all errors and missing keys in the translation files of
 - Key `overdrive` is not defined
 - Key `overdrive_desc` is not defined
 
-## 🇪🇪 eesti (82% Complete) - et.hjson
+## 🇪🇪 eesti (76% Complete) - et.hjson
 
 ### Invalid Keys
 
@@ -1007,6 +1172,9 @@ This file is a report of all errors and missing keys in the translation files of
 - Key `msg_punishment_noname_reason` is not defined
 - Key `msg_punishment_vpn_reason` is not defined
 - Key `contact` is not defined
+- Key `credits` is not defined
+- Key `terms` is not defined
+- Key `source_code` is not defined
 - Key `settings_explosion_shockwaves` is not defined
 - Key `settings_bullet_trail_bloom` is not defined
 - Key `settings_blood_splatter` is not defined
@@ -1029,6 +1197,36 @@ This file is a report of all errors and missing keys in the translation files of
 - Key `km_saw_kill_you` is not defined
 - Key `km_saw_down_you` is not defined
 - Key `go_zombie_kills` is not defined
+- Key `play_button` is not defined
+- Key `play_with_friends` is not defined
+- Key `nickname_optional` is not defined
+- Key `party_title` is not defined
+- Key `party_connecting` is not defined
+- Key `party_link_copied` is not defined
+- Key `party_copy_tap` is not defined
+- Key `party_copy_by_hand` is not defined
+- Key `party_copy_from_lobby` is not defined
+- Key `party_share` is not defined
+- Key `party_start` is not defined
+- Key `party_join_match` is not defined
+- Key `party_waiting_for_leader` is not defined
+- Key `party_remove_player` is not defined
+- Key `party_started_notice` is not defined
+- Key `party_no_game` is not defined
+- Key `party_no_game_wait` is not defined
+- Key `party_join_failed` is not defined
+- Key `party_join_failed_leader` is not defined
+- Key `party_err_full` is not defined
+- Key `party_err_gone` is not defined
+- Key `party_err_locked` is not defined
+- Key `party_err_off` is not defined
+- Key `party_err_busy` is not defined
+- Key `party_err_wait` is not defined
+- Key `party_err_open` is not defined
+- Key `party_err_join` is not defined
+- Key `party_code_invalid` is not defined
+- Key `servers_busy_retry` is not defined
+- Key `servers_busy` is not defined
 - Key `report_instructions` is not defined
 - Key `power_vest` is not defined
 - Key `power_helmet` is not defined
@@ -1079,7 +1277,7 @@ This file is a report of all errors and missing keys in the translation files of
 - Key `overdrive` is not defined
 - Key `overdrive_desc` is not defined
 
-## 🇮🇷 فارسی (95% Complete) - fa.hjson
+## 🇮🇷 فارسی (88% Complete) - fa.hjson
 
 ### (No Invalid Keys)
 
@@ -1087,6 +1285,9 @@ This file is a report of all errors and missing keys in the translation files of
 
 - Key `msg_punishment_noname_reason` is not defined
 - Key `msg_punishment_vpn_reason` is not defined
+- Key `credits` is not defined
+- Key `terms` is not defined
+- Key `source_code` is not defined
 - Key `settings_explosion_shockwaves` is not defined
 - Key `settings_bullet_trail_bloom` is not defined
 - Key `settings_blood_splatter` is not defined
@@ -1096,6 +1297,36 @@ This file is a report of all errors and missing keys in the translation files of
 - Key `msg_win` is not defined
 - Key `kf_disconnected` is not defined
 - Key `go_zombie_kills` is not defined
+- Key `play_button` is not defined
+- Key `play_with_friends` is not defined
+- Key `nickname_optional` is not defined
+- Key `party_title` is not defined
+- Key `party_connecting` is not defined
+- Key `party_link_copied` is not defined
+- Key `party_copy_tap` is not defined
+- Key `party_copy_by_hand` is not defined
+- Key `party_copy_from_lobby` is not defined
+- Key `party_share` is not defined
+- Key `party_start` is not defined
+- Key `party_join_match` is not defined
+- Key `party_waiting_for_leader` is not defined
+- Key `party_remove_player` is not defined
+- Key `party_started_notice` is not defined
+- Key `party_no_game` is not defined
+- Key `party_no_game_wait` is not defined
+- Key `party_join_failed` is not defined
+- Key `party_join_failed_leader` is not defined
+- Key `party_err_full` is not defined
+- Key `party_err_gone` is not defined
+- Key `party_err_locked` is not defined
+- Key `party_err_off` is not defined
+- Key `party_err_busy` is not defined
+- Key `party_err_wait` is not defined
+- Key `party_err_open` is not defined
+- Key `party_err_join` is not defined
+- Key `party_code_invalid` is not defined
+- Key `servers_busy_retry` is not defined
+- Key `servers_busy` is not defined
 - Key `report_instructions` is not defined
 - Key `plumpkin_shuffle` is not defined
 - Key `plumpkin_shuffle_desc` is not defined
@@ -1108,7 +1339,7 @@ This file is a report of all errors and missing keys in the translation files of
 - Key `plumpkin_blessing` is not defined
 - Key `plumpkin_blessing_desc` is not defined
 
-## 🇫🇮 suomi (57% Complete) - fi.hjson
+## 🇫🇮 suomi (53% Complete) - fi.hjson
 
 ### Invalid Keys
 
@@ -1127,6 +1358,9 @@ This file is a report of all errors and missing keys in the translation files of
 - Key `privacy` is not defined
 - Key `contact` is not defined
 - Key `wiki` is not defined
+- Key `credits` is not defined
+- Key `terms` is not defined
+- Key `source_code` is not defined
 - Key `bindings_fullscreen` is not defined
 - Key `recording` is not defined
 - Key `settings_explosion_shockwaves` is not defined
@@ -1189,6 +1423,36 @@ This file is a report of all errors and missing keys in the translation files of
 - Key `go_zombie_kills` is not defined
 - Key `create_team_force_start` is not defined
 - Key `create_team_not_ready` is not defined
+- Key `play_button` is not defined
+- Key `play_with_friends` is not defined
+- Key `nickname_optional` is not defined
+- Key `party_title` is not defined
+- Key `party_connecting` is not defined
+- Key `party_link_copied` is not defined
+- Key `party_copy_tap` is not defined
+- Key `party_copy_by_hand` is not defined
+- Key `party_copy_from_lobby` is not defined
+- Key `party_share` is not defined
+- Key `party_start` is not defined
+- Key `party_join_match` is not defined
+- Key `party_waiting_for_leader` is not defined
+- Key `party_remove_player` is not defined
+- Key `party_started_notice` is not defined
+- Key `party_no_game` is not defined
+- Key `party_no_game_wait` is not defined
+- Key `party_join_failed` is not defined
+- Key `party_join_failed_leader` is not defined
+- Key `party_err_full` is not defined
+- Key `party_err_gone` is not defined
+- Key `party_err_locked` is not defined
+- Key `party_err_off` is not defined
+- Key `party_err_busy` is not defined
+- Key `party_err_wait` is not defined
+- Key `party_err_open` is not defined
+- Key `party_err_join` is not defined
+- Key `party_code_invalid` is not defined
+- Key `servers_busy_retry` is not defined
+- Key `servers_busy` is not defined
 - Key `report_instructions` is not defined
 - Key `username_placeholder` is not defined
 - Key `power_vest` is not defined
@@ -1298,7 +1562,7 @@ This file is a report of all errors and missing keys in the translation files of
 - Key `overdrive` is not defined
 - Key `overdrive_desc` is not defined
 
-## 🇫🇷 Français (87% Complete) - fr.hjson
+## 🇫🇷 Français (80% Complete) - fr.hjson
 
 ### Invalid Keys
 
@@ -1314,6 +1578,9 @@ This file is a report of all errors and missing keys in the translation files of
 - Key `msg_punishment_noname_reason` is not defined
 - Key `msg_punishment_vpn_reason` is not defined
 - Key `contact` is not defined
+- Key `credits` is not defined
+- Key `terms` is not defined
+- Key `source_code` is not defined
 - Key `settings_explosion_shockwaves` is not defined
 - Key `settings_bullet_trail_bloom` is not defined
 - Key `settings_blood_splatter` is not defined
@@ -1336,6 +1603,36 @@ This file is a report of all errors and missing keys in the translation files of
 - Key `tt_desc` is not defined
 - Key `vaccine_syringe_desc` is not defined
 - Key `go_zombie_kills` is not defined
+- Key `play_button` is not defined
+- Key `play_with_friends` is not defined
+- Key `nickname_optional` is not defined
+- Key `party_title` is not defined
+- Key `party_connecting` is not defined
+- Key `party_link_copied` is not defined
+- Key `party_copy_tap` is not defined
+- Key `party_copy_by_hand` is not defined
+- Key `party_copy_from_lobby` is not defined
+- Key `party_share` is not defined
+- Key `party_start` is not defined
+- Key `party_join_match` is not defined
+- Key `party_waiting_for_leader` is not defined
+- Key `party_remove_player` is not defined
+- Key `party_started_notice` is not defined
+- Key `party_no_game` is not defined
+- Key `party_no_game_wait` is not defined
+- Key `party_join_failed` is not defined
+- Key `party_join_failed_leader` is not defined
+- Key `party_err_full` is not defined
+- Key `party_err_gone` is not defined
+- Key `party_err_locked` is not defined
+- Key `party_err_off` is not defined
+- Key `party_err_busy` is not defined
+- Key `party_err_wait` is not defined
+- Key `party_err_open` is not defined
+- Key `party_err_join` is not defined
+- Key `party_code_invalid` is not defined
+- Key `servers_busy_retry` is not defined
+- Key `servers_busy` is not defined
 - Key `report_instructions` is not defined
 - Key `power_vest` is not defined
 - Key `power_helmet` is not defined
@@ -1368,7 +1665,7 @@ This file is a report of all errors and missing keys in the translation files of
 - Key `overweight` is not defined
 - Key `overweight_desc` is not defined
 
-## 🇬🇷 Ελληνικά (95% Complete) - gr.hjson
+## 🇬🇷 Ελληνικά (88% Complete) - gr.hjson
 
 ### (No Invalid Keys)
 
@@ -1376,6 +1673,9 @@ This file is a report of all errors and missing keys in the translation files of
 
 - Key `msg_punishment_noname_reason` is not defined
 - Key `msg_punishment_vpn_reason` is not defined
+- Key `credits` is not defined
+- Key `terms` is not defined
+- Key `source_code` is not defined
 - Key `settings_explosion_shockwaves` is not defined
 - Key `settings_bullet_trail_bloom` is not defined
 - Key `settings_blood_splatter` is not defined
@@ -1385,6 +1685,36 @@ This file is a report of all errors and missing keys in the translation files of
 - Key `msg_win` is not defined
 - Key `kf_disconnected` is not defined
 - Key `go_zombie_kills` is not defined
+- Key `play_button` is not defined
+- Key `play_with_friends` is not defined
+- Key `nickname_optional` is not defined
+- Key `party_title` is not defined
+- Key `party_connecting` is not defined
+- Key `party_link_copied` is not defined
+- Key `party_copy_tap` is not defined
+- Key `party_copy_by_hand` is not defined
+- Key `party_copy_from_lobby` is not defined
+- Key `party_share` is not defined
+- Key `party_start` is not defined
+- Key `party_join_match` is not defined
+- Key `party_waiting_for_leader` is not defined
+- Key `party_remove_player` is not defined
+- Key `party_started_notice` is not defined
+- Key `party_no_game` is not defined
+- Key `party_no_game_wait` is not defined
+- Key `party_join_failed` is not defined
+- Key `party_join_failed_leader` is not defined
+- Key `party_err_full` is not defined
+- Key `party_err_gone` is not defined
+- Key `party_err_locked` is not defined
+- Key `party_err_off` is not defined
+- Key `party_err_busy` is not defined
+- Key `party_err_wait` is not defined
+- Key `party_err_open` is not defined
+- Key `party_err_join` is not defined
+- Key `party_code_invalid` is not defined
+- Key `servers_busy_retry` is not defined
+- Key `servers_busy` is not defined
 - Key `report_instructions` is not defined
 - Key `plumpkin_shuffle` is not defined
 - Key `plumpkin_shuffle_desc` is not defined
@@ -1397,7 +1727,7 @@ This file is a report of all errors and missing keys in the translation files of
 - Key `plumpkin_blessing` is not defined
 - Key `plumpkin_blessing_desc` is not defined
 
-## 🇭🇰 🇲🇴 廣東話(香港/澳門) (54% Complete) - hk_mo.hjson
+## 🇭🇰 🇲🇴 廣東話(香港/澳門) (50% Complete) - hk_mo.hjson
 
 ### Invalid Keys
 
@@ -1419,6 +1749,9 @@ This file is a report of all errors and missing keys in the translation files of
 - Key `contact` is not defined
 - Key `donate` is not defined
 - Key `wiki` is not defined
+- Key `credits` is not defined
+- Key `terms` is not defined
+- Key `source_code` is not defined
 - Key `bindings_fullscreen` is not defined
 - Key `recording` is not defined
 - Key `copied` is not defined
@@ -1492,6 +1825,36 @@ This file is a report of all errors and missing keys in the translation files of
 - Key `create_team_force_start` is not defined
 - Key `create_team_ready` is not defined
 - Key `create_team_not_ready` is not defined
+- Key `play_button` is not defined
+- Key `play_with_friends` is not defined
+- Key `nickname_optional` is not defined
+- Key `party_title` is not defined
+- Key `party_connecting` is not defined
+- Key `party_link_copied` is not defined
+- Key `party_copy_tap` is not defined
+- Key `party_copy_by_hand` is not defined
+- Key `party_copy_from_lobby` is not defined
+- Key `party_share` is not defined
+- Key `party_start` is not defined
+- Key `party_join_match` is not defined
+- Key `party_waiting_for_leader` is not defined
+- Key `party_remove_player` is not defined
+- Key `party_started_notice` is not defined
+- Key `party_no_game` is not defined
+- Key `party_no_game_wait` is not defined
+- Key `party_join_failed` is not defined
+- Key `party_join_failed_leader` is not defined
+- Key `party_err_full` is not defined
+- Key `party_err_gone` is not defined
+- Key `party_err_locked` is not defined
+- Key `party_err_off` is not defined
+- Key `party_err_busy` is not defined
+- Key `party_err_wait` is not defined
+- Key `party_err_open` is not defined
+- Key `party_err_join` is not defined
+- Key `party_code_invalid` is not defined
+- Key `servers_busy_retry` is not defined
+- Key `servers_busy` is not defined
 - Key `report_instructions` is not defined
 - Key `username_placeholder` is not defined
 - Key `power_vest` is not defined
@@ -1601,7 +1964,7 @@ This file is a report of all errors and missing keys in the translation files of
 - Key `overdrive` is not defined
 - Key `overdrive_desc` is not defined
 
-## 🇭🇺 Magyar (82% Complete) - hu.hjson
+## 🇭🇺 Magyar (76% Complete) - hu.hjson
 
 ### Invalid Keys
 
@@ -1612,6 +1975,9 @@ This file is a report of all errors and missing keys in the translation files of
 - Key `msg_punishment_noname_reason` is not defined
 - Key `msg_punishment_vpn_reason` is not defined
 - Key `contact` is not defined
+- Key `credits` is not defined
+- Key `terms` is not defined
+- Key `source_code` is not defined
 - Key `settings_explosion_shockwaves` is not defined
 - Key `settings_bullet_trail_bloom` is not defined
 - Key `settings_blood_splatter` is not defined
@@ -1634,6 +2000,36 @@ This file is a report of all errors and missing keys in the translation files of
 - Key `km_saw_kill_you` is not defined
 - Key `km_saw_down_you` is not defined
 - Key `go_zombie_kills` is not defined
+- Key `play_button` is not defined
+- Key `play_with_friends` is not defined
+- Key `nickname_optional` is not defined
+- Key `party_title` is not defined
+- Key `party_connecting` is not defined
+- Key `party_link_copied` is not defined
+- Key `party_copy_tap` is not defined
+- Key `party_copy_by_hand` is not defined
+- Key `party_copy_from_lobby` is not defined
+- Key `party_share` is not defined
+- Key `party_start` is not defined
+- Key `party_join_match` is not defined
+- Key `party_waiting_for_leader` is not defined
+- Key `party_remove_player` is not defined
+- Key `party_started_notice` is not defined
+- Key `party_no_game` is not defined
+- Key `party_no_game_wait` is not defined
+- Key `party_join_failed` is not defined
+- Key `party_join_failed_leader` is not defined
+- Key `party_err_full` is not defined
+- Key `party_err_gone` is not defined
+- Key `party_err_locked` is not defined
+- Key `party_err_off` is not defined
+- Key `party_err_busy` is not defined
+- Key `party_err_wait` is not defined
+- Key `party_err_open` is not defined
+- Key `party_err_join` is not defined
+- Key `party_code_invalid` is not defined
+- Key `servers_busy_retry` is not defined
+- Key `servers_busy` is not defined
 - Key `report_instructions` is not defined
 - Key `username_placeholder` is not defined
 - Key `power_vest` is not defined
@@ -1685,7 +2081,7 @@ This file is a report of all errors and missing keys in the translation files of
 - Key `overdrive` is not defined
 - Key `overdrive_desc` is not defined
 
-## 🇮🇹 Italiano (52% Complete) - it.hjson
+## 🇮🇹 Italiano (49% Complete) - it.hjson
 
 ### Invalid Keys
 
@@ -1720,6 +2116,9 @@ This file is a report of all errors and missing keys in the translation files of
 - Key `contact` is not defined
 - Key `donate` is not defined
 - Key `wiki` is not defined
+- Key `credits` is not defined
+- Key `terms` is not defined
+- Key `source_code` is not defined
 - Key `bindings_fullscreen` is not defined
 - Key `recording` is not defined
 - Key `settings_ambience_volume` is not defined
@@ -1793,6 +2192,36 @@ This file is a report of all errors and missing keys in the translation files of
 - Key `create_team_force_start` is not defined
 - Key `create_team_ready` is not defined
 - Key `create_team_not_ready` is not defined
+- Key `play_button` is not defined
+- Key `play_with_friends` is not defined
+- Key `nickname_optional` is not defined
+- Key `party_title` is not defined
+- Key `party_connecting` is not defined
+- Key `party_link_copied` is not defined
+- Key `party_copy_tap` is not defined
+- Key `party_copy_by_hand` is not defined
+- Key `party_copy_from_lobby` is not defined
+- Key `party_share` is not defined
+- Key `party_start` is not defined
+- Key `party_join_match` is not defined
+- Key `party_waiting_for_leader` is not defined
+- Key `party_remove_player` is not defined
+- Key `party_started_notice` is not defined
+- Key `party_no_game` is not defined
+- Key `party_no_game_wait` is not defined
+- Key `party_join_failed` is not defined
+- Key `party_join_failed_leader` is not defined
+- Key `party_err_full` is not defined
+- Key `party_err_gone` is not defined
+- Key `party_err_locked` is not defined
+- Key `party_err_off` is not defined
+- Key `party_err_busy` is not defined
+- Key `party_err_wait` is not defined
+- Key `party_err_open` is not defined
+- Key `party_err_join` is not defined
+- Key `party_code_invalid` is not defined
+- Key `servers_busy_retry` is not defined
+- Key `servers_busy` is not defined
 - Key `report_instructions` is not defined
 - Key `username_placeholder` is not defined
 - Key `power_vest` is not defined
@@ -1902,7 +2331,7 @@ This file is a report of all errors and missing keys in the translation files of
 - Key `overdrive` is not defined
 - Key `overdrive_desc` is not defined
 
-## 🇯🇵 日本語 (99% Complete) - jp.hjson
+## 🇯🇵 日本語 (92% Complete) - jp.hjson
 
 ### Invalid Keys
 
@@ -2147,11 +2576,44 @@ This file is a report of all errors and missing keys in the translation files of
 ### Undefined Keys
 
 - Key `msg_punishment_vpn_reason` is not defined
+- Key `credits` is not defined
+- Key `terms` is not defined
+- Key `source_code` is not defined
 - Key `msg_win` is not defined
 - Key `go_zombie_kills` is not defined
+- Key `play_button` is not defined
+- Key `play_with_friends` is not defined
+- Key `nickname_optional` is not defined
+- Key `party_title` is not defined
+- Key `party_connecting` is not defined
+- Key `party_link_copied` is not defined
+- Key `party_copy_tap` is not defined
+- Key `party_copy_by_hand` is not defined
+- Key `party_copy_from_lobby` is not defined
+- Key `party_share` is not defined
+- Key `party_start` is not defined
+- Key `party_join_match` is not defined
+- Key `party_waiting_for_leader` is not defined
+- Key `party_remove_player` is not defined
+- Key `party_started_notice` is not defined
+- Key `party_no_game` is not defined
+- Key `party_no_game_wait` is not defined
+- Key `party_join_failed` is not defined
+- Key `party_join_failed_leader` is not defined
+- Key `party_err_full` is not defined
+- Key `party_err_gone` is not defined
+- Key `party_err_locked` is not defined
+- Key `party_err_off` is not defined
+- Key `party_err_busy` is not defined
+- Key `party_err_wait` is not defined
+- Key `party_err_open` is not defined
+- Key `party_err_join` is not defined
+- Key `party_code_invalid` is not defined
+- Key `servers_busy_retry` is not defined
+- Key `servers_busy` is not defined
 - Key `report_instructions` is not defined
 
-## 🇱🇹 Lietuvių (55% Complete) - lt.hjson
+## 🇱🇹 Lietuvių (51% Complete) - lt.hjson
 
 ### Invalid Keys
 
@@ -2172,6 +2634,9 @@ This file is a report of all errors and missing keys in the translation files of
 - Key `contact` is not defined
 - Key `donate` is not defined
 - Key `wiki` is not defined
+- Key `credits` is not defined
+- Key `terms` is not defined
+- Key `source_code` is not defined
 - Key `bindings_fullscreen` is not defined
 - Key `recording` is not defined
 - Key `settings_ambience_volume` is not defined
@@ -2242,6 +2707,36 @@ This file is a report of all errors and missing keys in the translation files of
 - Key `create_team_force_start` is not defined
 - Key `create_team_ready` is not defined
 - Key `create_team_not_ready` is not defined
+- Key `play_button` is not defined
+- Key `play_with_friends` is not defined
+- Key `nickname_optional` is not defined
+- Key `party_title` is not defined
+- Key `party_connecting` is not defined
+- Key `party_link_copied` is not defined
+- Key `party_copy_tap` is not defined
+- Key `party_copy_by_hand` is not defined
+- Key `party_copy_from_lobby` is not defined
+- Key `party_share` is not defined
+- Key `party_start` is not defined
+- Key `party_join_match` is not defined
+- Key `party_waiting_for_leader` is not defined
+- Key `party_remove_player` is not defined
+- Key `party_started_notice` is not defined
+- Key `party_no_game` is not defined
+- Key `party_no_game_wait` is not defined
+- Key `party_join_failed` is not defined
+- Key `party_join_failed_leader` is not defined
+- Key `party_err_full` is not defined
+- Key `party_err_gone` is not defined
+- Key `party_err_locked` is not defined
+- Key `party_err_off` is not defined
+- Key `party_err_busy` is not defined
+- Key `party_err_wait` is not defined
+- Key `party_err_open` is not defined
+- Key `party_err_join` is not defined
+- Key `party_code_invalid` is not defined
+- Key `servers_busy_retry` is not defined
+- Key `servers_busy` is not defined
 - Key `report_instructions` is not defined
 - Key `username_placeholder` is not defined
 - Key `power_vest` is not defined
@@ -2351,7 +2846,7 @@ This file is a report of all errors and missing keys in the translation files of
 - Key `overdrive` is not defined
 - Key `overdrive_desc` is not defined
 
-## 🇱🇻 Latviešu (55% Complete) - lv.hjson
+## 🇱🇻 Latviešu (51% Complete) - lv.hjson
 
 ### Invalid Keys
 
@@ -2372,6 +2867,9 @@ This file is a report of all errors and missing keys in the translation files of
 - Key `contact` is not defined
 - Key `donate` is not defined
 - Key `wiki` is not defined
+- Key `credits` is not defined
+- Key `terms` is not defined
+- Key `source_code` is not defined
 - Key `bindings_fullscreen` is not defined
 - Key `recording` is not defined
 - Key `settings_ambience_volume` is not defined
@@ -2442,6 +2940,36 @@ This file is a report of all errors and missing keys in the translation files of
 - Key `create_team_force_start` is not defined
 - Key `create_team_ready` is not defined
 - Key `create_team_not_ready` is not defined
+- Key `play_button` is not defined
+- Key `play_with_friends` is not defined
+- Key `nickname_optional` is not defined
+- Key `party_title` is not defined
+- Key `party_connecting` is not defined
+- Key `party_link_copied` is not defined
+- Key `party_copy_tap` is not defined
+- Key `party_copy_by_hand` is not defined
+- Key `party_copy_from_lobby` is not defined
+- Key `party_share` is not defined
+- Key `party_start` is not defined
+- Key `party_join_match` is not defined
+- Key `party_waiting_for_leader` is not defined
+- Key `party_remove_player` is not defined
+- Key `party_started_notice` is not defined
+- Key `party_no_game` is not defined
+- Key `party_no_game_wait` is not defined
+- Key `party_join_failed` is not defined
+- Key `party_join_failed_leader` is not defined
+- Key `party_err_full` is not defined
+- Key `party_err_gone` is not defined
+- Key `party_err_locked` is not defined
+- Key `party_err_off` is not defined
+- Key `party_err_busy` is not defined
+- Key `party_err_wait` is not defined
+- Key `party_err_open` is not defined
+- Key `party_err_join` is not defined
+- Key `party_code_invalid` is not defined
+- Key `servers_busy_retry` is not defined
+- Key `servers_busy` is not defined
 - Key `report_instructions` is not defined
 - Key `username_placeholder` is not defined
 - Key `power_vest` is not defined
@@ -2551,7 +3079,7 @@ This file is a report of all errors and missing keys in the translation files of
 - Key `overdrive` is not defined
 - Key `overdrive_desc` is not defined
 
-## 🇳🇱 Nederlands (90% Complete) - nl.hjson
+## 🇳🇱 Nederlands (84% Complete) - nl.hjson
 
 ### Invalid Keys
 
@@ -2561,6 +3089,9 @@ This file is a report of all errors and missing keys in the translation files of
 
 - Key `msg_punishment_noname_reason` is not defined
 - Key `msg_punishment_vpn_reason` is not defined
+- Key `credits` is not defined
+- Key `terms` is not defined
+- Key `source_code` is not defined
 - Key `settings_explosion_shockwaves` is not defined
 - Key `settings_bullet_trail_bloom` is not defined
 - Key `settings_blood_splatter` is not defined
@@ -2571,6 +3102,36 @@ This file is a report of all errors and missing keys in the translation files of
 - Key `bindings_use_consumable vaccine_syringe` is not defined
 - Key `kf_disconnected` is not defined
 - Key `go_zombie_kills` is not defined
+- Key `play_button` is not defined
+- Key `play_with_friends` is not defined
+- Key `nickname_optional` is not defined
+- Key `party_title` is not defined
+- Key `party_connecting` is not defined
+- Key `party_link_copied` is not defined
+- Key `party_copy_tap` is not defined
+- Key `party_copy_by_hand` is not defined
+- Key `party_copy_from_lobby` is not defined
+- Key `party_share` is not defined
+- Key `party_start` is not defined
+- Key `party_join_match` is not defined
+- Key `party_waiting_for_leader` is not defined
+- Key `party_remove_player` is not defined
+- Key `party_started_notice` is not defined
+- Key `party_no_game` is not defined
+- Key `party_no_game_wait` is not defined
+- Key `party_join_failed` is not defined
+- Key `party_join_failed_leader` is not defined
+- Key `party_err_full` is not defined
+- Key `party_err_gone` is not defined
+- Key `party_err_locked` is not defined
+- Key `party_err_off` is not defined
+- Key `party_err_busy` is not defined
+- Key `party_err_wait` is not defined
+- Key `party_err_open` is not defined
+- Key `party_err_join` is not defined
+- Key `party_code_invalid` is not defined
+- Key `servers_busy_retry` is not defined
+- Key `servers_busy` is not defined
 - Key `report_instructions` is not defined
 - Key `power_vest` is not defined
 - Key `power_helmet` is not defined
@@ -2601,7 +3162,7 @@ This file is a report of all errors and missing keys in the translation files of
 - Key `plumpkin_blessing` is not defined
 - Key `plumpkin_blessing_desc` is not defined
 
-## 🇵🇱 Polski (57% Complete) - pl.hjson
+## 🇵🇱 Polski (53% Complete) - pl.hjson
 
 ### Invalid Keys
 
@@ -2620,6 +3181,9 @@ This file is a report of all errors and missing keys in the translation files of
 - Key `privacy` is not defined
 - Key `contact` is not defined
 - Key `wiki` is not defined
+- Key `credits` is not defined
+- Key `terms` is not defined
+- Key `source_code` is not defined
 - Key `bindings_fullscreen` is not defined
 - Key `recording` is not defined
 - Key `settings_explosion_shockwaves` is not defined
@@ -2682,6 +3246,36 @@ This file is a report of all errors and missing keys in the translation files of
 - Key `go_zombie_kills` is not defined
 - Key `create_team_force_start` is not defined
 - Key `create_team_not_ready` is not defined
+- Key `play_button` is not defined
+- Key `play_with_friends` is not defined
+- Key `nickname_optional` is not defined
+- Key `party_title` is not defined
+- Key `party_connecting` is not defined
+- Key `party_link_copied` is not defined
+- Key `party_copy_tap` is not defined
+- Key `party_copy_by_hand` is not defined
+- Key `party_copy_from_lobby` is not defined
+- Key `party_share` is not defined
+- Key `party_start` is not defined
+- Key `party_join_match` is not defined
+- Key `party_waiting_for_leader` is not defined
+- Key `party_remove_player` is not defined
+- Key `party_started_notice` is not defined
+- Key `party_no_game` is not defined
+- Key `party_no_game_wait` is not defined
+- Key `party_join_failed` is not defined
+- Key `party_join_failed_leader` is not defined
+- Key `party_err_full` is not defined
+- Key `party_err_gone` is not defined
+- Key `party_err_locked` is not defined
+- Key `party_err_off` is not defined
+- Key `party_err_busy` is not defined
+- Key `party_err_wait` is not defined
+- Key `party_err_open` is not defined
+- Key `party_err_join` is not defined
+- Key `party_code_invalid` is not defined
+- Key `servers_busy_retry` is not defined
+- Key `servers_busy` is not defined
 - Key `report_instructions` is not defined
 - Key `username_placeholder` is not defined
 - Key `power_vest` is not defined
@@ -2791,7 +3385,7 @@ This file is a report of all errors and missing keys in the translation files of
 - Key `overdrive` is not defined
 - Key `overdrive_desc` is not defined
 
-## 🎀 Cute Engwish (61% Complete) - qen.hjson
+## 🎀 Cute Engwish (57% Complete) - qen.hjson
 
 ### Invalid Keys
 
@@ -2804,6 +3398,9 @@ This file is a report of all errors and missing keys in the translation files of
 - Key `msg_punishment_noname_reason` is not defined
 - Key `msg_punishment_vpn_reason` is not defined
 - Key `contact` is not defined
+- Key `credits` is not defined
+- Key `terms` is not defined
+- Key `source_code` is not defined
 - Key `bindings_fullscreen` is not defined
 - Key `recording` is not defined
 - Key `settings_explosion_shockwaves` is not defined
@@ -2855,6 +3452,36 @@ This file is a report of all errors and missing keys in the translation files of
 - Key `go_zombie_kills` is not defined
 - Key `create_team_force_start` is not defined
 - Key `create_team_not_ready` is not defined
+- Key `play_button` is not defined
+- Key `play_with_friends` is not defined
+- Key `nickname_optional` is not defined
+- Key `party_title` is not defined
+- Key `party_connecting` is not defined
+- Key `party_link_copied` is not defined
+- Key `party_copy_tap` is not defined
+- Key `party_copy_by_hand` is not defined
+- Key `party_copy_from_lobby` is not defined
+- Key `party_share` is not defined
+- Key `party_start` is not defined
+- Key `party_join_match` is not defined
+- Key `party_waiting_for_leader` is not defined
+- Key `party_remove_player` is not defined
+- Key `party_started_notice` is not defined
+- Key `party_no_game` is not defined
+- Key `party_no_game_wait` is not defined
+- Key `party_join_failed` is not defined
+- Key `party_join_failed_leader` is not defined
+- Key `party_err_full` is not defined
+- Key `party_err_gone` is not defined
+- Key `party_err_locked` is not defined
+- Key `party_err_off` is not defined
+- Key `party_err_busy` is not defined
+- Key `party_err_wait` is not defined
+- Key `party_err_open` is not defined
+- Key `party_err_join` is not defined
+- Key `party_code_invalid` is not defined
+- Key `servers_busy_retry` is not defined
+- Key `servers_busy` is not defined
 - Key `report_instructions` is not defined
 - Key `username_placeholder` is not defined
 - Key `power_vest` is not defined
@@ -2964,7 +3591,7 @@ This file is a report of all errors and missing keys in the translation files of
 - Key `overdrive` is not defined
 - Key `overdrive_desc` is not defined
 
-## 🇷🇴 Română (90% Complete) - ro.hjson
+## 🇷🇴 Română (84% Complete) - ro.hjson
 
 ### (No Invalid Keys)
 
@@ -2972,6 +3599,9 @@ This file is a report of all errors and missing keys in the translation files of
 
 - Key `msg_punishment_noname_reason` is not defined
 - Key `msg_punishment_vpn_reason` is not defined
+- Key `credits` is not defined
+- Key `terms` is not defined
+- Key `source_code` is not defined
 - Key `settings_explosion_shockwaves` is not defined
 - Key `settings_bullet_trail_bloom` is not defined
 - Key `settings_blood_splatter` is not defined
@@ -2982,6 +3612,36 @@ This file is a report of all errors and missing keys in the translation files of
 - Key `bindings_use_consumable vaccine_syringe` is not defined
 - Key `kf_disconnected` is not defined
 - Key `go_zombie_kills` is not defined
+- Key `play_button` is not defined
+- Key `play_with_friends` is not defined
+- Key `nickname_optional` is not defined
+- Key `party_title` is not defined
+- Key `party_connecting` is not defined
+- Key `party_link_copied` is not defined
+- Key `party_copy_tap` is not defined
+- Key `party_copy_by_hand` is not defined
+- Key `party_copy_from_lobby` is not defined
+- Key `party_share` is not defined
+- Key `party_start` is not defined
+- Key `party_join_match` is not defined
+- Key `party_waiting_for_leader` is not defined
+- Key `party_remove_player` is not defined
+- Key `party_started_notice` is not defined
+- Key `party_no_game` is not defined
+- Key `party_no_game_wait` is not defined
+- Key `party_join_failed` is not defined
+- Key `party_join_failed_leader` is not defined
+- Key `party_err_full` is not defined
+- Key `party_err_gone` is not defined
+- Key `party_err_locked` is not defined
+- Key `party_err_off` is not defined
+- Key `party_err_busy` is not defined
+- Key `party_err_wait` is not defined
+- Key `party_err_open` is not defined
+- Key `party_err_join` is not defined
+- Key `party_code_invalid` is not defined
+- Key `servers_busy_retry` is not defined
+- Key `servers_busy` is not defined
 - Key `report_instructions` is not defined
 - Key `power_vest` is not defined
 - Key `power_helmet` is not defined
@@ -3012,7 +3672,7 @@ This file is a report of all errors and missing keys in the translation files of
 - Key `plumpkin_blessing` is not defined
 - Key `plumpkin_blessing_desc` is not defined
 
-## 🇷🇺 Русский (89% Complete) - ru.hjson
+## 🇷🇺 Русский (82% Complete) - ru.hjson
 
 ### Invalid Keys
 
@@ -3026,6 +3686,9 @@ This file is a report of all errors and missing keys in the translation files of
 - Key `msg_punishment_noname_reason` is not defined
 - Key `msg_punishment_vpn_reason` is not defined
 - Key `contact` is not defined
+- Key `credits` is not defined
+- Key `terms` is not defined
+- Key `source_code` is not defined
 - Key `settings_explosion_shockwaves` is not defined
 - Key `settings_bullet_trail_bloom` is not defined
 - Key `settings_blood_splatter` is not defined
@@ -3049,6 +3712,36 @@ This file is a report of all errors and missing keys in the translation files of
 - Key `tt_desc` is not defined
 - Key `vaccine_syringe_desc` is not defined
 - Key `go_zombie_kills` is not defined
+- Key `play_button` is not defined
+- Key `play_with_friends` is not defined
+- Key `nickname_optional` is not defined
+- Key `party_title` is not defined
+- Key `party_connecting` is not defined
+- Key `party_link_copied` is not defined
+- Key `party_copy_tap` is not defined
+- Key `party_copy_by_hand` is not defined
+- Key `party_copy_from_lobby` is not defined
+- Key `party_share` is not defined
+- Key `party_start` is not defined
+- Key `party_join_match` is not defined
+- Key `party_waiting_for_leader` is not defined
+- Key `party_remove_player` is not defined
+- Key `party_started_notice` is not defined
+- Key `party_no_game` is not defined
+- Key `party_no_game_wait` is not defined
+- Key `party_join_failed` is not defined
+- Key `party_join_failed_leader` is not defined
+- Key `party_err_full` is not defined
+- Key `party_err_gone` is not defined
+- Key `party_err_locked` is not defined
+- Key `party_err_off` is not defined
+- Key `party_err_busy` is not defined
+- Key `party_err_wait` is not defined
+- Key `party_err_open` is not defined
+- Key `party_err_join` is not defined
+- Key `party_code_invalid` is not defined
+- Key `servers_busy_retry` is not defined
+- Key `servers_busy` is not defined
 - Key `report_instructions` is not defined
 - Key `barrel_explosion` is not defined
 - Key `stove_explosion` is not defined
@@ -3070,7 +3763,7 @@ This file is a report of all errors and missing keys in the translation files of
 - Key `loot_baron_desc` is not defined
 - Key `baby_plumpkin_pie_desc` is not defined
 
-## 🇮🇳 தமிழ் (86% Complete) - ta.hjson
+## 🇮🇳 தமிழ் (80% Complete) - ta.hjson
 
 ### Invalid Keys
 
@@ -3084,6 +3777,9 @@ This file is a report of all errors and missing keys in the translation files of
 
 - Key `msg_punishment_noname_reason` is not defined
 - Key `msg_punishment_vpn_reason` is not defined
+- Key `credits` is not defined
+- Key `terms` is not defined
+- Key `source_code` is not defined
 - Key `settings_explosion_shockwaves` is not defined
 - Key `settings_bullet_trail_bloom` is not defined
 - Key `settings_blood_splatter` is not defined
@@ -3097,6 +3793,36 @@ This file is a report of all errors and missing keys in the translation files of
 - Key `kf_impact_of` is not defined
 - Key `kf_disconnected` is not defined
 - Key `go_zombie_kills` is not defined
+- Key `play_button` is not defined
+- Key `play_with_friends` is not defined
+- Key `nickname_optional` is not defined
+- Key `party_title` is not defined
+- Key `party_connecting` is not defined
+- Key `party_link_copied` is not defined
+- Key `party_copy_tap` is not defined
+- Key `party_copy_by_hand` is not defined
+- Key `party_copy_from_lobby` is not defined
+- Key `party_share` is not defined
+- Key `party_start` is not defined
+- Key `party_join_match` is not defined
+- Key `party_waiting_for_leader` is not defined
+- Key `party_remove_player` is not defined
+- Key `party_started_notice` is not defined
+- Key `party_no_game` is not defined
+- Key `party_no_game_wait` is not defined
+- Key `party_join_failed` is not defined
+- Key `party_join_failed_leader` is not defined
+- Key `party_err_full` is not defined
+- Key `party_err_gone` is not defined
+- Key `party_err_locked` is not defined
+- Key `party_err_off` is not defined
+- Key `party_err_busy` is not defined
+- Key `party_err_wait` is not defined
+- Key `party_err_open` is not defined
+- Key `party_err_join` is not defined
+- Key `party_code_invalid` is not defined
+- Key `servers_busy_retry` is not defined
+- Key `servers_busy` is not defined
 - Key `report_instructions` is not defined
 - Key `power_vest` is not defined
 - Key `power_helmet` is not defined
@@ -3140,7 +3866,7 @@ This file is a report of all errors and missing keys in the translation files of
 - Key `plumpkin_blessing_desc` is not defined
 - Key `experimental_forcefield_desc` is not defined
 
-## 🇹🇷 Turkısh (67% Complete) - tr.hjson
+## 🇹🇷 Turkısh (62% Complete) - tr.hjson
 
 ### Invalid Keys
 
@@ -3154,6 +3880,9 @@ This file is a report of all errors and missing keys in the translation files of
 - Key `msg_punishment_noname_reason` is not defined
 - Key `msg_punishment_vpn_reason` is not defined
 - Key `contact` is not defined
+- Key `credits` is not defined
+- Key `terms` is not defined
+- Key `source_code` is not defined
 - Key `settings_explosion_shockwaves` is not defined
 - Key `settings_bullet_trail_bloom` is not defined
 - Key `settings_blood_splatter` is not defined
@@ -3181,6 +3910,36 @@ This file is a report of all errors and missing keys in the translation files of
 - Key `go_zombie_kills` is not defined
 - Key `create_team_force_start` is not defined
 - Key `create_team_not_ready` is not defined
+- Key `play_button` is not defined
+- Key `play_with_friends` is not defined
+- Key `nickname_optional` is not defined
+- Key `party_title` is not defined
+- Key `party_connecting` is not defined
+- Key `party_link_copied` is not defined
+- Key `party_copy_tap` is not defined
+- Key `party_copy_by_hand` is not defined
+- Key `party_copy_from_lobby` is not defined
+- Key `party_share` is not defined
+- Key `party_start` is not defined
+- Key `party_join_match` is not defined
+- Key `party_waiting_for_leader` is not defined
+- Key `party_remove_player` is not defined
+- Key `party_started_notice` is not defined
+- Key `party_no_game` is not defined
+- Key `party_no_game_wait` is not defined
+- Key `party_join_failed` is not defined
+- Key `party_join_failed_leader` is not defined
+- Key `party_err_full` is not defined
+- Key `party_err_gone` is not defined
+- Key `party_err_locked` is not defined
+- Key `party_err_off` is not defined
+- Key `party_err_busy` is not defined
+- Key `party_err_wait` is not defined
+- Key `party_err_open` is not defined
+- Key `party_err_join` is not defined
+- Key `party_code_invalid` is not defined
+- Key `servers_busy_retry` is not defined
+- Key `servers_busy` is not defined
 - Key `report_instructions` is not defined
 - Key `username_placeholder` is not defined
 - Key `power_vest` is not defined
@@ -3289,7 +4048,7 @@ This file is a report of all errors and missing keys in the translation files of
 - Key `overdrive` is not defined
 - Key `overdrive_desc` is not defined
 
-## 🇹🇼 中文（繁體） (97% Complete) - tw.hjson
+## 🇹🇼 中文（繁體） (90% Complete) - tw.hjson
 
 ### Invalid Keys
 
@@ -3514,6 +4273,9 @@ This file is a report of all errors and missing keys in the translation files of
 
 - Key `msg_punishment_noname_reason` is not defined
 - Key `msg_punishment_vpn_reason` is not defined
+- Key `credits` is not defined
+- Key `terms` is not defined
+- Key `source_code` is not defined
 - Key `settings_explosion_shockwaves` is not defined
 - Key `settings_bullet_trail_bloom` is not defined
 - Key `settings_blood_splatter` is not defined
@@ -3524,9 +4286,39 @@ This file is a report of all errors and missing keys in the translation files of
 - Key `kf_impact_of` is not defined
 - Key `kf_disconnected` is not defined
 - Key `go_zombie_kills` is not defined
+- Key `play_button` is not defined
+- Key `play_with_friends` is not defined
+- Key `nickname_optional` is not defined
+- Key `party_title` is not defined
+- Key `party_connecting` is not defined
+- Key `party_link_copied` is not defined
+- Key `party_copy_tap` is not defined
+- Key `party_copy_by_hand` is not defined
+- Key `party_copy_from_lobby` is not defined
+- Key `party_share` is not defined
+- Key `party_start` is not defined
+- Key `party_join_match` is not defined
+- Key `party_waiting_for_leader` is not defined
+- Key `party_remove_player` is not defined
+- Key `party_started_notice` is not defined
+- Key `party_no_game` is not defined
+- Key `party_no_game_wait` is not defined
+- Key `party_join_failed` is not defined
+- Key `party_join_failed_leader` is not defined
+- Key `party_err_full` is not defined
+- Key `party_err_gone` is not defined
+- Key `party_err_locked` is not defined
+- Key `party_err_off` is not defined
+- Key `party_err_busy` is not defined
+- Key `party_err_wait` is not defined
+- Key `party_err_open` is not defined
+- Key `party_err_join` is not defined
+- Key `party_code_invalid` is not defined
+- Key `servers_busy_retry` is not defined
+- Key `servers_busy` is not defined
 - Key `report_instructions` is not defined
 
-## 🇻🇳 Tiếng Việt (83% Complete) - vi.hjson
+## 🇻🇳 Tiếng Việt (76% Complete) - vi.hjson
 
 ### Invalid Keys
 
@@ -3538,6 +4330,9 @@ This file is a report of all errors and missing keys in the translation files of
 - Key `msg_punishment_noname_reason` is not defined
 - Key `msg_punishment_vpn_reason` is not defined
 - Key `contact` is not defined
+- Key `credits` is not defined
+- Key `terms` is not defined
+- Key `source_code` is not defined
 - Key `settings_explosion_shockwaves` is not defined
 - Key `settings_bullet_trail_bloom` is not defined
 - Key `settings_blood_splatter` is not defined
@@ -3559,6 +4354,36 @@ This file is a report of all errors and missing keys in the translation files of
 - Key `km_saw_kill_you` is not defined
 - Key `km_saw_down_you` is not defined
 - Key `go_zombie_kills` is not defined
+- Key `play_button` is not defined
+- Key `play_with_friends` is not defined
+- Key `nickname_optional` is not defined
+- Key `party_title` is not defined
+- Key `party_connecting` is not defined
+- Key `party_link_copied` is not defined
+- Key `party_copy_tap` is not defined
+- Key `party_copy_by_hand` is not defined
+- Key `party_copy_from_lobby` is not defined
+- Key `party_share` is not defined
+- Key `party_start` is not defined
+- Key `party_join_match` is not defined
+- Key `party_waiting_for_leader` is not defined
+- Key `party_remove_player` is not defined
+- Key `party_started_notice` is not defined
+- Key `party_no_game` is not defined
+- Key `party_no_game_wait` is not defined
+- Key `party_join_failed` is not defined
+- Key `party_join_failed_leader` is not defined
+- Key `party_err_full` is not defined
+- Key `party_err_gone` is not defined
+- Key `party_err_locked` is not defined
+- Key `party_err_off` is not defined
+- Key `party_err_busy` is not defined
+- Key `party_err_wait` is not defined
+- Key `party_err_open` is not defined
+- Key `party_err_join` is not defined
+- Key `party_code_invalid` is not defined
+- Key `servers_busy_retry` is not defined
+- Key `servers_busy` is not defined
 - Key `report_instructions` is not defined
 - Key `power_vest` is not defined
 - Key `power_helmet` is not defined
@@ -3609,7 +4434,7 @@ This file is a report of all errors and missing keys in the translation files of
 - Key `overdrive` is not defined
 - Key `overdrive_desc` is not defined
 
-## 🇨🇳 中文（简体） (98% Complete) - zh.hjson
+## 🇨🇳 中文（简体） (91% Complete) - zh.hjson
 
 ### Invalid Keys
 
@@ -3830,6 +4655,9 @@ This file is a report of all errors and missing keys in the translation files of
 ### Undefined Keys
 
 - Key `msg_punishment_vpn_reason` is not defined
+- Key `credits` is not defined
+- Key `terms` is not defined
+- Key `source_code` is not defined
 - Key `settings_explosion_shockwaves` is not defined
 - Key `settings_bullet_trail_bloom` is not defined
 - Key `settings_blood_splatter` is not defined
@@ -3837,5 +4665,35 @@ This file is a report of all errors and missing keys in the translation files of
 - Key `msg_win` is not defined
 - Key `kf_disconnected` is not defined
 - Key `go_zombie_kills` is not defined
+- Key `play_button` is not defined
+- Key `play_with_friends` is not defined
+- Key `nickname_optional` is not defined
+- Key `party_title` is not defined
+- Key `party_connecting` is not defined
+- Key `party_link_copied` is not defined
+- Key `party_copy_tap` is not defined
+- Key `party_copy_by_hand` is not defined
+- Key `party_copy_from_lobby` is not defined
+- Key `party_share` is not defined
+- Key `party_start` is not defined
+- Key `party_join_match` is not defined
+- Key `party_waiting_for_leader` is not defined
+- Key `party_remove_player` is not defined
+- Key `party_started_notice` is not defined
+- Key `party_no_game` is not defined
+- Key `party_no_game_wait` is not defined
+- Key `party_join_failed` is not defined
+- Key `party_join_failed_leader` is not defined
+- Key `party_err_full` is not defined
+- Key `party_err_gone` is not defined
+- Key `party_err_locked` is not defined
+- Key `party_err_off` is not defined
+- Key `party_err_busy` is not defined
+- Key `party_err_wait` is not defined
+- Key `party_err_open` is not defined
+- Key `party_err_join` is not defined
+- Key `party_code_invalid` is not defined
+- Key `servers_busy_retry` is not defined
+- Key `servers_busy` is not defined
 - Key `report_instructions` is not defined
 
