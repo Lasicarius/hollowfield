@@ -126,6 +126,12 @@ async function parent(): Promise<void> {
     // Extra tuning for every check, for trying values: TUNING_EXTRA='{"bots":{"healBelow":40}}'
     const extra = JSON.parse(process.env.TUNING_EXTRA ?? "{}") as Record<string, unknown>;
     const wanted = process.argv.slice(2).filter(a => !a.startsWith("-"));
+    const unknown = wanted.filter(name => !CHECKS.some(c => c.name === name));
+    if (unknown.length > 0) {
+        console.error(`Unknown check${unknown.length > 1 ? "s" : ""}: ${unknown.join(", ")}`);
+        console.error(`The checks are: ${CHECKS.map(c => c.name).join(", ")}`);
+        process.exit(2);
+    }
     const run = wanted.length > 0 ? CHECKS.filter(c => wanted.includes(c.name)) : CHECKS;
     let failed = 0;
     let passed = 0;
