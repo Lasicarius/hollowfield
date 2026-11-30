@@ -828,6 +828,11 @@ export class Game implements GameData {
 
                 break;
             }
+            case "edge": {
+                // A point in a band around the edge of the land, away from living players
+                spawnPosition = this.map.getEdgeSpawnPosition(spawnOptions);
+                break;
+            }
             case "fixed":
             default: {
                 const [x, y, layer] = spawnOptions?.position ?? [];
@@ -1031,7 +1036,7 @@ export class Game implements GameData {
             player.lastSelfDownTime !== undefined
             && player.lastSelfDownTime - player.joinTime <= 30000;
 
-        if (!player.dead && player.game.map.mapDef.spawn === undefined) {
+        if (!player.dead && player.game.map.mapDef.spawn?.mode !== "fixed") {
             player.health = 0;
             if (
                 combatLogInfo

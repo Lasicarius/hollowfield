@@ -13,7 +13,7 @@ import { NullString, ReferenceOrNull, type ReferenceTo, type ReifiableDef } from
 import { pickRandomInArray, random, randomBoolean, randomFloat, randomPointInsideCircle, randomRotation, randomVector, SeededRandom } from "@common/utils/random";
 import { FloorNames, River, Terrain } from "@common/utils/terrain";
 import { Vec, type Vector } from "@common/utils/vector";
-import { MapDefinition, MapName, Maps, ObstacleClump, RiverDefinition } from "./data/maps";
+import { type EdgeSpawnOptions, MapDefinition, MapName, Maps, ObstacleClump, RiverDefinition } from "./data/maps";
 import { type Game } from "./game";
 import { Building } from "./objects/building";
 import { Obstacle } from "./objects/obstacle";
@@ -212,10 +212,11 @@ export class GameMap {
         mapDef.onGenerate?.(this, params);
 
         if (mapDef.places) {
+            const jitter = mapDef.exactPlaces ? 0 : 0.04;
             packet.places = mapDef.places.map(({ name, position }) => {
                 const absPosition = Vec(
-                    this.width * (position.x + randomFloat(-0.04, 0.04)),
-                    this.height * (position.y + randomFloat(-0.04, 0.04))
+                    this.width * (position.x + randomFloat(-jitter, jitter)),
+                    this.height * (position.y + randomFloat(-jitter, jitter))
                 );
 
                 return { name, position: absPosition };
@@ -1229,6 +1230,64 @@ export class GameMap {
         }
 
         return attempts < maxAttempts ? position : undefined;
+    }
+
+    /**
+     * A spawn point for the `edge` spawn mode: a random point in a band around the edge of the
+     * land, on dry land and clear of every building and obstacle, at least `spacing` from every
+     * living player. If no such point turns up, the spacing is lowered by a tenth every 40 tries;
+     * if still nothing is found, any clear point in the band is used.
+     */
+    getEdgeSpawnPosition({ inner, outer, spacing }: EdgeSpawnOptions): Vector | undefined {
+        const land = this._beachPadding;
+        const near = land + inner;
+        const far = land + outer;
+        const getPosition = (): Vector => {
+            const depth = randomFloat(near, far);
+            const along = randomFloat(near, this.width - near);
+            switch (random(0, 3)) {
+                case 0: return Vec(along, depth);
+                case 1: return Vec(this.width - depth, along);
+                case 2: return Vec(along, this.height - depth);
+                default: return Vec(depth, along);
+            }
+        };
+        const hitbox = new CircleHitbox(5);
+        const gas = this.game.gas;
+
+        let fallback: Vector | undefined;
+        let minDistance = spacing;
+        for (let tries = 0; tries < 400; tries++) {
+            if (tries > 0 && tries % 40 === 0) minDistance *= 0.9;
+
+            const position = this.getRandomPosition(hitbox, {
+                getPosition,
+                maxAttempts: 50,
+                collides: position => this.isInWater(position) || gas.isInGas(position)
+            });
+            if (!position) continue;
+            fallback ??= position;
+
+            let crowded = false;
+            for (const object of this.game.grid.intersectsHitbox(new CircleHitbox(minDistance, position))) {
+                if (object.isPlayer && !object.dead && Geometry.distanceSquared(object.position, position) < minDistance ** 2) {
+                    crowded = true;
+                    break;
+                }
+            }
+            if (!crowded) return position;
+        }
+
+        return fallback;
+    }
+
+    /** True if the point is in the ocean or in a river. */
+    isInWater(position: Vector): boolean {
+        if (!this.islandHitbox.isPointInside(position)) return true;
+        for (const river of this.terrain.getRiversInHitbox(new CircleHitbox(1, position))) {
+            if (river.waterHitbox?.isPointInside(position)) return true;
+        }
+        return false;
     }
 
     private isInRiver(hitbox: Hitbox): boolean {
