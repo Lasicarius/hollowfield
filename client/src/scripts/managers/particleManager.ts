@@ -39,7 +39,11 @@ export class SpritePool {
         sprite.rotation = 0;
         sprite.alpha = 1;
         sprite.tint = 0xffffff;
+        sprite.skew.set(0, 0);
         sprite.zIndex = 0;
+        sprite.blendMode = "normal";
+        // a bullet seen through a floor is masked by its building: the next user is not
+        sprite.mask = null;
         if (sprite.filters !== null && sprite.filters !== undefined) sprite.filters = [];
         sprite.visible = true;
         return sprite;
@@ -60,6 +64,8 @@ export class SpritePool {
             return;
         }
         sprite.visible = false;
+        // let go of a building's mask now, not when the sprite is next used
+        sprite.mask = null;
         free.push(sprite);
     }
 
@@ -81,6 +87,18 @@ export class SpritePool {
     }
 }
 
+/**
+ * Particles that live longer than this (blood pools on the ground, drifting ambient
+ * particles, a lamp's glow) are lasting: they look the same whether or not frames were drawn
+ * while they aged. Shorter ones (sparks, smoke, debris, ripples) are short.
+ */
+export const LASTING_PARTICLE_MS = 5000;
+
+/** True for a lifetime that makes a short effect (see {@link LASTING_PARTICLE_MS}). */
+export function isShortLived(lifetime: number): boolean {
+    return !(lifetime > LASTING_PARTICLE_MS);
+}
+
 class ParticleManagerClass {
     readonly particles = new Set<Particle>();
     readonly emitters = new Set<ParticleEmitter>();
@@ -91,7 +109,7 @@ class ParticleManagerClass {
     /**
      * True while the page is hidden: no frame is drawn then, so short effects started now
      * would only pile up and play out all at once when it is shown again. They are not
-     * started; lasting ones (an infinite lifetime, such as a lamp's glow) still are.
+     * started; lasting ones still are.
      */
     paused = false;
 
@@ -120,7 +138,7 @@ class ParticleManagerClass {
     }
 
     spawnParticle(options: ParticleOptions): Particle {
-        const particle = new Particle(options, this.paused && Number.isFinite(options.lifetime));
+        const particle = new Particle(options, this.paused && isShortLived(options.lifetime));
         if (!particle.dead) this.particles.add(particle);
         return particle;
     }
@@ -129,10 +147,13 @@ class ParticleManagerClass {
         for (let i = 0; i < count; i++) this.spawnParticle(options());
     }
 
-    /** Ends every particle with a finite lifetime at once (when the page is shown again). */
+    /**
+     * Ends every short particle at once (when the page is shown again). Lasting ones carry
+     * on: their age runs on the clock, so they already look as they should now.
+     */
     clearShortLived(): void {
         for (const particle of this.particles) {
-            if (Number.isFinite(particle.options.lifetime)) particle.kill();
+            if (isShortLived(particle.options.lifetime)) particle.kill();
         }
     }
 
@@ -261,10 +282,12 @@ export class Particle {
             .setAlpha(this.alpha);
     }
 
+    /** Ends the particle now; its `onDeath` runs as for one that ran its course. */
     kill(): void {
         this._dead = true;
-        ParticleManager.particles.delete(this);
+        const live = ParticleManager.particles.delete(this);
         this.release();
+        if (live) this.options.onDeath?.(this);
     }
 
     /** Gives the sprite back to the pool, once. */
