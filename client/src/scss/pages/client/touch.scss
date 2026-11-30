@@ -253,14 +253,21 @@ $tap: 44px; // smallest tap target (Apple's guideline; Android's 48dp is close t
     }
 
     // The team panel of a party match: in a column to the right of the minimap's round
-    // buttons, clear of the healing slots under the minimap (where it sat before)
+    // buttons, clear of the healing slots under the minimap (where it sat before), and
+    // below the gas timer and the position readout under it (which end 115px down)
     html.touch-controls #team-container {
         @media (max-width: 1280px) {
-            left: 205px;
-            top: 0;
+            left: 210px;
+            top: 120px;
             flex-direction: column;
             transform: scale(45%);
             transform-origin: 0% 0%;
+        }
+
+        // Too short for a column of four above the healing slots, which are one row of
+        // five there (up to x 337): a row instead, still under the gas timer
+        @media (max-width: 1280px) and (max-height: 364px) {
+            flex-direction: row;
         }
     }
 
