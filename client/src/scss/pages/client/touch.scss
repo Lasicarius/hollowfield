@@ -115,14 +115,54 @@ $tap: 44px; // smallest tap target (Apple's guideline; Android's 48dp is close t
         top: var(--inset-top);
         right: var(--inset-right) !important;
 
+        // the globe alone: the full label covered the end of the game's name
         #btn-language {
-            width: auto;
+            width: $tap;
+            min-width: $tap;
             min-height: $tap;
-            padding: 0 14px;
+            padding: 0;
+
+            txt,
+            .fa-caret-down {
+                display: none;
+            }
         }
 
         .dropdown-content {
             top: 100%;
+            right: 0;
+        }
+    }
+
+    // An upright phone has no room beside the game's name: the menu starts below the
+    // language button instead of under it
+    @media (orientation: portrait) {
+        html.touch-device #splash-ui {
+            padding-top: calc(var(--inset-top) + #{$tap} + 4px);
+        }
+    }
+
+    // The line of tips scrolls behind the game's name on a phone-sized menu
+    html.touch-device .marquee-container {
+        display: none;
+    }
+
+    // A phone on its side inside a browser can have as little as 280px of height (the
+    // browser keeps its own bars): a smaller name and no empty band around the buttons,
+    // so the name field, Play and Play with friends all show without scrolling
+    @media (orientation: landscape) and (max-height: 340px) {
+        html.touch-device #splash-logo {
+            margin: 0 auto 2px;
+
+            .brand-wordmark {
+                font-size: 32px;
+            }
+        }
+
+        html.touch-device #splash-options {
+            min-height: 0;
+            padding-top: 8px;
+            padding-bottom: 8px;
         }
     }
 
