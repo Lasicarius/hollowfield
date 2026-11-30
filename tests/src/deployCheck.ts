@@ -348,6 +348,8 @@ async function main(): Promise<void> {
     console.log("\nStatic client");
     const page = await get("/");
     check("the page loads", page.status === 200 && (page.headers.get("content-type") ?? "").includes("text/html"), `status ${page.status}`);
+    check("the page is sent as UTF-8 (the inline configuration can push its meta tag past where a browser looks)",
+        /charset=utf-8/i.test(page.headers.get("content-type") ?? ""), `Content-Type: ${page.headers.get("content-type") ?? "(none)"}`);
     check("the page is revalidated on every load", cacheControl(page).includes("no-cache"), `Cache-Control: ${cacheControl(page)}`);
     check("the page carries the game's name", page.text.includes(`<title>${Brand.name}`), "the <title> does not start with the name in common/src/brand.ts");
     const pageConfig = inlineConfig(page.text);

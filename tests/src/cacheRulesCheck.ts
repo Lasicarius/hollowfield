@@ -85,6 +85,14 @@ for (const [path, expected] of expectations) {
     check(`${path}: ${expected}`, cacheFor(path) === expected, `got ${cacheFor(path)}`);
 }
 
+// The start script may inline the run-time configuration ahead of a page's
+// <meta charset>, pushing it past the first 1024 bytes a browser scans for it,
+// so the encoding has to come with the response's Content-Type
+console.log("\nEncoding");
+const httpBlock = /\nhttp \{([\s\S]*?)\n {4}server \{/.exec(template)?.[1] ?? "";
+check("pages are sent with charset=utf-8 in their Content-Type (charset utf-8 in the http block)",
+    /^\s*charset utf-8;/m.test(httpBlock));
+
 const dist = resolve(process.argv[2] ?? resolve(__dirname, "../../client/dist"));
 if (!existsSync(dist) || !statSync(dist).isDirectory()) {
     console.log(`\nNo built client at ${dist}: the files of a real build were not checked.`);

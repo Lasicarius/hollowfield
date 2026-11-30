@@ -36,6 +36,12 @@ http {
     default_type application/octet-stream;
 
     access_log off;
+    # Every page is UTF-8. Said in the header because the start script inlines
+    # the run-time configuration ahead of a page's <meta charset>, and with a
+    # long region list that tag moves past the first 1024 bytes, the only part
+    # a browser scans for it. Applies to the types in charset_types (HTML,
+    # plain text, JavaScript, XML).
+    charset utf-8;
     sendfile on;
     tcp_nodelay on;
     server_tokens off;
