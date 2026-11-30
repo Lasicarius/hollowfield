@@ -839,10 +839,15 @@ const clearanceCircle = (hitbox: Hitbox, margin: number, scale = 1): CircleHitbo
 
 
 const allStreets = Object.values(VillageLayout.streets);
+const allTracks = Object.values(VillageLayout.tracks);
 
 /** True if a circle at `position` comes within `margin` of a street. */
 const nearStreet = (position: Vector, radius: number): boolean =>
     allStreets.some(street => street.collidesWith(new CircleHitbox(radius, position)));
+
+/** True if a circle at `position` lies on a dirt track (the tracks are not part of the streets' spawn area). */
+const onTrack = (position: Vector, radius: number): boolean =>
+    allTracks.some(track => track.collidesWith(new CircleHitbox(radius, position)));
 
 /**
  * Random filler: `count` obstacles of the given kinds at random points from `getPosition`,
@@ -866,7 +871,7 @@ function scatter(
         const position = map.getRandomPosition(probe, {
             getPosition,
             maxAttempts: 60,
-            collides: position => nearStreet(position, probe.radius + streetMargin - margin)
+            collides: position => nearStreet(position, probe.radius + streetMargin - margin) || onTrack(position, probe.radius)
         });
         if (!position) continue;
         map.generateObstacle(definition, position, { layer: Layer.Ground, scale });

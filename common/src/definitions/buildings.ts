@@ -17305,9 +17305,9 @@ const buildingList: readonly BuildingDefinition[] = [
             VillageStreetLayout.farmTrack,
             VillageStreetLayout.square,
             VillageStreetLayout.westLane,
-            VillageStreetLayout.eastLane,
-            ...Object.values(VillageTrackLayout)
+            VillageStreetLayout.eastLane
         ),
+        // The dirt tracks are ground colour only: they are not part of the streets' spawn area or stone floor
         groundGraphics: [
             // The dirt tracks first, so the lanes and the main street draw over their ends
             ...Object.values(VillageTrackLayout).map(hitbox => ({ color: villageStreetColors.gravel, hitbox })),
@@ -17329,8 +17329,7 @@ const buildingList: readonly BuildingDefinition[] = [
                 VillageStreetLayout.farmTrack,
                 VillageStreetLayout.square,
                 VillageStreetLayout.westLane,
-                VillageStreetLayout.eastLane,
-                ...Object.values(VillageTrackLayout)
+                VillageStreetLayout.eastLane
             )
         }]
     },
