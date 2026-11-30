@@ -1099,6 +1099,24 @@ async function main(): Promise<void> {
             );
         }
 
+        // ---------------------------------------------------------------- 12. the AI check runner
+        // A mistyped check name must not pass as a run with nothing in it
+        for (const names of [["nosuchcheck"], ["gunles"]]) {
+            const child = Bun.spawn([process.execPath, join(import.meta.dir, "aiTest.ts"), ...names], {
+                env: { ...process.env, TUNING_EXTRA: "{}" },
+                stdout: "pipe",
+                stderr: "pipe"
+            });
+            const out = await new Response(child.stdout).text();
+            const err = await new Response(child.stderr).text();
+            const code = await child.exited;
+            check(
+                `12 bun src/aiTest.ts ${names.join(" ")}: an unknown check name is an error that lists the checks`,
+                code !== 0 && err.includes(names[0]) && /\bgunless\b/.test(err) && /\berrors\b/.test(err) && !out.includes("passed"),
+                `exit code ${code}; stderr: ${err.trim().split("\n")[0]?.slice(0, 80) ?? ""}; stdout: ${out.trim().split("\n").pop()?.slice(0, 60) ?? ""}`
+            );
+        }
+
         // ---------------------------------------------------------------- 9. tick times
         {
             const seconds = Number(process.env.TIMING_SECONDS ?? "8");
