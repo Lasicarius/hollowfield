@@ -5,16 +5,9 @@
     <meta charset="UTF-8">
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
 
-    <title>%BRAND_NAME% - Privacy Policy</title>
-    <meta name="title" content="%BRAND_NAME% - Privacy Policy">
-    <meta name="description" content="%BRAND_DESCRIPTION%">
-    <meta name="keywords" content="battle royale, io game, browser game, open source">
+    <!-- Description and share-preview tags are added by the brand plugin -->
+    <title>%BRAND_NAME% - Privacy</title>
     <meta name="theme-color" content="%BRAND_THEME_COLOR%">
-
-    <meta property="og:type" content="website">
-    <meta property="og:title" content="%BRAND_NAME% - Privacy Policy">
-    <meta property="og:description" content="%BRAND_DESCRIPTION%">
-    <meta property="og:site_name" content="%BRAND_NAME%">
 
     <link rel="icon" type="image/svg+xml" sizes="any" href="../img/brand/emblem.svg">
     <link rel="icon" type="image/png" sizes="192x192" href="../img/brand/icon-192.png">
@@ -29,32 +22,61 @@
       <div id="news-page">
         <h1 style="margin-bottom: 0">
           <i class="fa-solid fa-lock"></i>
-          Privacy Policy
+          Privacy
         </h1>
         <div id="news-articles">
           <article class="splash-news-entry" style="line-height: 1.5">
-            <p style="margin-top: 0"><strong>This policy covers the current test build and may change.</strong></p>
+            <p style="margin-top: 0">This page says what %BRAND_NAME% records when you play, why, and for how long. Last changed on 30 November 2026.</p>
 
-            <strong>1. What the game server sees</strong>
-            <p>%BRAND_NAME% runs on a server operated by whoever hosts it. When you play, that server sees:</p>
+            <h2>In short</h2>
             <ul>
-              <li>your IP address, used to limit how many connections and games one address can open (rate limiting) and, where the host has set them up, to enforce bans. It is not written to the match results log;</li>
-              <li>the nickname, skin, badge and emotes you choose, which other players in the same match also see;</li>
-              <li>a random anonymous player ID. The server issues it the first time you open the game, your browser keeps it, and it is sent each time you join a match. It is not linked to an account, an e-mail address or a name.</li>
+              <li>There are no accounts. The game never asks for an e-mail address, a real name or a password.</li>
+              <li>Your browser keeps a random anonymous ID. The game uses it to count players and matches, not to find out who you are.</li>
+              <li>The game's own records hold no IP addresses and are deleted after 90 days.</li>
+              <li>No advertising, no third-party analytics or tracking scripts, and no cookies. The game loads nothing from other websites.</li>
             </ul>
-            <p>The server does not ask for an account, an e-mail address or a real name.</p>
 
-            <strong>2. What the server keeps</strong>
-            <p>For each match the server writes one line per player to a results log: the anonymous player ID, the nickname, the kind of device and input used (for example "web-mobile" and "touch"), the version of the game, and the result (placement, kills, damage, time alive, how the match ended for you and, if another player eliminated you, that player's anonymous ID). The log is used to balance the game and to count how many people play. The server's operational log records the same results, and the IP address of a connection that runs into a rate limit.</p>
+            <h2>What stays in your browser</h2>
+            <p>The game keeps two things in your browser's local storage, on your own device:</p>
+            <ul>
+              <li>your settings, key bindings and nickname;</li>
+              <li>the anonymous player ID. The game's server makes it up at random the first time you open the game and gives it to your browser. It is not linked to an account, an e-mail address or a name.</li>
+            </ul>
+            <p>Your browser sends the ID when you open the game, when you join a match and when you open or join a party lobby. It lets the game count how many people play each day, how many come back the next day, how many matches people play per visit and how often invites are used, and it ties your match results together.</p>
+            <p><strong>To reset it</strong>, clear this site's data in your browser's settings. The next time you open the game it gets a new ID, which is not connected to the old one. Records made with the old ID are deleted when they reach 90 days.</p>
 
-            <strong>3. What stays in your browser</strong>
-            <p>Your settings, keybinds, nickname and the anonymous player ID are saved in your browser's local storage on your own device. Clearing your browser's site data removes them; you then get a new anonymous ID the next time you open the game.</p>
+            <h2>What the server sees while you play</h2>
+            <ul>
+              <li>Your nickname, skin, badge and emotes. Other players in your match, and in your party lobby, see them too. A nickname that contains a slur is replaced with the default name before anyone else sees it.</li>
+              <li>The kind of device (for example "web-mobile"), the kind of input (touch, or keyboard and mouse) and the version of the game.</li>
+              <li>Your IP address, as any website does. The game's servers use it only in their memory, to limit how much one address can do at once (connections, joins, new IDs and party lobbies). They do not write it into the game's own records described below.</li>
+            </ul>
 
-            <strong>4. No ads, no trackers</strong>
-            <p>This build contains no advertising, no third-party analytics and no third-party tracking scripts, and sets no cookies.</p>
+            <h2>What the game records</h2>
+            <p><strong>Counts of visits, matches and invites.</strong> The server stores these events in its own database, each with the time it happened and your anonymous ID (or no ID, when your browser has none yet):</p>
+            <ul>
+              <li>opening the game: the kind of device, the version of the game, and whether you came through an invite link;</li>
+              <li>joining a match: a random ID for the match, the kind of device, and whether it is a party match;</li>
+              <li>the end of your match: the same, plus your placement, the number of participants, how many seconds you played, and whether you won;</li>
+              <li>creating a party lobby, and joining one through its link: nothing beyond the time and the ID.</li>
+            </ul>
+            <p>These events never contain your nickname, your IP address or anything else you type. The statistics page used by the people who run the game shows them only as totals per day.</p>
+            <p><strong>The match log.</strong> For each match the server writes one line per player to a file: the time, the region, the map, which of the server's games it was, the match's ID, the kind of match (solo or team) and whether it is a party match, your anonymous ID, your nickname, the kind of device and input, the version of the game, and your result (how your match ended, placement, kills, zombies killed, damage dealt and taken, time alive, what eliminated you and, if it was another player, that player's anonymous ID), with the number of players and bots in the match. It is used to balance the game and to look into problems.</p>
+            <p><strong>The server's own messages.</strong> When a player joins a match, leaves it or gets a result, the server prints a line with the nickname, the anonymous ID, the kind of device and input and the version of the game. These lines go to the hosting provider's log (below).</p>
 
-            <strong>5. Source code</strong>
-            <p>The game is free software. You can check what the client and server do in the <a href="%BRAND_REPO_URL%" target="_blank" rel="noopener noreferrer">source code</a>.</p>
+            <h2>The hosting provider</h2>
+            <p>The game runs on servers rented from a hosting provider. The provider keeps its own logs of the service, which hold the server's messages above and may hold the IP addresses of connections (for example when the web server reports an error). The provider decides how long it keeps them. The game's own files, the match log and the event database, hold no IP addresses.</p>
+
+            <h2>How long</h2>
+            <ul>
+              <li>Match log files are deleted when they are 90 days old.</li>
+              <li>Events are deleted after 90 days, and so is everything stored with an anonymous ID. Only daily totals with no ID in them, such as the number of players on a day, are kept longer.</li>
+              <li>What is in your browser stays until you clear it.</li>
+            </ul>
+
+            <h2>Contact</h2>
+            <p>%BRAND_CONTACT_SENTENCE%</p>
+            <p>The game is free software, so anyone can check what it does in its <a href="%BRAND_REPO_URL%" target="_blank" rel="noopener noreferrer">source code</a>. See also the <a href="../terms/">terms</a>.</p>
           </article>
         </div>
       </div>
@@ -69,6 +91,9 @@
           Play Game
           <i class="fa-solid fa-arrow-up-right-from-square"></i>
         </a>
+        <a href="../credits/">Credits</a>
+        <a href="../terms/">Terms</a>
+        <a href="../rules/">Rules</a>
         <a href="%BRAND_REPO_URL%" target="_blank" rel="noopener noreferrer">
           Source Code
           <i class="fa-solid fa-arrow-up-right-from-square"></i>
