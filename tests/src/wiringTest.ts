@@ -6,8 +6,13 @@
     Starts real servers on ports 18500-18539 with their own config and talks to
     them the way a client does: HTTP for the API, the /team WebSocket (JSON) for
     party lobbies, and /play with the real packet serializers. Every client
-    sends an X-Real-IP header with a documentation address (203.0.113.x), so the
-    checks can tell a client's address from the server's own in the logs.
+    sends an X-Real-IP header with a documentation address (203.0.113.x, or
+    2001:db8::/32 for IPv6), so the checks can tell a client's address from the
+    server's own in the logs; a few send none, on purpose.
+
+    The results of party members and the names written to dodge the filter are
+    checked first, against a real Game in a child process of this test
+    (`bun src/wiringTest.ts in-process`, on a virtual clock).
 
     Servers:
       on      analytics on (ANALYTICS_DB) and a stats secret
@@ -166,9 +171,16 @@ function matchLogLines(server: TestServer): Record<string, unknown>[] {
 
 // ------------------------------------------------------------------ clients
 
-/** A documentation address (RFC 5737) for a client, sent as X-Real-IP */
-const address = (n: number): string => `203.0.113.${n}`;
-const from = (n: number): Record<string, string> => ({ "X-Real-IP": address(n) });
+/**
+ * Who a request comes from: a number is a documentation address (RFC 5737,
+ * 203.0.113.n), a string is sent as it is (IPv6 documentation addresses,
+ * 2001:db8::/32), and null sends no X-Real-IP header at all.
+ */
+type Client = number | string | null;
+const address = (n: Client): string => typeof n === "number" ? `203.0.113.${n}` : n ?? "";
+const from = (n: Client): Record<string, string> => n === null ? {} : { "X-Real-IP": address(n) };
+/** Whether a text contains any client address the test used */
+const hasClientAddress = (text: string): boolean => text.includes("203.0.113.") || /2001:db8/i.test(text);
 
 async function newToken(server: TestServer, client: number): Promise<string> {
     const answer = await (await fetch(`${server.apiUrl}/api/identity`, { method: "POST", headers: from(client) })).json() as { playerToken: string };
@@ -222,12 +234,14 @@ interface GameClient {
     updates: number
     /** Names of other players, as the game sent them */
     readonly names: Map<number, string>
+    /** Called for every update the game sends */
+    onUpdate?: () => void
     send(data: ArrayBuffer | Uint8Array): void
     leave(): Promise<void>
 }
 
 /** Opens /play from a client address, sending a join packet when `join` is given. */
-function play(gameAddress: string, client: number, join?: Parameters<typeof joinBytes>[0], teamID?: string): GameClient {
+function play(gameAddress: string, client: Client, join?: Parameters<typeof joinBytes>[0], teamID?: string): GameClient {
     const query = teamID === undefined ? "" : `?teamID=${encodeURIComponent(teamID)}`;
     const socket = new WebSocket(`${gameAddress}/play${query}`, { headers: from(client) });
     socket.binaryType = "arraybuffer";
@@ -276,6 +290,7 @@ function play(gameAddress: string, client: number, join?: Parameters<typeof join
             if (packet.type === PacketType.Joined) gameClient.joined = true;
             if (packet.type === PacketType.Update) {
                 gameClient.updates++;
+                gameClient.onUpdate?.();
                 for (const player of (packet as { newPlayers?: ReadonlyArray<{ id: number, name: string }> }).newPlayers ?? []) {
                     gameClient.names.set(player.id, player.name);
                 }
@@ -290,7 +305,7 @@ function play(gameAddress: string, client: number, join?: Parameters<typeof join
  * returns the HTTP status of the answer (101 when accepted), read from the raw
  * response; an accepted socket is dropped at once.
  */
-function upgradeStatus(gameAddress: string, client: number): Promise<number> {
+function upgradeStatus(gameAddress: string, client: Client): Promise<number> {
     const { hostname, port } = new URL(gameAddress.replace(/^ws/, "http"));
     let done: (status: number) => void = () => { /* replaced below */ };
     const status = new Promise<number>(resolve => { done = resolve; });
@@ -309,7 +324,7 @@ function upgradeStatus(gameAddress: string, client: number): Promise<number> {
                 "Connection: Upgrade",
                 "Sec-WebSocket-Key: dGhlIHNhbXBsZSBub25jZQ==",
                 "Sec-WebSocket-Version: 13",
-                `X-Real-IP: ${address(client)}`
+                ...client === null ? [] : [`X-Real-IP: ${address(client)}`]
             ];
             socket.write(`${lines.join("\r\n")}\r\n\r\n`);
         });
@@ -426,6 +441,16 @@ function storedEvents(dbPath: string): Array<{ kind: string, pid: string | null,
     }
 }
 
+/** Waits until the stored events (polled every 250 ms) satisfy `condition` */
+async function untilStored(dbPath: string, condition: (events: ReturnType<typeof storedEvents>) => boolean, timeout = 20000): Promise<boolean> {
+    const end = Date.now() + timeout;
+    while (Date.now() < end) {
+        if (existsSync(dbPath) && condition(storedEvents(dbPath))) return true;
+        await sleep(250);
+    }
+    return existsSync(dbPath) && condition(storedEvents(dbPath));
+}
+
 // -------------------------------------------------------------------- tests
 
 async function analyticsOn(): Promise<void> {
@@ -449,7 +474,8 @@ async function analyticsOn(): Promise<void> {
         check("a real client joins a match", player.joined && player.updates > 0);
         await player.leave();
         await until(() => matchLogLines(server).some(line => line.playerId === pid), 3000);
-        await sleep(200); // the event follows the log line over the process channel
+        // The result of a player who left is held for a few seconds, in case they come back
+        await untilStored(dbPath, events => events.some(event => event.kind === "match_end" && event.pid === pid));
 
         const report = await statsJson(server, "?days=1");
         const day = report.perDay[0];
@@ -461,6 +487,19 @@ async function analyticsOn(): Promise<void> {
             && day.platforms["web-mobile"].matchesStarted === 1 && day.platforms["web-mobile"].matchesFinished === 1,
             JSON.stringify(day?.platforms));
         check("the report says the store is a file, not memory", report.inMemory === false, String(report.inMemory));
+
+        // A player whose connection drops comes back into the same match with the
+        // same token; their result is checked further down, once it is settled
+        const rejoinToken = await newToken(server, 11);
+        const rejoinId = rejoinToken.split(".")[1];
+        const firstTry = await joinedPlayer(game.address ?? "", 11, { name: "rejoiner", playerToken: rejoinToken });
+        await sleep(500);
+        await firstTry.leave();
+        await sleep(500);
+        const secondTry = await joinedPlayer(game.address ?? "", 11, { name: "rejoiner", playerToken: rejoinToken });
+        const rejoined = firstTry.joined && secondTry.joined;
+        await sleep(500);
+        await secondTry.leave();
 
         const events = storedEvents(dbPath);
         const matchStart = events.find(event => event.kind === "match_start" && event.pid === pid);
@@ -487,14 +526,17 @@ async function analyticsOn(): Promise<void> {
         console.log("\nNames");
         const markup = await joinedPlayer(game.address ?? "", 2, { name: "Tom & <Jerry\"" });
         const slur = await joinedPlayer(game.address ?? "", 3, { name: "ret4rd" });
+        const starred = await joinedPlayer(game.address ?? "", 10, { name: "n*gger" });
         const watcher = await joinedPlayer(game.address ?? "", 4, { name: "watcher" });
-        await until(() => watcher.names.size >= 3, 3000);
+        await until(() => watcher.names.size >= 4, 3000);
         const seen = [...watcher.names.values()];
         check("a name with markup arrives at another player without it",
             seen.includes("Tom Jerry") && !seen.some(name => /[<>&"]/.test(name)), JSON.stringify(seen));
         check("a name with a slur arrives at another player as the default name",
             !seen.some(name => /ret/i.test(name)) && seen.filter(name => name === GameConstants.player.defaultName).length >= 1, JSON.stringify(seen));
-        await Promise.all([markup.leave(), slur.leave(), watcher.leave()]);
+        check("a slur with a symbol for a letter (n*gger) arrives at another player as the default name",
+            !seen.some(name => /gg/i.test(name)) && seen.filter(name => name === GameConstants.player.defaultName).length >= 2, JSON.stringify(seen));
+        await Promise.all([markup.leave(), slur.leave(), starred.leave(), watcher.leave()]);
 
         const lobbyMarkup = openLobby(server, 5, { name: "<img src=x>a&b" });
         await lobbyJoined(lobbyMarkup);
@@ -530,6 +572,7 @@ async function analyticsOn(): Promise<void> {
             `started ${started}, ${JSON.stringify(partyGame)}, joined ${leaderPlays.joined}/${memberPlays.joined}`);
         await Promise.all([leaderPlays.leave(), memberPlays.leave()]);
         await until(() => matchLogLines(server).filter(entry => entry.party === true).length >= 2, 3000);
+        await untilStored(dbPath, events => events.filter(event => event.kind === "match_end" && event.data.party === true).length >= 2);
 
         const after = await statsJson(server, "?days=1");
         const partyEvents = storedEvents(dbPath);
@@ -588,8 +631,41 @@ async function analyticsOn(): Promise<void> {
         const post = await fetch(`${server.apiUrl}/api/stats`, { method: "POST", headers: { ...basic(statsSecret), ...from(9) } });
         check("only GET is answered", post.status === 405, String(post.status));
 
-        console.log("\nThe next day");
+        console.log("\nA match left and joined again");
+        const settled = await untilStored(dbPath, events => events.some(event => event.kind === "match_end" && event.pid === rejoinId));
+        const rejoinEvents = storedEvents(dbPath).filter(event => event.pid === rejoinId && event.kind.startsWith("match_"));
+        check("a player who drops and comes back into the same match counts as one match started and one finished",
+            rejoined && settled
+            && rejoinEvents.filter(event => event.kind === "match_start").length === 1
+            && rejoinEvents.filter(event => event.kind === "match_end").length === 1,
+            JSON.stringify(rejoinEvents.map(event => [event.kind, event.data.matchId, event.data.rank, event.data.duration])));
+
+        console.log("\nPassword guesses from many addresses");
+        // Every guess from its own address: no address reaches its own limit
+        const guesses: number[] = [];
+        for (let i = 0; i < 120; i++) {
+            guesses.push((await fetch(`${server.apiUrl}/api/stats`, { headers: { ...basic(`guess-${i}`), ...from(`2001:db8:${(0x100 + i).toString(16)}::1`) } })).status);
+        }
+        const refusedGuesses = guesses.filter(status => status === 429).length;
+        check("wrong passwords from ever new addresses are cut off by a limit over all addresses",
+            refusedGuesses > 0 && guesses.filter(status => status === 401).length <= 100,
+            `${guesses.filter(status => status === 401).length} answered 401, ${refusedGuesses} refused`);
+
+        console.log("\nA restart during a match");
+        const stayerToken = await newToken(server, 12);
+        const stayerId = stayerToken.split(".")[1];
+        const stayer = await joinedPlayer(game.address ?? "", 12, { name: "stayer", playerToken: stayerToken });
+        await sleep(500);
+
         await server.stop();
+        const afterStop = storedEvents(dbPath).filter(event => event.pid === stayerId);
+        check("a server shut down during a match records the end of it for every player in it",
+            stayer.joined && afterStop.some(event => event.kind === "match_start")
+            && afterStop.filter(event => event.kind === "match_end").length === 1,
+            JSON.stringify(afterStop.map(event => event.kind)));
+        check("and writes their match log line", matchLogLines(server).some(line => line.playerId === stayerId));
+
+        console.log("\nThe next day");
         // The module's clock cannot be moved, so the same player's session and
         // match go in with yesterday's time, through the module's own API
         process.env.SERVER_CONFIG = server.configPath;
@@ -608,9 +684,9 @@ async function analyticsOn(): Promise<void> {
 
         console.log("\nAddresses");
         const output = server.output();
-        check("no log line the server printed contains a client's address", !output.includes("203.0.113."),
-            output.split("\n").filter(text => text.includes("203.0.113.")).slice(0, 3).join(" | "));
-        check("no match log line contains a client's address", !JSON.stringify(matchLogLines(server)).includes("203.0.113."));
+        check("no log line the server printed contains a client's address", !hasClientAddress(output),
+            output.split("\n").filter(hasClientAddress).slice(0, 3).join(" | "));
+        check("no match log line contains a client's address", !hasClientAddress(JSON.stringify(matchLogLines(server))));
     } finally {
         await server.stop();
     }
@@ -668,7 +744,7 @@ async function limits(): Promise<void> {
         const statsJsonAnswer = await fetch(`${server.apiUrl}/api/stats.json`, { headers: from(40) });
         check("the stats page is 404 when STATS_SECRET is not set", stats.status === 404 && statsJsonAnswer.status === 404, `${stats.status} ${statsJsonAnswer.status}`);
 
-        const post = (body: string, client: number): Promise<Response> =>
+        const post = (body: string, client: Client): Promise<Response> =>
             fetch(`${server.apiUrl}/api/session`, { method: "POST", headers: from(client), body });
         const badPlatform = await post(JSON.stringify({ platform: "toaster" }), 41);
         const badBuild = await post(JSON.stringify({ platform: "web-desktop", build: "has spaces" }), 41);
@@ -690,6 +766,19 @@ async function limits(): Promise<void> {
         const thirtyFirst = await post(JSON.stringify({ platform: "web-desktop" }), 42);
         check("30 sessions a minute from one address are accepted, the 31st is refused (429)",
             accepted === 30 && thirtyFirst.status === 429, `${accepted} accepted, then ${thirtyFirst.status}`);
+
+        // Page loads from ever new addresses (each its own IPv6 /64): no address
+        // reaches its own limit, so only a limit over all addresses holds them
+        const sessionStatuses: number[] = [];
+        const sessionsFrom = Date.now();
+        for (let i = 0; i < 1300; i++) {
+            sessionStatuses.push((await post(JSON.stringify({ platform: "web-desktop" }), `2001:db8:${(0x1000 + i).toString(16)}::1`)).status);
+        }
+        const acceptedAll = sessionStatuses.filter(status => status === 200).length;
+        const sessionSeconds = (Date.now() - sessionsFrom) / 1000;
+        check("page loads from ever new addresses are held by a limit over all addresses",
+            acceptedAll < 1300 && sessionStatuses.at(-1) === 429,
+            `${acceptedAll} of 1300 accepted in ${sessionSeconds.toFixed(1)} s`);
 
         const game = await getGame(server, 50);
         const gameAddress = game.address ?? "";
@@ -741,13 +830,52 @@ async function limits(): Promise<void> {
             floodClose?.code === DisconnectCode.TooMuchTraffic, JSON.stringify(floodClose));
         await keepsGoing("a flood of frames");
 
+        // A phone that answers every update with an input, as the client does,
+        // loses its connection for a while and then works through the updates
+        // that piled up, sending one input for each at once
+        const phone = await joinedPlayer(gameAddress, 56, { name: "phone" });
+        const phoneInput = inputFrame();
+        let stalled = false;
+        let owed = 0;
+        phone.onUpdate = () => {
+            if (stalled) owed++;
+            else phone.send(phoneInput);
+        };
+        await sleep(1000);
+        stalled = true;
+        await sleep(6000);
+        stalled = false;
+        const owedInputs = owed;
+        for (let i = 0; i < owedInputs; i++) phone.send(phoneInput);
+        const phoneClose = await Promise.race([phone.closed, sleep(1500).then(() => undefined)]);
+        check(`a phone that stalls for 6 s and then sends the ${owedInputs} inputs it owes at once stays connected`,
+            phoneClose === undefined && owedInputs >= 200, JSON.stringify(phoneClose));
+        phone.onUpdate = undefined;
+        await phone.leave();
+
+        const unreadable = await joinedPlayer(gameAddress, 57, { name: "unreadable" });
+        const linesBefore = server.output().split("\n").length;
+        for (let i = 0; i < 20; i++) {
+            unreadable.send(new Uint8Array([255, 1, 2]));
+            await sleep(10);
+        }
+        const unreadableClose = await Promise.race([unreadable.closed, sleep(3000).then(() => undefined)]);
+        await sleep(200);
+        const unreadableLines = server.output().split("\n").slice(linesBefore - 1);
+        check("frames the game cannot read close that socket with code 4020, logged in one short line",
+            unreadableClose?.code === DisconnectCode.TooMuchTraffic
+            && unreadableLines.filter(line => /TypeError|cannot read|Error parsing/i.test(line)).length === 1
+            && !unreadableLines.some(line => /^\s+at /.test(line)),
+            `${JSON.stringify(unreadableClose)}; ${unreadableLines.length} new log lines: ${unreadableLines.slice(0, 4).join(" | ")}`);
+        await keepsGoing("unreadable frames");
+
         const huge = await joinedPlayer(gameAddress, 55, { name: "huge" });
         huge.send(new Uint8Array(64 * 1024));
         const hugeClose = await Promise.race([huge.closed, sleep(3000).then(() => undefined)]);
         check("a frame over 16 KiB is dropped by the transport and the socket closed", hugeClose !== undefined, JSON.stringify(hugeClose));
         await keepsGoing("a frame over 16 KiB");
         check("the closes are logged without an address",
-            /closing the connection/.test(server.output()) && !server.output().includes("203.0.113."),
+            /closing the connection/.test(server.output()) && !hasClientAddress(server.output()),
             server.output().split("\n").filter(line => line.includes("closing the connection")).join(" | "));
 
         console.log("\nPer-address limits");
@@ -772,8 +900,31 @@ async function limits(): Promise<void> {
         check(`the ${joins}th join from one address within the window is accepted`, joinsAccepted === joins, `${joinsAccepted} accepted`);
         const thirtyFirstJoin = await upgradeStatus(gameAddress, 60);
         check(`the ${joins + 1}st join is refused (HTTP 429)`, thirtyFirstJoin === 429, `status ${thirtyFirstJoin}`);
+
+        // A request that lacks the configured address header is not let past the
+        // limits: such requests share one count
+        const unnamed: GameClient[] = [];
+        for (let i = 0; i < sockets; i++) unnamed.push(play(gameAddress, null, { name: `unnamed${i + 1}` }));
+        const unnamedOpened = await Promise.all(unnamed.map(client => client.opened.then(() => true, () => false)));
+        const unnamedNinth = await upgradeStatus(gameAddress, null);
+        check(`without the address header, ${sockets} sockets are accepted and the ${sockets + 1}th is refused`,
+            unnamedOpened.every(Boolean) && unnamedNinth === 429, `${unnamedOpened.join(",")}, then ${unnamedNinth}`);
+        await Promise.all(unnamed.map(client => client.leave()));
+
+        // IPv6 addresses count by their /64: one client holds a whole /64
+        const sameNet: GameClient[] = [];
+        for (let i = 0; i < sockets; i++) sameNet.push(play(gameAddress, `2001:db8:1:2::${i + 1}`, { name: `v6 ${i + 1}` }));
+        const sameNetOpened = await Promise.all(sameNet.map(client => client.opened.then(() => true, () => false)));
+        const sameNetNinth = await upgradeStatus(gameAddress, "2001:db8:1:2:ffff:1:2:3");
+        const otherNet = play(gameAddress, "2001:db8:1:3::1", { name: "next net" });
+        const otherNetOpened = await otherNet.opened.then(() => true, () => false);
+        check(`IPv6 addresses count per /64: the ${sockets + 1}th socket from one /64 is refused, another /64 is not`,
+            sameNetOpened.every(Boolean) && sameNetNinth === 429 && otherNetOpened,
+            `${sameNetOpened.join(",")}, then ${sameNetNinth}, other /64 ${otherNetOpened}`);
+        await Promise.all([...sameNet.map(client => client.leave()), otherNet.leave()]);
+
         check("refusals are logged without the address",
-            /Refused connections from one address/.test(server.output()) && !server.output().includes("203.0.113."),
+            /Refused connections from one address/.test(server.output()) && !hasClientAddress(server.output()),
             server.output().split("\n").filter(line => line.includes("Refused")).join(" | "));
         await honest.leave();
     } finally {
@@ -781,8 +932,225 @@ async function limits(): Promise<void> {
     }
 }
 
+// ------------------------------------------------------------- in one process
+
+/**
+ * Checks that need a real `Game` driven by hand, run in a child process of this
+ * test (`bun src/wiringTest.ts in-process`): the game reads its config when
+ * first imported, and time runs on a virtual clock there. What a game process
+ * would send to the primary is caught by standing in for `process.send`.
+ */
+async function inProcess(): Promise<void> {
+    const dir = mkdtempSync(join(tmpdir(), "wiringtest-inprocess-"));
+    const configPath = join(dir, "config.json");
+    writeFileSync(configPath, JSON.stringify({
+        hostname: "127.0.0.1",
+        port: 18530,
+        map: "lootTest",
+        teamMode: "squad",
+        spawn: { mode: "default" },
+        minTeamsToStart: 2,
+        maxPlayersPerGame: 80,
+        maxGames: 1,
+        region: { id: "test", name: "Test" },
+        clientBuild: { file: join(dir, "build.json") },
+        identitySecret: "wiring-test-secret",
+        matchLog: false
+    }));
+    process.env.SERVER_CONFIG = configPath;
+    process.env.NODE_ENV = "production";
+    delete process.env.TUNING;
+    delete process.env.MATCH_LOG;
+
+    // Virtual clock: timers run only when `advance` says so
+    interface VirtualTimer { readonly id: number, readonly due: number, readonly fn: (...args: unknown[]) => void, readonly args: unknown[] }
+    let clock = 1_700_000_000_000;
+    let nextTimerId = 1;
+    const timers = new Map<number, VirtualTimer>();
+    Date.now = () => clock;
+    (globalThis as { setTimeout: unknown }).setTimeout = (fn: (...args: unknown[]) => void, ms = 0, ...args: unknown[]) => {
+        const id = nextTimerId++;
+        timers.set(id, { id, due: clock + Math.max(0, ms || 0), fn, args });
+        return id;
+    };
+    (globalThis as { clearTimeout: unknown }).clearTimeout = (id: unknown) => { timers.delete(id as number); };
+    const quiet = <T>(f: () => T): T => {
+        const log = console.log;
+        console.log = () => { /* the game logs every join */ };
+        try { return f(); } finally { console.log = log; }
+    };
+    const run = (ms: number): void => quiet(() => {
+        const end = clock + ms;
+        while (true) {
+            let next: VirtualTimer | undefined;
+            for (const timer of timers.values()) {
+                if (next === undefined || timer.due < next.due || (timer.due === next.due && timer.id < next.id)) next = timer;
+            }
+            if (next === undefined || next.due > end) break;
+            timers.delete(next.id);
+            clock = Math.max(clock, next.due);
+            next.fn(...next.args);
+        }
+        clock = end;
+    });
+
+    // What the game process would hand to the primary
+    const sent: Array<{ type?: string, event?: Record<string, unknown> }> = [];
+    (process as { send?: unknown }).send = (message: unknown) => {
+        sent.push(message as never);
+        return true;
+    };
+    const matchEnds = (): Record<string, unknown>[] =>
+        sent.filter(message => message.type === "analytics" && message.event?.kind === "match_end").map(message => message.event ?? {});
+
+    const { Layer, TeamMode } = await import("../../common/src/constants");
+    const { DamageSources } = await import("../../common/src/packets/killPacket");
+    const { Vec } = await import("../../common/src/utils/vector");
+    const { Game } = await import("../../server/src/game");
+    const { spawnBot } = await import("../../server/src/ai/participants");
+    const { cleanUsername } = await import("../../server/src/utils/misc");
+    type GameT = InstanceType<typeof Game>;
+    type PlayerT = NonNullable<ReturnType<GameT["addPlayer"]>>;
+
+    const newGame = (id: number): GameT => {
+        const game = quiet(() => new Game(id, TeamMode.Squad, "lootTest"));
+        game.setGameData({ allowJoin: true });
+        (game.gas as unknown as { isInGas: () => boolean }).isInGas = () => false;
+        return game;
+    };
+    const place = (player: PlayerT, x: number, y: number): void => {
+        player.position = Vec(x, y);
+        player.layer = Layer.Ground;
+        player.updateObjects = true;
+        player.game.grid.updateObject(player);
+        player.setDirty();
+    };
+    const member = (game: GameT, name: string, teamID: string, x: number): PlayerT => {
+        const socket = {
+            data: { teamID, autoFill: false, noName: false, isDev: false, lobbyClearing: false, weaponPreset: "" },
+            send() { /* nobody listens */ },
+            close() { /* nothing to close */ }
+        };
+        const player = quiet(() => {
+            const p = game.addPlayer(socket as never);
+            if (p === undefined) throw new Error("addPlayer refused a player");
+            game.activatePlayer(p, {
+                type: PacketType.Join,
+                protocolVersion: GameConstants.protocolVersion,
+                platform: Platform.WebDesktop,
+                buildId: "test",
+                compatible: true,
+                name,
+                isMobile: false,
+                skin,
+                emotes: []
+            } as never);
+            return p;
+        });
+        place(player, x, 100);
+        player.disableInvulnerability();
+        return player;
+    };
+    const hit = (victim: PlayerT, source: PlayerT): void => quiet(() => { victim.damage({ amount: 1000, source, weaponUsed: source.activeItem }); });
+    const bleedOut = (victim: PlayerT): void => quiet(() => { victim.piercingDamage({ amount: 1000, source: DamageSources.BleedOut }); });
+
+    console.log("Party results");
+    {
+        // W2 dies, W1 then wins for the team: both won
+        const game = newGame(1);
+        const w1 = member(game, "W1", "partyW", 100);
+        const w2 = member(game, "W2", "partyW", 104);
+        const x = quiet(() => spawnBot(game, "X", { position: Vec(300, 100), layer: Layer.Ground }));
+        if (x === undefined) throw new Error("spawnBot refused a bot");
+        run(10000);
+        const before = matchEnds().length;
+        hit(w2, x);
+        bleedOut(w2);
+        run(100);
+        const sentAtDeath = matchEnds().length - before;
+        hit(x, w1);
+        run(200);
+        const ends = matchEnds().filter(event => event.matchId === game.matchId);
+        check("a party member who died before the team won is recorded as a win, once",
+            w2.dead && game.over && sentAtDeath === 0 && ends.length === 2 && ends.every(event => event.won === true && event.rank === 1),
+            `sent at death ${sentAtDeath}, ${JSON.stringify(ends)}`);
+        quiet(() => game.kill());
+        run(100);
+    }
+    {
+        // A dies, then B dies too and a bot wins: both lost
+        const game = newGame(2);
+        const a = member(game, "A", "partyA", 100);
+        const b = member(game, "B", "partyA", 104);
+        const x = quiet(() => spawnBot(game, "X", { position: Vec(300, 100), layer: Layer.Ground }));
+        if (x === undefined) throw new Error("spawnBot refused a bot");
+        run(10000);
+        hit(a, x);
+        bleedOut(a);
+        run(100);
+        hit(b, x);
+        bleedOut(b);
+        run(200);
+        const ends = matchEnds().filter(event => event.matchId === game.matchId);
+        check("a party that is wiped out is recorded as lost for every member, once each",
+            a.dead && b.dead && ends.length === 2 && ends.every(event => event.won === false && Number(event.rank) > 1),
+            JSON.stringify(ends));
+        quiet(() => game.kill());
+        run(100);
+    }
+    {
+        // The server ends a match while a dead member waits for the team's result
+        const game = newGame(3);
+        member(game, "C", "partyC", 100);
+        const d = member(game, "D", "partyC", 104);
+        const x = quiet(() => spawnBot(game, "X", { position: Vec(300, 100), layer: Layer.Ground }));
+        const y = quiet(() => spawnBot(game, "Y", { position: Vec(400, 100), layer: Layer.Ground }));
+        if (x === undefined || y === undefined) throw new Error("spawnBot refused a bot");
+        run(10000);
+        hit(d, x);
+        bleedOut(d);
+        run(100);
+        quiet(() => game.kill());
+        run(100);
+        const ends = matchEnds().filter(event => event.matchId === game.matchId);
+        check("a match the server stops records a result for every real player in it, waiting ones included",
+            ends.length === 2 && ends.every(event => event.won === false), JSON.stringify(ends));
+    }
+
+    console.log("\nNames written to dodge the filter");
+    const dodges = ["n*gger", "n%gger", "n^gger", "n~gger", "n?gger", "n(gger", "n`gger", "kyke", "phaggot", "phag", "re tard", "nygger"];
+    const caught = dodges.filter(name => cleanUsername(name) === GameConstants.player.defaultName);
+    check("symbols for letters, ph for f, y for i and a split word are read through",
+        caught.length === dodges.length, `let through: ${JSON.stringify(dodges.filter(name => !caught.includes(name)))}`);
+    const ordinary = ["Ralph", "Tyler", "Phil", "Ben Iggy", "Pierre Tardieu", "Mr.Smith", "Joe(1)", "Kyle", "Spicy", "Re Tardis", "Jo Smith", "Who?", "Snigger"];
+    const kept = ordinary.filter(name => cleanUsername(name) === name);
+    check("ordinary names are left alone", kept.length === ordinary.length,
+        `replaced: ${JSON.stringify(ordinary.filter(name => !kept.includes(name)).map(name => [name, cleanUsername(name)]))}`);
+
+    console.log(`\n${passed} passed, ${failed} failed`);
+    process.exit(failed === 0 ? 0 : 1);
+}
+
+/** Runs the in-process checks in a child process and adds up their results */
+async function inChild(): Promise<void> {
+    const child = Bun.spawn(["bun", "src/wiringTest.ts", "in-process"], { cwd: resolvePath(__dirname, ".."), stdout: "pipe", stderr: "pipe" });
+    const [out, err] = await Promise.all([new Response(child.stdout).text(), new Response(child.stderr).text()]);
+    await child.exited;
+    const lines = out.split("\n");
+    const summary = /^(\d+) passed, (\d+) failed$/.exec(lines.filter(line => line !== "").at(-1) ?? "");
+    for (const line of lines) if (!/^\d+ passed, \d+ failed$/.test(line)) console.log(line);
+    if (summary) {
+        passed += Number(summary[1]);
+        failed += Number(summary[2]);
+    } else {
+        check("the in-process checks ran", false, err.split("\n").slice(-15).join("\n"));
+    }
+}
+
 async function main(): Promise<void> {
     try {
+        await inChild();
+        console.log("");
         await analyticsOn();
         await analyticsOff();
         await limits();
@@ -793,7 +1161,7 @@ async function main(): Promise<void> {
     process.exit(failed === 0 ? 0 : 1);
 }
 
-void main().catch(error => {
+void (process.argv[2] === "in-process" ? inProcess() : main()).catch(error => {
     console.error(error);
     for (const server of running) server.stop().catch(() => undefined);
     process.exit(1);
