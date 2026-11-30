@@ -1,0 +1,152 @@
+# Art
+
+How sprites get from SVG files into the game, how to swap in private art, and how to find out what a sprite is for. Read "Sprites" in `docs/ARCHITECTURE.md` first.
+
+## The art overlay
+
+Purchased or private art never enters the public repository. It lives in an overlay directory whose SVG files replace same-named sprites before the spritesheets are packed. Without an overlay, the repository art is used and everything still builds and runs.
+
+**Where the overlay is**
+
+1. `ART_OVERLAY_DIR`, if set. Absolute, or relative to the repository root. If it is set but is not a directory, the build fails.
+2. Otherwise `<repo root>/art-overlay/` if it exists. The folder is git-ignored.
+3. Otherwise there is no overlay.
+
+**Matching rule.** Files are matched by frame name only: the file name without `.svg`. The folders inside the overlay do not matter, but mirroring `img/game/...` keeps it readable (`art-overlay/img/game/obstacles/barrel.svg`).
+
+- A file whose name matches a repository sprite replaces it in every sheet that contains that sprite.
+- A file with a new name is added to every mode sheet as a new frame. Reference it from a definition or client code by that name.
+- Two overlay files with the same frame name is a build error.
+
+**Size rule.** A replacement must have the same `width` and `height` as the sprite it replaces (the packer sizes frames from them, and hitboxes are drawn to match). A mismatch prints a warning naming both sizes. With `ART_OVERLAY_STRICT=1` it fails the build; use that for release builds.
+
+**Summary line.** Every build prints one line:
+
+```
+art overlay: none, using repository art
+art overlay: /path/to/overlay (12 replaced, 3 new, 0 size mismatches)
+```
+
+**Dev server.** `bun dev:client` watches the overlay directory as well as `client/public/img/game` and repacks when either changes.
+
+**Packing fewer modes.** `SPRITESHEET_MODES=normal` (comma-separated mode names) makes a production build pack only those modes. A build made that way throws `Spritesheet "fall" was not packed in this build` if the client asks for another mode. Unknown mode names fail the build. Leave it unset for real builds.
+
+```sh
+ART_OVERLAY_DIR=/path/to/private/overlay ART_OVERLAY_STRICT=1 bun build:client
+SPRITESHEET_MODES=normal bun build:client   # quicker check build
+```
+
+**How it works.** `client/vite/plugins/art-overlay.ts` expands each mode manifest (`client/public/img/game/manifests/<mode>.txt`) into an explicit file list, keeps the first file for each frame name (the packer would otherwise pack every duplicate and keep one frame entry), applies the overlay, and hands the list to `spritesheetc`.
+
+## The asset map
+
+`docs/ASSET_MAP.csv` has one row per sprite frame. Regenerate it after adding, renaming or restyling sprites, and commit it:
+
+```sh
+bun assetMap                                   # repository art only
+ART_OVERLAY_DIR=... bun assetMap               # also fills replacement_file and overlay-only rows; the committed file is generated this way
+```
+
+| Column | Meaning |
+| --- | --- |
+| `sprite_id` | Frame name |
+| `file` | The SVG the packer uses (empty for overlay-only frames) |
+| `category` | First folder under `img/game/` |
+| `sheets` | `shared` (in every mode) or the modes whose manifest adds it; `none` = not packed at all |
+| `width_px`, `height_px` | Root `width`/`height` of the SVG (falls back to `viewBox`) |
+| `anchor` | Where the sprite is anchored; default `(0.5, 0.5)` |
+| `placement` | Position, scale or angle a definition gives the image (building floors and ceilings, held weapons and fists, helmets, door hinges) |
+| `used_by` | `kind:idString:role` for every definition that uses the frame, joined by `\|`. `hud:<file>:literal` = named directly in client code |
+| `source` | `upstream` (byte-identical to `upstream/master`), `restyled` (changed), `new` (not upstream), `overlay` (overlay-only) |
+| `replacement_file` | The overlay file that replaces it, relative to the overlay directory |
+| `notes` | Duplicate files, `unreferenced or referenced by a pattern not modelled`, and hand notes from `docs/asset-notes.csv` (`sprite_id,note`, optional) |
+
+An empty `used_by` does not prove a sprite is unused: it may be named by a pattern the generator does not model. Search the code before deleting one.
+
+## Previewing sprites as PNG
+
+The packer can write PNG atlases. From `client/`:
+
+```ts
+// preview.ts, run with: bun preview.ts
+import spritesheetc from "spritesheetc";
+const files = spritesheetc.buildSpritesheets({
+    inputs: ["public/img/game/skins/survivor_base.svg", "public/img/game/skins/survivor_fist.svg"],
+    outputDir: "../.scratch/preview",
+    atlasName: "preview",
+    formats: ["png"],
+    resolutions: [1],
+    speed: "fast",
+    allowTrimming: false,
+    allowRotation: false,
+    cache: false
+});
+console.log(files); // open the PNG; frame rectangles are in <file>.json
+```
+
+`inputs` also takes folders and manifests. Keep previews in `.scratch/` (git-ignored).
+
+## Frame-naming rules
+
+The client looks sprites up by frame name, built from definitions like this (from `client/src/scripts/objects/*.ts` and `managers/*.ts`). `_<n>` means variation frames `_1`, `_2`, ...
+
+| Kind | Frames |
+| --- | --- |
+| Obstacle | `frames.base ?? idString` (+ `_<n>` per variation), `frames.residue ?? <id>_residue`, `frames.particle ?? <id>_particle` (+ `_<n>`), `frames.leaves_<n>`, `frames.opened` / `activated` / `powered`, `emitParticle`, `gunMount.weapon` |
+| Building | `floorImages[].key`, `ceilingImages[].key` and other image lists (`key`, `residue`), `<id>_residue`, plus any frame named in the definition |
+| Gun | `<id>` (loot), `<id>_world` (held), `<id>_empty_world` when `image.unloadedWorldImage`, `loot_background_gun_<ammoType>` |
+| Melee | `<id>` (loot and held), `<id>_world` when `image.separateWorldImage`, `<id>_used`, `loot_background_melee` |
+| Throwable | `<id>`, `animation.liveImage` / `activatedImage` / `pinImage` / `leverImage` / `cook.cookingImage`, each also with `_halloween` |
+| Skin | `baseImage ?? <id>_base`, `fistImage ?? <id>_fist` (tinted by `baseTint` / `fistTint`) |
+| Armour | `<id>` (loot); helmet `<id>_world`; vest `worldImage ?? vest_world` (tinted by `color`) |
+| Backpack | `<id>`, `<id>_world` |
+| Ammo, scope, perk, healing | `<id>`; healing particles `health_particle` / `adrenaline_particle` / `<id>_particle` (special) |
+| Emote, map ping, map indicator | `<id>` |
+| Badge | `getBadgeIdString(id)` (`bdg_` prefix dropped when an emote of that name exists) |
+| Decal | `image ?? idString` |
+| Synced particle | `frame` + `_<variant>` |
+| Bullet | `tracer.image ?? base_trail` |
+| Explosion | `_glow_` plus frames named in the definition |
+| Particles | a `TintedParticles` name (`common/src/definitions/obstacles.ts`) draws its `base` frame, tinted |
+
+**Anchors.** `SuroiSprite` anchors at `(0.5, 0.5)` (`utils/pixi.ts`, constructor). Exceptions: swivel doors `(0, 0.5)` with the image placed at `hingeOffset` (`objects/obstacle.ts`); bullet tracers `(1, 0.5)`, or `(0.5, 0.5)` when the tracer spins (`objects/bullet.ts`); projectiles use `image.anchor` from the throwable definition (`objects/projectile.ts`); `muzzle_flash` `(0, 0.5)` (`objects/player.ts`). Held weapons keep the centre anchor but get `image.position`, `image.angle` and `image.pivot` from the definition (`player.ts updateWeapon`).
+
+## Style guide
+
+The game keeps the look of classic .io shooters: flat vector shapes, solid fills, thick dark outlines. No gradients, no textures, no pixel art, no shading tricks. Every object must be recognisable at every zoom level, and what the player sees must match what they collide with. Upstream's sprites are already drawn this way, so the look is kept and restyled, not replaced.
+
+**How the restyle is made**
+
+1. `tests/src/restylePalette.ts` (run `cd tests && bun src/restylePalette.ts`) reads every sprite as it is in `upstream/master`, moves its colours into the muted autumn palette, and writes it to the working tree. It never changes geometry, `width`, `height` or `viewBox`, so hitboxes line up exactly as upstream's do. Because the input is always upstream's file, running it twice gives the same result, and it can be re-run after merging new upstream art.
+2. Sprites that were then detailed by hand are listed in `tests/src/restyleHandEdited.txt`; the script skips them. Add a file to that list when you hand-edit it.
+3. Terrain is not sprites: ground, water, beach, trail and gas colours are `Modes.normal.colors` in `common/src/definitions/modes.ts`.
+4. The interface colours are `client/src/scss/palette.scss`.
+
+These files derive from upstream's art, so they are GPL-3.0 and live in this repository.
+
+**Palette**
+
+| Use | Colour |
+| --- | --- |
+| Outlines (ink) | `#1c1a17`, secondary `#2e2a24` |
+| Rust, dark rust, brick | `#a5512b`, `#7a3a1f`, `#8a4b3a` |
+| Ochre, straw, bone | `#c08a2e`, `#b9a05c`, `#d8cfb8` |
+| Wood, light wood, dark wood | `#6f5536`, `#8c6c44`, `#4a3823` |
+| Moss, dry olive, dead grass | `#5f6b3a`, `#6b6a3f`, `#7a7446` |
+| Steel, light steel, concrete, asphalt | `#5b6166`, `#8a9093`, `#7d7a70`, `#3f3e3a` |
+| Murky water, dried blood | `#3f6672`, `#6e1f1a` |
+
+Colour that carries gameplay meaning is only muted slightly and never shifted in hue: ammo types, loot rarity, the flint crate and the explosive barrel stay distinguishable from each other.
+
+Trees keep an identity so a forest is not one colour: oak rust-orange, birch pale straw with its light trunk, big oak deep red-brown, evergreens dark muted green, bushes olive and ochre.
+
+**Rules for hand detail**
+
+- Bold shapes only. A detail must still read when the sprite is 40 pixels wide. About six new shapes on a small sprite, more on a roof. No stroke thinner than half the sprite's own outline.
+- Vocabulary: boards nailed across windows and doors, missing shingles showing dark gaps, a patch of mismatched boards or sheet metal, moss creeping in from an edge, rust blobs and short drips, cracks as dark polylines, a broken or leaning plank, a dent, a stain, a faded hazard label, two or three dead leaves.
+- Never draw outside the sprite's original silhouette, never change the root `width`, `height` or `viewBox`, and never make a solid obstacle look passable: a broken fence still spans its full length.
+- Keep related frames consistent: variations, `_residue` (the destroyed remains), particles.
+
+**Purchased art**
+
+Purchased packs are reference only. They are shaded and textured, so nothing from them is used as it is, and nothing from them enters this repository. An object that upstream lacks is redrawn by hand as a flat SVG in the style above (6 to 15 shapes, ink outline, palette colours, sized against `pickup_truck.svg`) and saved in the private overlay. Five such sprites are staged there for the village map: `wreck_car_1`, `wreck_car_2`, `wreck_car_burnt`, `wreck_van`, `wreck_helicopter`. They are packed into every sheet when the overlay is present, and nothing references them until an obstacle definition is added. A definition that needs one must also get a plain placeholder sprite of the same name and size in this repository, so the public build still runs without the overlay.

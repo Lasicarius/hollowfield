@@ -1,10 +1,10 @@
 import { FSWatcher, watch } from "chokidar";
 import { readFileSync } from "fs";
-import path from "path";
 import { type SpritesheetData } from "pixi.js";
 import spritesheetc, { type BuilderOptions } from "spritesheetc";
 import { type Plugin } from "vite";
 import { Modes, type SpritesheetNames } from "../../../common/src/definitions/modes";
+import { type ResolvedArt, resolveArt, resolveOverlayDir, selectedSheets } from "./art-overlay";
 
 const PLUGIN_NAME = "vite-spritesheet-plugin";
 
@@ -28,15 +28,33 @@ const virtualModuleIds = [
 const files = new Map<string, Buffer>();
 const modules = new Map<string, string>();
 
-const makeImporter = (res: string): void => {
-    const cases = spritesheetNames.map(dir =>
-        `case "${dir}":return await import("virtual:image-spritesheets-${res}-res-${dir}");`
-    ).join("");
-    const importer = `export const importSpritesheet=async t=>{switch(t){${cases}}}`;
-    modules.set(`virtual:image-spritesheets-importer-${res}-res`, importer);
+/**
+ * Builds the importer modules. Sheets not in `packed` throw when imported instead of resolving
+ * to nothing, so a build made with `SPRITESHEET_MODES` fails loudly on a mode it left out.
+ */
+const makeImporters = (packed: readonly SpritesheetNames[] = spritesheetNames): void => {
+    for (const res of ["low", "high"]) {
+        const cases = spritesheetNames.map(dir =>
+            packed.includes(dir)
+                ? `case "${dir}":return await import("virtual:image-spritesheets-${res}-res-${dir}");`
+                : `case "${dir}":throw new Error(${JSON.stringify(`Spritesheet "${dir}" was not packed in this build (SPRITESHEET_MODES=${packed.join(",")})`)});`
+        ).join("");
+        const importer = `export const importSpritesheet=async t=>{switch(t){${cases}default:throw new Error("Unknown spritesheet: "+t)}}`;
+        modules.set(`virtual:image-spritesheets-importer-${res}-res`, importer);
+    }
 };
-makeImporter("low");
-makeImporter("high");
+makeImporters();
+
+/** Resolved sprite lists, cached until the art changes (dev) or for the whole build. */
+let resolvedArt: ResolvedArt | undefined;
+const getResolvedArt = (sheets: readonly SpritesheetNames[] = spritesheetNames): ResolvedArt => {
+    if (resolvedArt === undefined) {
+        resolvedArt = resolveArt({ sheets });
+        for (const warning of resolvedArt.warnings) console.warn(warning);
+        console.log(resolvedArt.summary);
+    }
+    return resolvedArt;
+};
 
 const resolveId = (id: string): string | undefined => virtualModuleIds.includes(id) ? id : undefined;
 
@@ -57,8 +75,16 @@ const load = (id: string): string | undefined => {
 };
 
 function buildSpritesheets(spritesheetName: SpritesheetNames, outputDir: string, speed: BuilderOptions["speed"]): void {
+    const inputs = getResolvedArt().sheets.get(spritesheetName);
+    if (inputs === undefined) throw new Error(`Spritesheet "${spritesheetName}" was not resolved`);
+    if (inputs.length === 0) {
+        // Empty manifest (spritesheetc rejects an empty input list)
+        modules.set(`virtual:image-spritesheets-low-res-${spritesheetName}`, "export const spritesheets=[]");
+        modules.set(`virtual:image-spritesheets-high-res-${spritesheetName}`, "export const spritesheets=[]");
+        return;
+    }
     const filenames = spritesheetc.buildSpritesheets({
-        inputs: [path.join("public", "img", "game", "manifests", `${spritesheetName}.txt`)],
+        inputs: [...inputs],
         outputDir,
         atlasName: spritesheetName,
         resolutions: [0.5, 1],
@@ -91,7 +117,14 @@ export function imageSpritesheet(): Plugin[] {
             name: `${PLUGIN_NAME}:build`,
             apply: "build",
             buildStart() {
-                for (const sheet of spritesheetNames) {
+                const sheets = selectedSheets(spritesheetNames) as SpritesheetNames[];
+                if (sheets.length !== spritesheetNames.length) {
+                    console.log(`SPRITESHEET_MODES: packing only ${sheets.join(", ")}`);
+                }
+                makeImporters(sheets);
+                resolvedArt = undefined;
+                getResolvedArt(sheets);
+                for (const sheet of sheets) {
                     buildSpritesheets(sheet, "client/dist/img/atlases", "slow");
                 }
             },
@@ -108,6 +141,7 @@ export function imageSpritesheet(): Plugin[] {
             apply: "serve",
             configureServer(server) {
                 const onChange = (): void => {
+                    resolvedArt = undefined;
                     // Invalidate all spritesheet modules
                     // TODO Invalidate only modules affected by the detected changes
                     for (const moduleId of spritesheetVirtualModuleIds) {
@@ -116,7 +150,8 @@ export function imageSpritesheet(): Plugin[] {
                         if (module !== undefined) void server.reloadModule(module);
                     }
                 };
-                watcher = watch("public/img/game", { ignoreInitial: true })
+                const overlayDir = resolveOverlayDir();
+                watcher = watch(overlayDir === undefined ? ["public/img/game"] : ["public/img/game", overlayDir], { ignoreInitial: true })
                     .on("add", onChange)
                     .on("change", onChange)
                     .on("unlink", onChange);
