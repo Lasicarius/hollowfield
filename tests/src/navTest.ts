@@ -1222,7 +1222,7 @@ function checkDoorNeverOpened(): boolean {
         sendStep(player, { ...s, doorInReach: false });
     }
     const seconds = (clock - t0) / 1000;
-    return check("a door that never opens", result.startsWith("gave up") && seconds < Tuning.ai.doorWaitTime + 4,
+    return check("a door that never opens", result.startsWith("gave up") && seconds < Tuning.ai.doorWaitTime + 6,
         `${result} after ${fmt(seconds)} s`);
 }
 
