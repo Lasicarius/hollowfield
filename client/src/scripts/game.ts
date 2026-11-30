@@ -942,6 +942,9 @@ export const Game = new (class Game {
             MapManager.expanded = GameConsole.getBuiltInCVar("cv_map_expanded");
             UIManager.ui.gameUi.toggle(GameConsole.getBuiltInCVar("cv_draw_hud"));
 
+            document.addEventListener("visibilitychange", () => this._onVisibilityChange());
+            this._onVisibilityChange();
+
             pixi.renderer.on("resize", () => this.resize());
             this.resize();
         };
@@ -986,6 +989,27 @@ export const Game = new (class Game {
             Boot.onMatchFailed(() => resolve());
         });
         if (!this.gameStarted && !this.connecting) void this.music.play();
+    }
+
+    private _pageHidden = document.hidden;
+
+    /**
+     * The page was hidden or shown. Updates keep arriving while it is hidden (where the
+     * browser lets the connection live) but no frame is drawn, so effects that only a
+     * frame advances are not started then. When it is shown again, the short effects
+     * still under way are dropped: the first frame shows the match as it is now, with no
+     * catching up and no burst of late sounds.
+     */
+    private _onVisibilityChange(): void {
+        const hidden = document.hidden;
+        if (hidden === this._pageHidden) return;
+        this._pageHidden = hidden;
+        ParticleManager.paused = hidden;
+        SoundManager.quiet = hidden;
+        if (hidden) return;
+
+        for (const bullet of [...this.bullets]) bullet.destroy();
+        ParticleManager.clearShortLived();
     }
 
     resize(): void {
@@ -1708,12 +1732,17 @@ export const Game = new (class Game {
             this.objects.delete(object);
         }
 
-        for (const bullet of updateData.deserializedBullets ?? []) {
-            this.bullets.add(new Bullet(bullet));
-        }
+        // While the page is hidden nothing is drawn: bullets and explosions are only effects
+        // (the state they change arrives with the objects), so they are not started then,
+        // or they would pile up and play out all at once when the page is shown again
+        if (!this._pageHidden) {
+            for (const bullet of updateData.deserializedBullets ?? []) {
+                this.bullets.add(new Bullet(bullet));
+            }
 
-        for (const explosionData of updateData.explosions ?? []) {
-            explosion(explosionData.definition, explosionData.position, explosionData.layer);
+            for (const explosionData of updateData.explosions ?? []) {
+                explosion(explosionData.definition, explosionData.position, explosionData.layer);
+            }
         }
 
         for (const emote of updateData.emotes ?? []) {

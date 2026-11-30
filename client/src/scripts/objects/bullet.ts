@@ -38,7 +38,9 @@ export class Bullet extends BaseBullet {
 
         const tracerStats = this.definition.tracer;
 
-        this._image = new SuroiSprite(tracerStats?.image ?? "base_trail")
+        // a pooled sprite, already in this layer's container (see updateLayer)
+        this.layerContainer = CameraManager.getContainer(this.layer);
+        this._image = ParticleManager.sprites.take(tracerStats?.image ?? "base_trail", this.layerContainer)
             .setRotation(this.rotation - Math.PI / 2)
             .setZIndex(this.definition.tracer?.zIndex ?? ZIndexes.Bullets)
             .setVPos(toPixiCoords(this.position));
@@ -296,12 +298,15 @@ export class Bullet extends BaseBullet {
     layerContainer?: Container;
 
     updateLayer(): void {
+        const container = CameraManager.getContainer(this.layer);
+        if (container === this.layerContainer && this._image.parent === container) return;
         this.layerContainer?.removeChild(this._image);
-        (this.layerContainer = CameraManager.getContainer(this.layer)).addChild(this._image);
+        (this.layerContainer = container).addChild(this._image);
     }
 
     destroy(): void {
-        this._image.destroy();
+        // back to the pool, hidden in the container it was drawn in
+        ParticleManager.sprites.give(this._image);
         Game.bullets.delete(this);
     }
 }

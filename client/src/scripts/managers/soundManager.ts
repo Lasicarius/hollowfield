@@ -86,6 +86,13 @@ export class GameSound {
         this.onEnd = options.onEnd;
         this.stereoFilter = new PixiSound.filters.StereoFilter(0);
 
+        // While the page is hidden a one-off sound is not started: it would only be
+        // heard late, together with every other one, when the page is shown again
+        if (SoundManager.quiet && !options.loop && !options.ambient) {
+            this.ended = true;
+            return;
+        }
+
         if (!PixiSound.sound.exists(id)) {
             console.warn(`Unknown sound with name ${id}`);
             return;
@@ -180,6 +187,9 @@ export class GameSound {
 
 class SoundManagerClass {
     readonly updatableSounds = new Set<GameSound>();
+
+    /** True while the page is hidden: one-off sounds are not started (see GameSound). */
+    quiet = false;
 
     sfxVolume = 0;
     ambienceVolume = 0;

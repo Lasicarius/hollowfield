@@ -3,12 +3,97 @@ import { TintedParticles } from "@common/definitions/obstacles";
 import { Numeric } from "@common/utils/math";
 import { random, randomRotation } from "@common/utils/random";
 import { Vec, type Vector } from "@common/utils/vector";
+import { type Container } from "pixi.js";
 import { SuroiSprite, toPixiCoords } from "../utils/pixi";
 import { CameraManager } from "./cameraManager";
+
+/**
+ * Sprites for short-lived effects (particles, bullet trails), kept for reuse instead of
+ * being created and destroyed one by one. A sprite that is given back stays hidden in the
+ * container it was drawn in and is handed out again for that container first.
+ */
+export class SpritePool {
+    private readonly _free = new Map<Container, SuroiSprite[]>();
+
+    /** @param maxPerContainer hidden sprites kept per container; more are destroyed */
+    constructor(readonly maxPerContainer = 256) {}
+
+    /** A visible sprite in `parent`, showing `frame`, with every property at its default. */
+    take(frame: string, parent: Container): SuroiSprite {
+        const free = this._free.get(parent);
+        let sprite = free?.pop();
+        while (sprite !== undefined && (sprite.destroyed || sprite.parent !== parent)) {
+            if (!sprite.destroyed) sprite.destroy();
+            sprite = free?.pop();
+        }
+        if (sprite === undefined) {
+            sprite = new SuroiSprite(frame);
+            parent.addChild(sprite);
+            return sprite;
+        }
+        sprite.setFrame(frame);
+        sprite.anchor.set(0.5);
+        sprite.scale.set(1);
+        sprite.pivot.set(0, 0);
+        sprite.position.set(0, 0);
+        sprite.rotation = 0;
+        sprite.alpha = 1;
+        sprite.tint = 0xffffff;
+        sprite.zIndex = 0;
+        if (sprite.filters !== null && sprite.filters !== undefined) sprite.filters = [];
+        sprite.visible = true;
+        return sprite;
+    }
+
+    /** Takes a sprite back (hides it); a sprite outside any container is destroyed. */
+    give(sprite: SuroiSprite): void {
+        if (sprite.destroyed) return;
+        const parent = sprite.parent;
+        if (parent === null) {
+            sprite.destroy();
+            return;
+        }
+        let free = this._free.get(parent);
+        if (free === undefined) this._free.set(parent, free = []);
+        if (free.length >= this.maxPerContainer) {
+            sprite.destroy();
+            return;
+        }
+        sprite.visible = false;
+        free.push(sprite);
+    }
+
+    /** Sprites kept for reuse. */
+    get size(): number {
+        let size = 0;
+        for (const free of this._free.values()) size += free.length;
+        return size;
+    }
+
+    /** Destroys every kept sprite (at the end of a match). */
+    clear(): void {
+        for (const free of this._free.values()) {
+            for (const sprite of free) {
+                if (!sprite.destroyed) sprite.destroy();
+            }
+        }
+        this._free.clear();
+    }
+}
 
 class ParticleManagerClass {
     readonly particles = new Set<Particle>();
     readonly emitters = new Set<ParticleEmitter>();
+
+    /** Shared by particles and bullet trails. */
+    readonly sprites = new SpritePool();
+
+    /**
+     * True while the page is hidden: no frame is drawn then, so short effects started now
+     * would only pile up and play out all at once when it is shown again. They are not
+     * started; lasting ones (an infinite lifetime, such as a lamp's glow) still are.
+     */
+    paused = false;
 
     update(delta: number): void {
         for (const particle of this.particles) {
@@ -16,7 +101,7 @@ class ParticleManagerClass {
 
             if (particle.dead) {
                 this.particles.delete(particle);
-                particle.image.destroy();
+                particle.release();
                 particle.options.onDeath?.(particle);
             }
         }
@@ -35,14 +120,20 @@ class ParticleManagerClass {
     }
 
     spawnParticle(options: ParticleOptions): Particle {
-        const particle = new Particle(options);
-        this.particles.add(particle);
-        CameraManager.getContainer(options.layer ?? Layer.Ground).addChild(particle.image);
+        const particle = new Particle(options, this.paused && Number.isFinite(options.lifetime));
+        if (!particle.dead) this.particles.add(particle);
         return particle;
     }
 
     spawnParticles(count: number, options: () => ParticleOptions): void {
         for (let i = 0; i < count; i++) this.spawnParticle(options());
+    }
+
+    /** Ends every particle with a finite lifetime at once (when the page is shown again). */
+    clearShortLived(): void {
+        for (const particle of this.particles) {
+            if (Number.isFinite(particle.options.lifetime)) particle.kill();
+        }
     }
 
     addEmitter(options: EmitterOptions): ParticleEmitter {
@@ -52,8 +143,10 @@ class ParticleManagerClass {
     }
 
     reset(): void {
+        for (const particle of this.particles) particle.release();
         this.particles.clear();
         this.emitters.clear();
+        this.sprites.clear();
     }
 }
 
@@ -82,7 +175,9 @@ export interface ParticleOptions {
 export class Particle {
     position: Vector;
     layer: Layer;
-    readonly image: SuroiSprite;
+    /** Undefined only for a particle that was never drawn. */
+    readonly image!: SuroiSprite;
+    private _released = false;
 
     private readonly _spawnTime = Date.now();
     get spawnTime(): number { return this._spawnTime; }
@@ -99,21 +194,31 @@ export class Particle {
     alpha: number;
     rotation: number;
 
-    constructor(options: ParticleOptions) {
+    /**
+     * @param stillborn true for a particle that is never drawn (one started while the page
+     * is hidden): it has no sprite and is dead from the start
+     */
+    constructor(options: ParticleOptions, stillborn = false) {
         this._deathTime = this._spawnTime + options.lifetime;
         this.position = options.position;
         this.layer = options.layer ?? Layer.Ground;
+        this.options = options;
+        this.scale = this.alpha = 1;
+        this.rotation = 0;
+        if (stillborn) {
+            this._dead = true;
+            this._released = true;
+            return;
+        }
         const frames = options.frames;
         const frame = typeof frames === "string" ? frames : frames[random(0, frames.length - 1)];
         const tintedParticle = TintedParticles[frame];
-        this.image = new SuroiSprite(tintedParticle?.base ?? frame);
+        this.image = ParticleManager.sprites.take(tintedParticle?.base ?? frame, CameraManager.getContainer(this.layer));
         this.image.tint = options.tint ?? tintedParticle?.tint ?? 0xffffff;
 
         this.scale = typeof options.scale === "number" ? options.scale : options.scale?.start ?? 1;
         this.alpha = typeof options.alpha === "number" ? options.alpha : options.alpha?.start ?? 1;
         this.rotation = typeof options.rotation === "number" ? options.rotation : options.rotation?.start ?? randomRotation();
-
-        this.options = options;
 
         this._updateImage();
     }
@@ -147,6 +252,7 @@ export class Particle {
     }
 
     protected _updateImage(): void {
+        if (this._released) return;
         this.image
             .setZIndex(this.options.zIndex)
             .setVPos(toPixiCoords(this.position))
@@ -158,7 +264,14 @@ export class Particle {
     kill(): void {
         this._dead = true;
         ParticleManager.particles.delete(this);
-        this.image.destroy();
+        this.release();
+    }
+
+    /** Gives the sprite back to the pool, once. */
+    release(): void {
+        if (this._released) return;
+        this._released = true;
+        ParticleManager.sprites.give(this.image);
     }
 }
 
