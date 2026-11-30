@@ -1241,7 +1241,8 @@ export async function setUpUI(): Promise<void> {
                     renderLobbyPlayers(players, isLeader);
                     showLobbyWait(
                         typeof waitMs === "number" ? waitMs : undefined,
-                        players.filter(p => p.loaded === false && p.away !== true).length
+                        // A friend whose page is reloading is waited for too
+                        players.filter(p => p.loaded === false || p.away === true).length
                     );
                     updateLobbyControls();
                     break;
