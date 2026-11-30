@@ -2362,10 +2362,6 @@ export async function setUpUI(): Promise<void> {
     addSliderListener("#slider-fire-distance", "mb_fire_distance");
     // each of these applies at once: the sticks and the phone HUD listen to their settings
     addSliderListener("#slider-hud-size", "mb_hud_size", value => TouchHud.setOptions({ hudSize: value }));
-    // the camera reads the setting itself; in a match the view moves to the new distance at once
-    addSliderListener("#slider-camera-zoom", "mb_camera_zoom", () => {
-        if (Game.gameStarted) CameraManager.resize(true);
-    });
     const joystickInfo = $("#mb-joystick-info");
     const updateJoystickInfo = (swap: boolean): void => {
         joystickInfo.text(translate(swap ? "settings_swapped_sides_info" : "settings_normal_sides_info"));

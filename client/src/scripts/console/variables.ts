@@ -226,7 +226,6 @@ export const CVarCasters = Object.freeze({
     mb_joystick_lock: Casters.toBoolean,
     mb_fire_distance: Casters.toNumber,
     mb_hud_size: Casters.toNumber,
-    mb_camera_zoom: Casters.toNumber,
     mb_gyro_angle: Casters.toNumber,
     mb_haptics: Casters.toBoolean,
     mb_shake_to_reload: Casters.toBoolean,
@@ -421,8 +420,6 @@ export const defaultClientCVars: SimpleCVarMapping = Object.freeze({
     mb_fire_distance: 0.5,
     // phone HUD size, 0.8 to 1.2, on top of the scale that follows the screen height
     mb_hud_size: 1,
-    // how much larger a phone draws the world than a desktop does, 1 to 1.6 (see utils/cameraFit.ts)
-    mb_camera_zoom: 1.25,
     mb_gyro_angle: 0,
     mb_haptics: true,
     mb_shake_to_reload: false,
