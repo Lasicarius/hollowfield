@@ -336,6 +336,8 @@ async function child(): Promise<void> {
         damage: Array<{ player: PlayerT, source: unknown, amount: number, at: number }>
         winner?: PlayerT
         winAt: number
+        /** Win events in all: a match names exactly one winner in solo mode. */
+        wins: number
         /** Players that take no damage at all (zombies, gas or anything else). */
         protect: Set<PlayerT>
     } {
@@ -345,6 +347,7 @@ async function child(): Promise<void> {
             damage: [] as Array<{ player: PlayerT, source: unknown, amount: number, at: number }>,
             winner: undefined as PlayerT | undefined,
             winAt: 0,
+            wins: 0,
             protect: new Set<PlayerT>()
         };
         game.pluginManager.loadPlugin(class TestListener extends GamePlugin {
@@ -355,7 +358,7 @@ async function child(): Promise<void> {
                     record.deaths.push({ player, source, weapon, at: game.now });
                 });
                 this.on("player_did_piercing_damaged", ({ player, source, amount }) => { record.damage.push({ player, source, amount, at: game.now }); });
-                this.on("player_did_win", player => { record.winner ??= player; record.winAt = game.now; });
+                this.on("player_did_win", player => { record.winner ??= player; record.winAt = game.now; record.wins++; });
                 this.on("player_will_piercing_damaged", ({ player, amount }, event) => {
                     if (amount > 0 && record.protect.has(player)) event.cancel();
                 });
@@ -890,7 +893,7 @@ async function child(): Promise<void> {
                     }
                 }
                 const started = game.startedTime === Number.MAX_VALUE ? NaN : game.startedTime;
-                const length = (record.winAt - started) / 1000;
+                const length = ((record.wins > 0 ? record.winAt : game.now) - started) / 1000;
                 const botDeaths = record.deaths.filter(d => d.player.isBot);
                 const by = (f: (d: typeof botDeaths[number]) => boolean): number => botDeaths.filter(f).length;
                 const src = (d: { source: unknown }): PlayerT | undefined => (d.source as PlayerT)?.isPlayer ? d.source as PlayerT : undefined;
@@ -899,8 +902,9 @@ async function child(): Promise<void> {
                 const toHumans = by(d => src(d) !== undefined && src(d)?.socket !== undefined);
                 const toGas = by(d => d.source === 4);
                 const other = botDeaths.length - toBots - toZombies - toHumans - toGas;
-                check(`seed ${seed}: the match ran to a winner`, record.winner !== undefined,
-                    `winner ${record.winner?.name ?? "none"} (${record.winner?.isBot ? "bot" : "real"}) after ${fmt(length)} s of game time from the start (${Math.floor(length / 60)}:${String(Math.round(length % 60)).padStart(2, "0")})`);
+                // Over with nobody named (the last ones died together), or not over at all: a failure
+                check(`seed ${seed}: the match ran to a winner`, game.over && record.wins === 1 && record.winner !== undefined && !record.winner.dead && !record.winner.isZombie,
+                    `${game.over ? "over" : "not over"}, ${record.wins} win(s), ${game.aliveCount} alive; winner ${record.winner === undefined ? "none" : `${record.winner.name} (${record.winner.isBot ? "bot" : "real"})`} after ${fmt(length)} s of game time from the start (${Math.floor(length / 60)}:${String(Math.round(length % 60)).padStart(2, "0")})`);
                 check(`seed ${seed}: players alive never counted a zombie`, !zombieCounted, `up to ${maxZombies} zombies alive`);
                 console.log(`    bot deaths: ${botDeaths.length} (to bots ${toBots}, to zombies ${toZombies}, to the gas ${toGas}, to the human ${toHumans}, other ${other}); `
                     + `zombies killed ${record.deaths.filter(d => d.player.isZombie).length}; bot shots ${shots}; human ${human.dead ? "died" : "survived"}`);
@@ -1282,6 +1286,14 @@ async function child(): Promise<void> {
                 if (!populationThrown) { populationThrown = true; throw new Error("test: population work that fails"); }
                 population(now);
             };
+            // And hearing, once
+            const ears = brain as unknown as { _hearShots: (now: number) => void };
+            const hearing = ears._hearShots.bind(brain);
+            let hearingThrown = false;
+            ears._hearShots = (now: number) => {
+                if (!hearingThrown) { hearingThrown = true; throw new Error("test: hearing that fails"); }
+                hearing(now);
+            };
             const ticks0 = brain.stats.ticks;
             const now0 = game.now;
             let victimActive = 0;
@@ -1295,18 +1307,17 @@ async function child(): Promise<void> {
             }
             const elapsed = (game.now - now0) / 1000;
             const tickRate = (brain.stats.ticks - ticks0) / elapsed;
-            check("every failure was caught and counted", thrown > 10 && populationThrown && brain.stats.errors === thrown + 1,
-                `${thrown} failed decisions + 1 failed population step, ${brain.stats.errors} counted`);
+            check("every failure was caught and counted", thrown > 10 && populationThrown && hearingThrown && brain.stats.errors === thrown + 2,
+                `${thrown} failed decisions + 1 failed population step + 1 failed hearing step, ${brain.stats.errors} counted`);
+            // A stack frame is a line of its own that starts with "at " and names this file
             check("the first was logged with its stack, then one line per hundred",
-                logged.length >= 1 && logged[0].includes("test: ") && logged[0].includes("at ") && logged.length <= 1 + Math.floor(brain.stats.errors / 100),
+                logged.length >= 1 && logged[0].includes("test: ") && /\n\s+at .*aiTest\.ts/.test(logged[0]) && logged.length <= 1 + Math.floor(brain.stats.errors / 100),
                 `${logged.length} log lines; the first: ${logged[0]?.split("\n")[0].slice(0, 110) ?? "none"}`);
             check("the game kept ticking and the others kept deciding", tickRate > 35 && decidedBy.size >= (agents.length - 1) * 0.9,
                 `${fmt(tickRate)} ticks a second over ${fmt(elapsed, 0)} s, ${decidedBy.size} of ${agents.length - 1} others decided`);
             check("the failing agent was given a neutral input (no walking, no attack)", victimSamples > 0 && victimActive === 0,
                 `${victimActive} of ${victimSamples} samples walking or attacking`);
-            // The last two can die in the same tick (to the gas, say): a match with no survivor
-            // has still ended by the rules
-            check("and the match still ended by the rules", game.over && (record.winner !== undefined || game.aliveCount === 0),
+            check("and the match still ended with a winner", game.over && record.winner !== undefined && !record.winner.dead,
                 `${record.winner === undefined ? `no winner, ${game.aliveCount} alive` : `winner ${record.winner.name}`} after ${fmt(elapsed, 0)} s; the human ${human.dead ? "died" : "survived"}`);
             endGame(game);
             break;
