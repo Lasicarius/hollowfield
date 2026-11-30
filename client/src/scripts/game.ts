@@ -62,7 +62,7 @@ import { autoPickup, fetchServerData, finalizeUI, resetPlayButtons, setUpUI, tea
 import { EMOTE_SLOTS, FORCE_MOBILE, LAYER_TRANSITION_DELAY, PERK_MESSAGE_FADE_TIME, PIXI_SCALE, UI_DEBUG_MODE } from "./utils/constants";
 import { throwLandingDistance } from "./utils/throwPreview";
 import { DebugRenderer } from "./utils/debugRenderer";
-import { FrameGate, PerfRecorder, formatFrameSummary, formatPerfDetails, gateTicker } from "./utils/frameStats";
+import { FrameGate, PerfRecorder, UpdateGapAverage, formatFrameSummary, formatPerfDetails, gateTicker } from "./utils/frameStats";
 import { setUpNetGraph } from "./utils/graph/netGraph";
 import { Identity } from "./utils/identity";
 import { guardBackDuringMatch, releaseBackGuard } from "./utils/backGuard";
@@ -1334,12 +1334,16 @@ export const Game = new (class Game {
 
         this.perf.reset();
         this._lastPerfSample = 0;
+        this._gapAverage.reset();
+        this._drawDt = this._gapAverage.value;
+        this._gapPrimed = false;
         this._recordFrames = this.frameStatsFromUrl || GameConsole.getBuiltInCVar("pf_frame_stats");
         // For measuring scripts: the readout so far, at any moment of the match
         if (this._recordFrames) {
             (window as { __perf?: unknown }).__perf = {
                 summary: () => this.perf.summary(),
                 recorder: this.perf,
+                game: this,
                 resolution: () => this.pixi.renderer.resolution
             };
         }
@@ -1627,9 +1631,22 @@ export const Game = new (class Game {
         return n;
     }
 
+    private readonly _gapAverage = new UpdateGapAverage(1000 / GameConstants.tps);
+    private _drawDt = 1000 / GameConstants.tps;
+    private _gapPrimed = false;
+    /**
+     * The time over which objects are drawn moving between two updates, in milliseconds:
+     * a running average of the recent gaps between updates (see {@link UpdateGapAverage}),
+     * so that one late message does not show as a stutter. `serverDt` is the last gap itself.
+     */
+    get drawDt(): number { return this._drawDt; }
+
     processUpdate(updateData: UpdateDataOut): void {
         const now = Date.now();
         this._serverDt = now - this._lastUpdateTime;
+        // the first update of a match follows the menu, not another update
+        if (this._gapPrimed) this._drawDt = this._gapAverage.add(this._serverDt);
+        this._gapPrimed = true;
         this._lastUpdateTime = now;
 
         for (const { id, name, hasColor, nameColor, badge } of updateData.newPlayers ?? []) {

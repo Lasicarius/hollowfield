@@ -23,15 +23,27 @@ export abstract class GameObject<Cat extends ObjectCategory = ObjectCategory> ex
     private _positionManuallySet = false;
     get position(): Vector { return this._position; }
     set position(position: Vector) {
+        const now = Date.now();
         if (this._positionManuallySet) {
-            this._oldPosition = Vec.clone(this._position);
+            // The next move starts where the object is drawn now: when an update comes
+            // early, the object does not first jump to the end of the move before it
+            const progress = this._oldPosition === undefined || this._lastPositionChange === undefined
+                ? 1
+                : (now - this._lastPositionChange) / Game.drawDt;
+            this._oldPosition = progress >= 1 || this._oldPosition === undefined
+                ? Vec.clone(this._position)
+                : Vec.lerp(this._oldPosition, this._position, Numeric.max(progress, 0));
         }
         this._positionManuallySet = true;
 
-        this._lastPositionChange = Date.now();
+        this._lastPositionChange = now;
         this._position = position;
     }
 
+    /**
+     * Draws the object between its previous and its latest position, over the time updates
+     * usually take to arrive (`Game.drawDt`, an average of the recent gaps).
+     */
     updateContainerPosition(): void {
         if (
             this.destroyed
@@ -44,7 +56,7 @@ export abstract class GameObject<Cat extends ObjectCategory = ObjectCategory> ex
                 this._oldPosition,
                 this.position,
                 Numeric.min(
-                    (Date.now() - this._lastPositionChange) / Game.serverDt,
+                    (Date.now() - this._lastPositionChange) / Game.drawDt,
                     1
                 )
             )
@@ -57,12 +69,19 @@ export abstract class GameObject<Cat extends ObjectCategory = ObjectCategory> ex
     private _rotation = 0;
     get rotation(): number { return this._rotation; }
     set rotation(rotation: number) {
+        const now = Date.now();
         if (this._rotationManuallySet) {
-            this._oldRotation = this._rotation;
+            // as with the position: the next turn starts from the angle drawn now
+            const progress = this._oldRotation === undefined || this._lastRotationChange === undefined
+                ? 1
+                : (now - this._lastRotationChange) / Game.drawDt;
+            this._oldRotation = progress >= 1 || this._oldRotation === undefined
+                ? this._rotation
+                : Numeric.lerp(this._oldRotation, this._oldRotation + Angle.minimize(this._oldRotation, this._rotation), Numeric.max(progress, 0));
         }
         this._rotationManuallySet = true;
 
-        this._lastRotationChange = Date.now();
+        this._lastRotationChange = now;
         this._rotation = rotation;
     }
 
@@ -76,7 +95,7 @@ export abstract class GameObject<Cat extends ObjectCategory = ObjectCategory> ex
             this._oldRotation,
             this._oldRotation + Angle.minimize(this._oldRotation, this._rotation),
             Numeric.min(
-                (Date.now() - this._lastRotationChange) / Game.serverDt,
+                (Date.now() - this._lastRotationChange) / Game.drawDt,
                 1
             )
         );

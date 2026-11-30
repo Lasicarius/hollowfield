@@ -328,3 +328,48 @@ export function gateTicker(ticker: { update: (currentTime?: number) => void }, g
         if (gate.shouldRender(currentTime)) update(currentTime);
     };
 }
+
+/**
+ * The time over which an object is drawn moving from one update's position to the next:
+ * a running average of the gaps between update messages, kept between
+ * {@link UpdateGapAverage.MIN_MS} and {@link UpdateGapAverage.MAX_MS}.
+ *
+ * Using the last gap alone turns every late message into a stutter: after an 80 ms gap the
+ * next step is drawn four times too slowly, and two messages that then arrive 2 ms apart
+ * make objects jump. An average of the recent gaps moves at the steady rate the server
+ * sends at. It changes nothing about what is sent or received.
+ */
+export class UpdateGapAverage {
+    static readonly MIN_MS = 20;
+    static readonly MAX_MS = 75;
+    /** A single gap counts for at most this much (a stall of seconds is not a cadence). */
+    static readonly MAX_SAMPLE_MS = 150;
+
+    private _average: number;
+
+    /**
+     * @param initialMs the value before any gap is seen (the server's tick, 25 ms)
+     * @param weight how much each new gap counts (0.1: about the last ten gaps)
+     */
+    constructor(readonly initialMs = 25, readonly weight = 0.1) {
+        this._average = initialMs;
+    }
+
+    /** The current window in ms, within the bounds. */
+    get value(): number {
+        return Math.min(UpdateGapAverage.MAX_MS, Math.max(UpdateGapAverage.MIN_MS, this._average));
+    }
+
+    /** Adds the gap between the last two update messages and returns the new window. */
+    add(gapMs: number): number {
+        if (Number.isFinite(gapMs) && gapMs >= 0) {
+            const sample = Math.min(gapMs, UpdateGapAverage.MAX_SAMPLE_MS);
+            this._average += this.weight * (sample - this._average);
+        }
+        return this.value;
+    }
+
+    reset(): void {
+        this._average = this.initialMs;
+    }
+}
