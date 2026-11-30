@@ -12,6 +12,7 @@ How to run the game on a server: the API, the game workers, the static client an
 | Main server (API) | `bun src/server.ts` in `server/`, the primary process | `127.0.0.1:8000` |
 | Game workers | One process per game, forked by the main server | `127.0.0.1:8001` for game 0, `8002` for game 1, up to `8000 + maxGames` |
 | NGINX | Serves the client, proxies `/api/` and `/team` to the main server and `/game/<port>/play` to that game's worker | the public port |
+| Watchdog | `deploy/watchdog.ts`, started by the entrypoint in the container: ends the main server when its health check keeps failing | nothing (it polls `127.0.0.1:8000/api/health`) |
 
 A player's browser talks to one origin over `https` and `wss` only. iOS and Telegram refuse plain `http` and `ws`, so there is no supported non-TLS deployment.
 
@@ -54,7 +55,7 @@ railway init --name <project>                          # creates the project
 railway add --service <service>                        # an empty service
 railway variable set PORT=8080 --service <service>     # the port NGINX listens on
 railway domain --service <service> --port 8080         # a public https address on up.railway.app, routed to that port
-railway volume add --mount-path /data                  # keeps the identity secret and the match log
+railway volume add --mount-path /data                  # keeps the identity secret, the match logs and the analytics database
 ```
 
 Then put the project id and service name in `deploy/railway.local.env` (git-ignored):
@@ -97,13 +98,25 @@ Run exactly **one** replica. With two, in one region or in two, matchmaking and 
 | `IDENTITY_SECRET` | generated into `/data/identity.secret` | Signs anonymous player tokens. Keep it stable: changing it turns every existing player into a new one. Servers that should recognise the same players must share it. |
 | `CLIENT_BUILD_ID` | read from `client/dist/build.json` | The client build the server requires. |
 | `ENFORCE_CLIENT_BUILD` | `true` | Set to `false` to report a newer build without refusing older ones. |
-| `MATCH_LOG` | `/data/matches.jsonl` | Where match results are appended. `off` disables it. |
+| `MATCH_LOG` | `/data/matches.jsonl` | Where match results are appended, one file per UTC day: `/data/matches.jsonl` means `/data/matches-2026-11-30.jsonl` and so on. `off` disables it. |
+| `LOG_RETENTION_DAYS` | `90` | Days the dated match logs and the analytics events are kept; older ones are deleted at start and once a day. A whole number from 1 to 36500; the entrypoint drops anything else with a warning. |
+| `ANALYTICS_DB` | `/data/analytics.db` in the container, unset elsewhere | The analytics database (SQLite) in the main server. `off` in the container, or unset outside it, records nothing. |
+| `STATS_SECRET` | unset | Password of the stats page at `/api/stats` (HTTP basic authentication, any user name). Unset, the page does not exist. Use a long random value. |
+| `DISCORD_URL` | unset | A community link for the client's Discord button, written into `config.js` as `discordUrl` at start. Only a plain `https://` address (host, optional port, a path of letters, digits and `. _ ~ / -`) is written; anything else is left out with a warning, and without it the button follows the build's own setting. |
 | `TRUST_PROXY` | `0`, or `x-real-ip` on Railway | Whose word to take for a player's address, which the per-address limits use. `0`: the socket address, for NGINX facing the internet directly. `x-real-ip`: the `X-Real-IP` header, for platforms whose edge sets it. `xff-last`: the last entry of `X-Forwarded-For`, for exactly one trusted proxy in front. Never trust a header that the proxy in front does not overwrite: a client can send its own. |
-| `SERVER_CONFIG` | `/app/server/config.json` | Path of a different server config file (map, team mode, limits). |
+| `SERVER_CONFIG` | `/app/server/config.json` | Path of a different server config file (map, team mode, limits). It replaces the built-in file entirely (nothing is merged), and a path that does not exist stops the server at start. For one or two values, the variables below are safer. |
+| `MAX_GAMES` | the config file's `maxGames` (5 in the image) | Games (matches) at once, each in its own process. 1 to 99, the number of game ports NGINX routes. |
+| `MAX_PLAYERS_PER_GAME` | the config file's `maxPlayersPerGame` (30) | Participants per game, real players and bots together (zombies do not count). 1 to 255. |
+| `MAX_SOCKETS_PER_ADDRESS` | the config file's `maxSimultaneousConnections` (8) | Game sockets one address may hold open in one game. |
+| `MAX_JOINS_PER_ADDRESS`, `JOIN_WINDOW_MS` | the config file's `maxJoinAttempts` (30 per 60000 ms) | Joins one address may try on one game within the window (milliseconds, at least 1000). Either can be set alone. |
 | `SERVER_MAP` | the config file's `map`, `village` in the image | Runs another map without editing the config file, for example `normal` or `singleBuilding:barn`. Read in `server/src/utils/config.ts`. The mode follows from the map, and the client loads that mode's sprites. |
+| `WATCHDOG` | on | `off` runs the container without the watchdog. Its timing (`WATCHDOG_GRACE_MS` 60000, `WATCHDOG_INTERVAL_MS` 15000, `WATCHDOG_TIMEOUT_MS` 10000, `WATCHDOG_FAILURES` 4, `WATCHDOG_KILL_AFTER_MS` 10000) is described in `deploy/watchdog.ts`; leave it alone unless a restart is needed sooner. |
+| `GAME_CREATION_TIMEOUT_MS`, `GAME_HEARTBEAT_MS`, `GAME_SILENCE_MS` | `30000`, `5000`, `30000` | How the main server watches its game processes (see "When something fails"). For tests; production keeps the defaults. |
 | `TUNING` | unset | JSON with a partial copy of `DefaultTuning` (`server/src/data/tuning.ts`): match filling, zombies, bots, path finding, the village's gas and spawns. It wins over the config file's `tuning` key, value by value. For example `TUNING='{"village":{"joinWindow":40}}'`. At start the server logs `Tuning overrides: ...` for what it applied and one `Tuning override ignored (...)` warning for each unknown name, value whose type differs from the default, or invalid JSON. The entries of a list are not checked, so a malformed gas table is applied as given. |
 
-The game rules live in the server config file. The image uses `deploy/server.config.json`: the `village` map, solo, the map's own spawn rule (`"spawn": { "mode": "default" }`, so the village's edge spawns apply), a cap on participants per game (`maxPlayersPerGame`: real players and bots count, zombies do not), 5 games, and **no roles**. The numbers of a village match (gas, join window, spawn band, zombies, bots) are in `server/src/data/tuning.ts` and can be changed without a rebuild through `TUNING`, or through a config file mounted at the path in `SERVER_CONFIG`. A `tuning` key in `deploy/server.config.json` is copied into the image at build time, so changing it needs a rebuild. `server/config.example.json` defines developer roles with well-known passwords; never deploy it as it is.
+A value of `MAX_GAMES`, `MAX_PLAYERS_PER_GAME`, `MAX_SOCKETS_PER_ADDRESS`, `MAX_JOINS_PER_ADDRESS` or `JOIN_WINDOW_MS` that is not a whole number in its range is ignored: the server logs `Setting ignored (...)` and keeps the config file's value. At start it logs `Settings from the environment: ...` for the ones it applied and `Capacity: <n> games of up to <n> participants`, so a loose setting left behind after a measurement shows in the log.
+
+The game rules live in the server config file. The image uses `deploy/server.config.json`: the `village` map, solo, the map's own spawn rule (`"spawn": { "mode": "default" }`, so the village's edge spawns apply), a cap on participants per game (`maxPlayersPerGame`: real players and bots count, zombies do not), 5 games, party lobbies (squad, up to 4), per-address limits of 8 game sockets and 30 joins a minute, and **no roles**. The numbers of a village match (gas, join window, spawn band, zombies, bots) are in `server/src/data/tuning.ts` and can be changed without a rebuild through `TUNING`, or through a config file mounted at the path in `SERVER_CONFIG`. A `tuning` key in `deploy/server.config.json` is copied into the image at build time, so changing it needs a rebuild. `server/config.example.json` defines developer roles with well-known passwords; never deploy it as it is.
 
 ## Option B: a server you manage (no container)
 
@@ -245,6 +258,9 @@ A protocol change (`GameConstants.protocolVersion`) needs both sides: deploy the
 Run these from a checkout of the commit that was deployed:
 
 ```sh
+# Up, and matchmaking can hand out a game: /api/health and /build.json
+cd tests && bun src/uptimeCheck.ts https://staging.example.com
+
 # From the outside, the way a client reaches it: https redirect, static files and
 # their cache headers, the API, the origin allow-list, the update answers for an
 # outdated build and a wrong protocol, and one real join over a game socket
@@ -256,23 +272,105 @@ cd tests && API_URL=https://staging.example.com ORIGIN=https://staging.example.c
   BOT_COUNT=40 DURATION=120 TOUCH_SHARE=0.5 PASSIVE=true bun src/stressTest.ts
 ```
 
-When the image's participant cap (`maxPlayersPerGame`) is below 40, the clients fill more than one game, and each game logs its own tick line. On the `village` map each game also adds bots until real players plus bots reach `match.targetParticipants`, and bots count toward the cap, so a game can take fewer simulated clients than the cap. The load test needs the server's per-address limits to admit that many connections from one machine; `deploy/server.config.json` allows 64.
+`GET /api/health` answers 200 with a small JSON body (`ok`, the client build the server expects, the protocol, the main server's uptime in seconds, the number of game slots, games running, joinable and being built, and the count of unhandled promise rejections since start) while matchmaking can hand out or create a game, and 503 when it cannot, with `reason` `full` (every slot holds a live game nobody can join) or `stalled` (a game process is silent, being killed or overdue). It carries no player data and is never cached.
 
-The server logs one line per game every five seconds:
+All simulated clients come from one address, so the load test needs the per-address limits loosened while it runs: the image allows 8 game sockets and 30 joins a minute per address and game. Set `MAX_SOCKETS_PER_ADDRESS=40`, `MAX_JOINS_PER_ADDRESS=200` and `JOIN_WINDOW_MS=60000` on the service for the test and remove them afterwards (each change restarts the service). When the participant cap is below 40, the clients fill more than one game, and each game logs its own tick line. On the `village` map each game also adds bots until real players plus bots reach `match.targetParticipants`, and bots count toward the cap, so a game can take fewer simulated clients than the cap. A client that matchmaking cannot place is counted as refused and the test goes on; every five seconds it prints how many clients each game got and how many were refused.
+
+The server logs one line per game every five seconds while a real player is in it, and once a minute otherwise (or at once when a tick ran over budget):
 
 ```
 ms/tick: <average> ± <deviation> | max <worst> | ai <average> max <worst> | over 25 ms budget: <n>/200 | Load: <percent>% | players: <n>
 ```
 
-The first figures are the tick itself (average, deviation, worst). `ai` is the average and worst time spent after it in `game_tick` plugin handlers, which is where the controller for zombies and bots (`AiPlugin` in `server/src/ai/brain.ts`) does all of its work. In a game no real player has joined yet, and in a lobby it has emptied, the controller holds nothing and `ai` stays close to 0. With a match running it is the real cost of the zombies' and bots' decisions, and it grows with their number. The `cost` check of `tests/src/aiTest.ts` measures tick plus `ai` with 30 participants and 40 zombies on the machine it runs on. No figures have been measured on the staging host yet. The budget is 25 ms at 40 ticks a second, and both `over ... budget` and `Load` count the tick and the `ai` time together. `players` counts connections, bots and zombies included (`Game.connectedPlayers`).
+The first figures are the tick itself (average, deviation, worst). `ai` is the average and worst time spent after it in `game_tick` plugin handlers, which is where the controller for zombies and bots (`AiPlugin` in `server/src/ai/brain.ts`) does all of its work. In a game no real player has joined yet, and in a lobby it has emptied, the controller holds nothing and `ai` stays close to 0. With a match running it is the real cost of the zombies' and bots' decisions, and it grows with their number. The `cost` check of `tests/src/aiTest.ts` measures tick plus `ai` with 30 participants and 40 zombies on the machine it runs on. On the staging host, one match with 40 to 70 players (simulated clients, bots and zombies) measured a tick of 1.75 ms on average and 12.07 ms at worst, `ai` 0.26 ms on average, and no tick over budget; two matches side by side, 12.73 ms at worst. The budget is 25 ms at 40 ticks a second, and both `over ... budget` and `Load` count the tick and the `ai` time together. `players` counts connections, bots and zombies included (`Game.connectedPlayers`). Warnings and errors (`[WARNING]`, `[ERROR]`) go to standard error, everything else to standard output.
+
+`tests/src/tickLog.ts` sums these lines up from a saved log or from standard input, per game and in total: windows, average and worst tick, average and worst `ai`, ticks over budget, peak load, peak players and peak memory (from the `RAM usage` line each game process writes once a minute). `--min-players N` keeps only the windows with at least N players:
+
+```sh
+cd tests && bun src/tickLog.ts --min-players 40 saved-server.log
+```
 
 Then play: open the URL on a desktop browser and on a phone on mobile data, and finish a match against each other. A single visitor needs nobody else: on the `village` map the first real player's join makes the server place zombies and fill the match with bots up to `match.targetParticipants` (20 by default, real players included), and the match starts within seconds.
 
 To check which address the server takes a player to come from (after changing anything about the proxies in front), set `DEBUG_CLIENT_IP=1`, call `/api/serverInfo` once with a forged `X-Real-IP` header, read the `DEBUG_CLIENT_IP` line in the server log, and remove the variable again. The line must show your own public address, not the forged one and not a proxy's.
 
-## Capacity notes
+## When something fails
 
-- One game worker is one process and one CPU core. `maxGames` in the server config is how many matches run at once; NGINX's pattern above allows up to 99.
+The main server watches its game processes. Each one sends a heartbeat every five seconds from a timer of its own, so a process whose event loop is stuck stops sending it. What happens in each case:
+
+| Failure | What happens |
+| --- | --- |
+| A game process dies (out of memory, a crash) with players in it | The main server sees it exit at once and logs `Game <n> worker exited (...)` as a warning. The players' connections close. The slot is free; the next Play forks a new process for it. |
+| A game process dies while its game is being built | Same, and everyone waiting for that game gets "no game available" at once instead of waiting. |
+| A game takes longer than 30 seconds to become joinable | Its process is killed (`Game <n>: the game was not ready within 30 s; killing its process`, an error) and the waiting players get "no game available". |
+| A game that cannot be built (an error while building a new match in a process that already ran one) | The process exits at once, with the same result. |
+| A game process stops answering | After 15 seconds of silence its game is no longer handed to new players; after 30 seconds the process is killed (`no word from its process for 30 s`, an error) and the slot freed. Its match ends. |
+| An unhandled promise rejection in a game process or in the main server | Logged as an error; the process keeps running and the match goes on. Without the handler this Bun version would end the process with status 1. The main server counts them in `/api/health`. |
+| An uncaught exception in the main server | It stops its game processes and exits with status 1; the container exits and the platform restarts it. |
+| The main server stops answering (stuck, but running) | The watchdog's checks fail. Sixty seconds after start, then every 15 seconds, it calls `/api/health` with a 10-second limit; after four failures in a row it sends the main server `SIGTERM`, then `SIGKILL` 10 seconds later if it is still there. The container exits and is restarted. A 503 because every slot is full is not a failure. |
+| The main server or NGINX exits for any reason | The entrypoint stops the other and exits with that process's status, or 1 if it was 0, so a restart policy that acts on failures acts. Only a stop asked for by the platform (`SIGTERM`, `SIGINT`) exits 0. |
+
+On Railway the restart policy is "on failure", at most 10 times in a row; after that the service stays down until someone redeploys, which the uptime check below reports. A restart ends every match in progress, like a deploy.
+
+## Rolling back
+
+Each deploy from `deploy/railway-up.sh` appends a line to `deploy/deploys.log` on the machine it ran from (git-ignored): UTC time, commit, build id, service and environment, and whether the upload succeeded. The build id the live service serves is in `/build.json` and in the start-up log (`Client build:`), so this file says which commit it came from.
+
+**Back to the previous deployment on Railway** (fastest: no build, a restart):
+
+1. In the Railway dashboard open the project, the service, then **Deployments**.
+2. Find the deployment to go back to (the one before the current one, or the one whose start-up log shows the build id you want). Railway keeps earlier deployments for a limited time that depends on the plan; an older one may no longer be offered.
+3. Open its menu (the three dots) and choose **Rollback**, then confirm. Railway starts that deployment's image again.
+4. Check that it is back: `curl -s https://<address>/build.json` shows the old build id, and `bun src/uptimeCheck.ts https://<address>` passes.
+5. Check the service's variables: whether a rollback also restores the variables of that deployment has not been tried here. If a variable was changed since, set it back by hand.
+
+**Redeploy an earlier commit** (always possible; a full build, several minutes):
+
+```sh
+DEPLOY_REF=<commit> ART_OVERLAY_DIR=/path/to/private/overlay sh deploy/railway-up.sh
+```
+
+`DEPLOY_REF` takes any commit, tag or branch name and exports that commit without touching the working tree; it must be on a remote, as for any deploy. The result gets a new build id (`<commit>-<time>`), not the one that commit had before.
+
+**What players see.** Either way the service restarts, so every match in progress ends and players see the connection close, as in any deploy. The server accepts exactly one client build and compares build ids for equality, not order, so a build id that goes backwards is handled like any other change: a player whose open page has the newer client is told to update when they next press Play (or at their next page load), and the page reloads itself. The reload fetches `index.html`, which is never cached, so it gets the restored build; the reload's `?v=<build id>` stops it from reloading in a loop if the old build is not reachable yet. Data in `/data` (identity secret, match logs, analytics) is not rolled back. A protocol change rolls back together with the client, because both are in the image.
+
+## Capacity
+
+- Each match runs in its own process; nothing pins a process to a core. `maxGames` (or `MAX_GAMES`) is how many matches run at once; NGINX's pattern above allows up to 99. A slot is held for a whole match but takes new players only during the join window (about 25 seconds on the village), so the slots run out long before the hardware does if `maxGames` is low.
+- A busy village match costs about 0.1 to 0.2 of a CPU and about 130 to 230 MB for its process (measured on staging). The Railway service is limited to 8 vCPU and 8 GB on the Hobby plan.
 - Each player costs about 1 to 6 kB/s down and 0.3 kB/s up in payload, plus framing.
 - Everything a player has to download before a first match is about 11 to 15 MB in the `normal` mode. `SPRITESHEET_MODES` keeps unused modes out of the build but does not shrink that; the audio atlas is the largest part.
 - Regions are separate deployments of this whole stack. List the others in `regions` in each server's config so clients can switch.
+
+**How many full matches one instance holds.** Measure it on staging, from one machine, with no rebuild. Tell anyone playing there first: every variable change restarts the service and ends their match.
+
+1. Pick the counts to try, for example K = 2, 4, 8, 12, 16 matches.
+2. For each K, set on the service: `MAX_GAMES=K`, `MAX_SOCKETS_PER_ADDRESS=40`, `MAX_JOINS_PER_ADDRESS=200`, `JOIN_WINDOW_MS=60000`. The start-up log line `Settings from the environment: ...` confirms them.
+3. Fill K matches at once. Every client has to join inside one join window, so spread 30·K clients over about 20 seconds:
+
+   ```sh
+   cd tests && API_URL=https://staging.example.com ORIGIN=https://staging.example.com \
+     BUILD_ID=<from /build.json> BOT_COUNT=$((30*K)) JOIN_DELAY=$((20000/(30*K))) \
+     DURATION=240 PASSIVE=true bun src/stressTest.ts
+   ```
+
+   Its last lines say how many clients each game got; K games should each have some, with few refused.
+4. Save the service's log for the run (`railway logs` while it runs, or a copy from the dashboard) and read it: `bun src/tickLog.ts --min-players 30 run.log`. Note the CPU and memory of the service over the run from its Metrics tab.
+5. A K passes when no game has a tick over budget (`over 25 ms budget: 0/...` in every game's line), memory stays under 70% of the limit, and the log has no `worker exited` or `killing its process` line.
+6. Take the largest K that passes. Set `MAX_GAMES` to it (as a variable, or in `deploy/server.config.json` at the next deploy), remove `MAX_SOCKETS_PER_ADDRESS`, `MAX_JOINS_PER_ADDRESS` and `JOIN_WINDOW_MS` again, and write the result here: matches and players at once.
+
+The simulated clients count as real players, so the zombies and bots around them work at full rate, which is the right load. They never attack, so a real match with combat costs somewhat more. Party games use slots too.
+
+**When it is exceeded.** Every slot holds a match nobody can join: matchmaking answers `no_game_available`, `/api/health` answers 503 with `reason: "full"` (the uptime check fails with "every game slot is taken"), and the client tells the player no game is free so they can try again. Then, in this order: raise `MAX_GAMES` if the last measurement allows it; otherwise move to a larger instance (on Railway, a plan with more than 8 vCPU and 8 GB); otherwise add a second region as a separate deployment listed in `regions`. Never run a second replica of the same service (see "Region" above).
+
+## Uptime check
+
+`.github/workflows/uptime.yml` runs `tests/src/uptimeCheck.ts` every 10 minutes on GitHub Actions. It fails when `/api/health` is not 200 or `/build.json` has no build id, after one retry 20 seconds later, and prints one line saying which and why. It needs no account beyond the repository.
+
+To turn it on: in the repository on GitHub, **Settings → Secrets and variables → Actions → Variables → New repository variable**, name `UPTIME_URL`, value the public address (for example `https://staging.example.com`). Without the variable the workflow starts on schedule and does nothing. To try it at once, run it from the **Actions** tab (**Uptime → Run workflow**).
+
+Who hears about a failure: GitHub e-mails a failed scheduled run to the account that last changed the workflow's schedule (by default, whoever committed `uptime.yml` or last changed its `cron` line), if that account's notification settings allow e-mail for Actions. Nobody else is told.
+
+Its limits: scheduled runs are best effort, often several minutes late and sometimes skipped when GitHub is busy, so it can take 10 to 30 minutes to notice an outage. GitHub switches schedules off in a public repository after 60 days without activity in it; a commit, or re-enabling the workflow in the Actions tab, turns it back on. It checks from GitHub's network, not from the players' side of the world.
+
+A dedicated monitoring service (UptimeRobot, Better Stack, Healthchecks.io and similar) checks every minute or so from several places and alerts by e-mail, push or chat; it needs an account of its own. Point it at `https://<address>/api/health`, expecting status 200. Railway can also e-mail when a deployment crashes; that is a setting of the Railway account.
