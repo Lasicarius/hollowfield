@@ -663,7 +663,7 @@ export async function setUpUI(): Promise<void> {
         if (!startWaiting) {
             ui.btnStartGame.text(translate(!globalIsLeader ? "party_join_match" : lobbyWait !== undefined ? "party_start_now" : "party_start"));
         }
-        lobbyWaiting.toggle(joinedTeam && !globalIsLeader && !canJoinStarted && !startWaiting);
+        lobbyWaiting.toggle(joinedTeam && !globalIsLeader && !canJoinStarted && !startWaiting && lobbyWait === undefined);
         copyUrl.toggleClass("btn-disabled", inviteUrl === undefined);
         shareUrl.toggle(inviteUrl !== undefined && typeof navigator.share === "function");
     };
@@ -963,7 +963,7 @@ export async function setUpUI(): Promise<void> {
         ui.splashMsg.hide();
 
         // Check again because there is a small chance that the create-team-menu element won't hide.
-        if (createTeamMenu.css("display") !== "none") createTeamMenu.hide(); // what the if condition doin
+        if (createTeamMenu.css("display") !== "none") createTeamMenu.stop(true, true).hide();
     };
 
     let lastPlayButtonClickTime = 0;
@@ -1018,7 +1018,8 @@ export async function setUpUI(): Promise<void> {
             Game.connecting = false;
             if (result === "failed" || teamSocket === undefined || !joinedTeam) return;
         }
-        createTeamMenu.hide();
+        // stop(): the lobby may still be fading in (Started right after a rejoin's Join)
+        createTeamMenu.stop(true, true).hide();
         await joinGame();
     };
 
@@ -1099,15 +1100,25 @@ export async function setUpUI(): Promise<void> {
             if (typeof nameColor === "number") nameText.css("color", new Color(nameColor).toHex());
             nameLine.append(nameText);
             // A friend whose page is still loading, or gone for a moment (a reload)
-            if (away === true || loaded === false) {
-                nameLine.append(
-                    $("<span class=\"create-team-player-state\"></span>")
-                        .text(translate(away === true ? "party_member_away" : "party_member_loading"))
-                        .css({ marginLeft: "0.4em", fontSize: "0.8em", opacity: 0.75 })
-                );
-                card.addClass(away === true ? "away" : "loading");
-                if (away === true) card.css("opacity", 0.6);
-            }
+            const state = away === true || loaded === false
+                ? $("<div class=\"create-team-player-state\"></div>")
+                    .text(translate(away === true ? "party_member_away" : "party_member_loading"))
+                    // A small tag over the middle of the card, clear of the crown and the remove button
+                    .css({
+                        position: "absolute",
+                        top: "45%",
+                        left: "50%",
+                        transform: "translate(-50%, -50%)",
+                        padding: "1px 6px",
+                        borderRadius: "4px",
+                        background: "rgba(0, 0, 0, 0.65)",
+                        fontSize: "12px",
+                        whiteSpace: "nowrap",
+                        pointerEvents: "none"
+                    })
+                : undefined;
+            if (away === true) card.addClass("away").css("opacity", 0.75);
+            else if (loaded === false) card.addClass("loading");
 
             const badgeDef = badge ? Badges.fromStringSafe(badge) : undefined;
             if (badgeDef) {
@@ -1117,6 +1128,7 @@ export async function setUpUI(): Promise<void> {
                 );
             }
             card.append(nameLine);
+            if (state !== undefined) card.append(state);
             list.append(card);
         }
     };
