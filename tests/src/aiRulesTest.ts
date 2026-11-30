@@ -17,7 +17,7 @@
 
 import { mkdtempSync, readFileSync, writeFileSync, existsSync } from "node:fs";
 import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { dirname, join } from "node:path";
 
 const timingMode = process.argv.includes("--timing");
 
@@ -1102,7 +1102,7 @@ async function main(): Promise<void> {
         // ---------------------------------------------------------------- 12. the AI check runner
         // A mistyped check name must not pass as a run with nothing in it
         for (const names of [["nosuchcheck"], ["gunles"]]) {
-            const child = Bun.spawn([process.execPath, join(import.meta.dir, "aiTest.ts"), ...names], {
+            const child = Bun.spawn([process.execPath, join(dirname(process.argv[1]), "aiTest.ts"), ...names], {
                 env: { ...process.env, TUNING_EXTRA: "{}" },
                 stdout: "pipe",
                 stderr: "pipe"
