@@ -2,7 +2,7 @@ import { Layer, ObjectCategory } from "@common/constants";
 import { type Hitbox, type RectangleHitbox } from "@common/utils/hitbox";
 import { randomFloat } from "@common/utils/random";
 import { Tuning } from "../data/tuning";
-import { VillageLayout, VillageRecords, type VillageRole } from "../data/villageMap";
+import { isSmallVillageStructure, VillageLayout, VillageRecords, type VillageRole } from "../data/villageMap";
 import { type Game } from "../game";
 import { type Building } from "../objects/building";
 import { type MutablePoint } from "./agent";
@@ -24,6 +24,11 @@ export interface Place {
     readonly inside: Hitbox
     readonly layer: Layer
     readonly role?: VillageRole
+    /**
+     * How likely the first zombies are to be placed just outside it, against 1 for an ordinary
+     * building: lower for the houses of the places around the village core, 0 for small structures.
+     */
+    readonly zombieWeight: number
 }
 
 /** Roles of the buildings large enough to hold a zombie or two inside. */
@@ -54,14 +59,17 @@ export class MapPlaces {
                     building,
                     inside: building.scopeHitbox,
                     layer: building.layer,
-                    role: placement.role
+                    role: placement.role,
+                    zombieWeight: isSmallVillageStructure(placement.idString)
+                        ? 0
+                        : placement.place === undefined ? 1 : Tuning.zombies.placement.outskirtsWeight
                 });
             }
             this.streets.push(...Object.values(VillageLayout.streets));
         } else {
             for (const building of game.grid.pool.getCategory(ObjectCategory.Building)) {
                 if (building.scopeHitbox === undefined || building.layer !== Layer.Ground) continue;
-                this.places.push({ name: building.definition.idString, building, inside: building.scopeHitbox, layer: building.layer });
+                this.places.push({ name: building.definition.idString, building, inside: building.scopeHitbox, layer: building.layer, zombieWeight: 1 });
             }
         }
 
@@ -72,7 +80,7 @@ export class MapPlaces {
             for (const building of game.grid.pool.getCategory(ObjectCategory.Building)) {
                 if (building.layer !== Layer.Basement || building.scopeHitbox === undefined) continue;
                 if (!churchArea.collidesWith(building.scopeHitbox)) continue;
-                this.bunker = { name: "bunker", building, inside: building.scopeHitbox, layer: Layer.Basement, role: "bunker" };
+                this.bunker = { name: "bunker", building, inside: building.scopeHitbox, layer: Layer.Basement, role: "bunker", zombieWeight: 0 };
                 break;
             }
             if (this.bunker !== undefined) this.places.push(this.bunker);
@@ -124,7 +132,8 @@ export function openGround(nav: Navigation, x: number, y: number, layer: Layer):
 
 /**
  * Picks the places for the first zombies: a few in the bunker, a share inside the larger
- * buildings, a share on the streets, the rest just outside a building; none in water,
+ * buildings, a share on the streets, the rest just outside a building (chosen by its
+ * `zombieWeight`, so small structures never and outlying houses seldom); none in water,
  * none near the band where players start, none close to a real player, all spaced apart.
  */
 export function planZombieSpots(places: MapPlaces, nav: Navigation, count: number, avoid: readonly MutablePoint[]): MutablePoint[] {
@@ -159,13 +168,23 @@ export function planZombieSpots(places: MapPlaces, nav: Navigation, count: numbe
         return false;
     };
 
-    const outsidePlaces = places.places.filter(p => p.layer === Layer.Ground);
+    const outsidePlaces = places.places.filter(p => p.layer === Layer.Ground && p.zombieWeight > 0);
     const insidePlaces = outsidePlaces.filter(p => p.role === undefined || largeRoles.has(p.role));
     const pick = <T>(list: readonly T[]): T => list[Math.floor(Math.random() * list.length)];
+    const totalWeight = outsidePlaces.reduce((sum, p) => sum + p.zombieWeight, 0);
+    /** A building to stand by, the larger weights more often. */
+    const pickWeighted = (): Place => {
+        let r = Math.random() * totalWeight;
+        for (const p of outsidePlaces) {
+            r -= p.zombieWeight;
+            if (r < 0) return p;
+        }
+        return outsidePlaces[outsidePlaces.length - 1];
+    };
 
     const nearBuilding = (): MutablePoint | undefined => {
         if (outsidePlaces.length === 0) return undefined;
-        const place = pick(outsidePlaces);
+        const place = pickWeighted();
         const { min, max } = place.building.spawnHitbox.toRectangle();
         const d = randomFloat(2, P.nearBuilding);
         // A point on a rectangle d units outside the building's footprint

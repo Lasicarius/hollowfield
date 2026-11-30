@@ -49,7 +49,7 @@ const CHECKS: readonly CheckSpec[] = [
     },
     {
         name: "buildings",
-        what: "bots enter and leave every building, and nobody stays stuck (every bot that visits the church wants the bunker)",
+        what: "bots enter and leave every building (huts included; tents, toilets, containers and sheds need not all be searched), and nobody stays stuck (every bot that visits the church wants the bunker)",
         // By default few bots go down, so whether one does in a handful of matches is luck
         tuning: { bots: { enterBunkerChance: 1 } }
     },
@@ -254,6 +254,7 @@ async function child(): Promise<void> {
     const { AiPlugin } = await import("../../server/src/ai/brain");
     const { ZombieState } = await import("../../server/src/ai/zombie");
     const { openGround } = await import("../../server/src/ai/placement");
+    const { isSmallVillageStructure } = await import("../../server/src/data/villageMap");
 
     type GameT = InstanceType<typeof Game>;
     type PlayerT = GameT["livingPlayers"] extends Set<infer P> ? P : never;
@@ -767,13 +768,16 @@ async function child(): Promise<void> {
         // ============================================================== 5. every building
         case "buildings": {
             const seeds = (process.env.BUILDING_SEEDS ?? "51,52,53,54").split(",").map(Number);
-            interface Row { entered: Set<string>, left: Set<string>, stuck: number }
+            interface Row { entered: Set<string>, left: Set<string>, stuck: number, required: boolean }
             const rows = new Map<string, Row>();
             const row = (name: string): Row => {
                 let r = rows.get(name);
-                if (r === undefined) rows.set(name, r = { entered: new Set(), left: new Set(), stuck: 0 });
+                if (r === undefined) rows.set(name, r = { entered: new Set(), left: new Set(), stuck: 0, required: true });
                 return r;
             };
+            // Buildings of the same kind are told apart by where they stand
+            const nameOf = (place: { name: string, building: { position: { x: number, y: number } } }): string =>
+                place.name === "bunker" || /^[A-Z]/.test(place.name) ? place.name : `${place.name} ${Math.round(place.building.position.x)},${Math.round(place.building.position.y)}`;
             let stuckBots = 0;
             let stuckZombies = 0;
             // Punching the air: the attack held at an obstacle whose health does not drop for 3 s
@@ -787,7 +791,13 @@ async function child(): Promise<void> {
                 const brain = brainOf(game);
                 addRealPlayer(game, "idle human");
                 run(0.1);
-                for (const place of brain.places.places) row(place.name);
+                // Every house, hut, cabin, trailer and core building must be searched; the small
+                // structures of the places (tents, toilets, containers, sheds, the stand) are reported only
+                for (const place of brain.places.places) {
+                    const id = place.building.definition.idString as string;
+                    if (isSmallVillageStructure(id) && !id.startsWith("river_hut_")) row(nameOf(place)).required = false;
+                    else row(nameOf(place));
+                }
                 const inside = new Map<PlayerT, string>();
                 const still = new Map<PlayerT, { x: number, y: number, since: number, counted: boolean }>();
                 const punching = new Map<PlayerT, { o: unknown, hp: number, since: number, counted: boolean }>();
@@ -799,9 +809,10 @@ async function child(): Promise<void> {
                             const place = brain.places.placeAt(p.position.x, p.position.y, p.layer);
                             const was = inside.get(p);
                             const key = `${seed}:${p.name}`;
-                            if (place !== undefined && place.name !== was) row(place.name).entered.add(key);
-                            if (was !== undefined && place?.name !== was) row(was).left.add(key);
-                            if (place === undefined) inside.delete(p); else inside.set(p, place.name);
+                            const here = place === undefined ? undefined : nameOf(place);
+                            if (here !== undefined && here !== was) row(here).entered.add(key);
+                            if (was !== undefined && here !== was) row(was).left.add(key);
+                            if (here === undefined) inside.delete(p); else inside.set(p, here);
 
                             const agent = brain.bots.get(p);
                             const o = agent?.hitting;
@@ -829,7 +840,7 @@ async function child(): Promise<void> {
                         if (forSeconds > 10 && !s.counted) {
                             s.counted = true;
                             const place = brain.places.placeAt(p.position.x, p.position.y, p.layer);
-                            if (place !== undefined) row(place.name).stuck++;
+                            if (place !== undefined) row(nameOf(place)).stuck++;
                             if (p.isZombie) stuckZombies++; else stuckBots++;
                             stuckWhere.push(`${p.isZombie ? "zombie" : "bot"} at ${fmt(p.position.x, 0)},${fmt(p.position.y, 0)} layer ${p.layer}`);
                         }
@@ -838,12 +849,16 @@ async function child(): Promise<void> {
                 }
                 endGame(game);
             }
-            console.log("    building              entered by bots   left   stuck events");
+            console.log("    building                 entered by bots   left   stuck events");
             for (const [name, r] of rows) {
-                console.log(`    ${name.padEnd(22)}${String(r.entered.size).padStart(15)}${String(r.left.size).padStart(7)}${String(r.stuck).padStart(15)}`);
+                console.log(`    ${(r.required ? name : `(${name})`).padEnd(25)}${String(r.entered.size).padStart(15)}${String(r.left.size).padStart(7)}${String(r.stuck).padStart(15)}`);
             }
-            const missing = [...rows].filter(([, r]) => r.entered.size === 0 || r.left.size === 0).map(([n]) => n);
-            check(`over ${seeds.length} matches bots entered and left every building, the bunker too`, missing.length === 0, missing.length ? `never: ${missing.join(", ")}` : `${rows.size} buildings`);
+            const required = [...rows].filter(([, r]) => r.required);
+            const missing = required.filter(([, r]) => r.entered.size === 0 || r.left.size === 0).map(([n]) => n);
+            const small = [...rows].filter(([, r]) => !r.required);
+            const smallSeen = small.filter(([, r]) => r.entered.size > 0).length;
+            check(`over ${seeds.length} matches bots entered and left every building and hut, the bunker too`, missing.length === 0,
+                `${missing.length ? `never: ${missing.join(", ")}` : `${required.length} buildings`}; small structures entered: ${smallSeen} of ${small.length}`);
             check("no bot held the attack at a loot container whose health did not drop for 3 s", airContainer === 0,
                 `${airContainer} episodes (${punchSamples} samples punching an obstacle)`);
             check("nor at an obstacle in its way", airBlocker === 0, `${airBlocker} episodes`);

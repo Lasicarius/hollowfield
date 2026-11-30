@@ -113,6 +113,14 @@ export const DefaultTuning = {
             streetShare: 0.35,
             /** "Just outside a building" means at most this many units from its walls. */
             nearBuilding: 14,
+            /**
+             * How likely a house, the cabin or a trailer in one of the places around the village
+             * core is to be the building a zombie is placed just outside of, against 1 for each
+             * building of the core and the farm. Small structures (tents, toilets, containers,
+             * sheds, huts) never are. Low, so most zombies stay in and around the core and a few
+             * wander the places.
+             */
+            outskirtsWeight: 0.35,
             /** Units kept between two zombies. */
             spacing: 9,
             /** Units kept between a zombie and the inner edge of the band where players start. */

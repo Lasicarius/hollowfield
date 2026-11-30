@@ -111,6 +111,14 @@ export interface VillagePlace {
     readonly floorLoot: readonly Vector[]
 }
 
+/**
+ * Small structures: tents, toilets, shipping containers, sheds, open hay sheds, huts and the
+ * hunting stand. Zombies are not placed by them as they are by buildings, and bots need not
+ * search every one.
+ */
+const smallStructures = /^(tent_|tent_big_|porta_potty$|outhouse$|container_|truck_container_|shed_|hay_shed_|hunting_stand$|river_hut_)/;
+export const isSmallVillageStructure = (idString: string): boolean => smallStructures.test(idString);
+
 /** Turns a place written relative to its centre into map coordinates. */
 function makePlace(spec: VillagePlaceSpec): VillagePlace {
     const { name, center } = spec;
