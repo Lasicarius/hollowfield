@@ -101,6 +101,7 @@ async function main(): Promise<void> {
     const { Platform } = await import("../../common/src/handshake");
     const { Skins } = await import("../../common/src/definitions/items/skins");
     const { Melees } = await import("../../common/src/definitions/items/melees");
+    const { Armors } = await import("../../common/src/definitions/items/armors");
     const { PacketType } = await import("../../common/src/packets/packet");
     const { PacketStream } = await import("../../common/src/packets/packetStream");
     const { UpdatePacket } = await import("../../common/src/packets/updatePacket");
@@ -638,19 +639,33 @@ async function main(): Promise<void> {
 
         // ---------------------------------------------------------------- 11. every match ends with a winner
         {
-            /** The rank of the first game-over packet: the barrel's shrapnel may still hit the winner after the match is over. */
-            const firstRank = (player: PlayerT): number | undefined =>
-                (sentPackets.get(player) ?? []).find(p => p.type === PacketType.GameOver)?.rank;
-            /** Health of each winner as it won (shrapnel may still hit it once the match is over). */
+            /** Every game-over rank a player was sent, in order. */
+            const ranksOf = (player: PlayerT): number[] =>
+                (sentPackets.get(player) ?? []).filter(p => p.type === PacketType.GameOver).map(p => p.rank ?? -1);
+            /** Health of each winner as it won. */
             const winHealth = new Map<PlayerT, number>();
+            /** Winners that died after winning, other than by leaving when the game stopped. */
+            const diedAfterWin = new Set<PlayerT>();
             const winsOf = (game: GameT): PlayerT[] => {
                 const wins: PlayerT[] = [];
                 game.pluginManager.loadPlugin(class extends GamePlugin {
                     protected override initListeners(): void {
                         this.on("player_did_win", player => { wins.push(player); winHealth.set(player, player.health); });
+                        this.on("player_will_die", ({ player }) => {
+                            if (wins.includes(player) && !player.disconnected) diedAfterWin.add(player);
+                        });
                     }
                 });
                 return wins;
+            };
+            /** Runs the second between the win and the end of the game: the winner must stay alive and keep its one win. */
+            const winnerKeepsTheWin = (game: GameT, winner: PlayerT | undefined): { ok: boolean, detail: string } => {
+                advance(1200);
+                const ranks = winner === undefined ? [] : ranksOf(winner);
+                return {
+                    ok: winner !== undefined && !diedAfterWin.has(winner) && ranks.length === 1 && ranks[0] === 1,
+                    detail: `winner ${winner?.name} died after winning ${winner !== undefined && diedAfterWin.has(winner)}, game-over ranks sent [${ranks.join(",")}], game ${game.over ? "over" : "not over"}`
+                };
             };
 
             /** A started solo match past its first 5 seconds with a real player and a bot, in the given join order. */
@@ -667,13 +682,13 @@ async function main(): Promise<void> {
                 return { game, human, bot, first: botFirst ? bot : human, second: botFirst ? human : bot, wins };
             };
 
-            /** Makes the next tick's gas hit everyone for `amount`, once. */
-            const armGas = (game: GameT, amount: number): void => {
+            /** Makes the next tick's gas hit everyone in it (everyone, by default) for `amount`, once. */
+            const armGas = (game: GameT, amount: number, inGas: (p: Vector) => boolean = () => true): void => {
                 const gas = game.gas as unknown as { tick: () => void, isInGas: (p: Vector) => boolean, scaledDamage: (p: Vector) => number, _doDamage: boolean };
                 const realTick = gas.tick.bind(gas);
                 let armed = true;
                 gas.tick = () => { realTick(); gas._doDamage = armed; armed = false; };
-                gas.isInGas = () => true;
+                gas.isInGas = inGas;
                 gas.scaledDamage = () => amount;
             };
 
@@ -725,9 +740,11 @@ async function main(): Promise<void> {
                 check(
                     "11c both caught by the same explosion: exactly one winner, left with 1 health, the other second",
                     game.over && wins.length === 1 && winner !== undefined && winHealth.get(winner) === 1
-                    && firstRank(winner) === 1 && loser.dead && gameOverRank(loser) === 2,
-                    `over ${game.over}, winners ${wins.map(w => w.name).join(",") || "none"}, health as it won ${winner && winHealth.get(winner)}, ranks ${winner && firstRank(winner)} / ${gameOverRank(loser)}`
+                    && gameOverRank(winner) === 1 && loser.dead && gameOverRank(loser) === 2,
+                    `over ${game.over}, winners ${wins.map(w => w.name).join(",") || "none"}, health as it won ${winner && winHealth.get(winner)}, ranks ${winner && gameOverRank(winner)} / ${gameOverRank(loser)}`
                 );
+                const kept = winnerKeepsTheWin(game, winner);
+                check("11j the explosion's winner is not killed by the same barrel's shrapnel before the game ends", kept.ok, kept.detail);
                 endGame(game);
             }
 
@@ -744,8 +761,63 @@ async function main(): Promise<void> {
                     && gameOverRank(bot) === 1 && gameOverRank(human) === 2 && !zombie.dead && !wins.includes(zombie),
                     `over ${game.over}, winners ${wins.map(w => w.name).join(",") || "none"}, bot dead ${bot.dead} health ${bot.health}`
                 );
+                bot.damage({ amount: 1000, source: zombie, weaponUsed: zombie.activeItem });
+                const kept = winnerKeepsTheWin(game, bot);
+                check("11k a winner left with 1 health is not killed by a zombie before the game ends", kept.ok, kept.detail);
                 zombie.damage({ amount: 1000, source: bot, weaponUsed: bot.activeItem });
                 check("11e a zombie is never spared", zombie.dead);
+                endGame(game);
+            }
+
+            // The gas winner still stands in the gas when the next hit comes, a second later
+            {
+                const { game, human, bot, wins } = twoParticipants(seed++, false);
+                human.health = 9;
+                bot.health = 5;
+                armGas(game, 10);
+                ticks(2);
+                advance(950);
+                armGas(game, 10);
+                const kept = winnerKeepsTheWin(game, wins[0]);
+                check(
+                    "11l the gas's winner is not killed by the next gas hit before the game ends",
+                    wins.length === 1 && wins[0] === human && kept.ok,
+                    `winners ${wins.map(w => w.name).join(",") || "none"}, ${kept.detail}`
+                );
+                endGame(game);
+            }
+
+            // The gas spares nobody when not everyone dies after all: the less healthy one walks out of
+            // the gas during the tick, or its shield and vest keep it alive
+            {
+                const { game, human, bot, wins } = twoParticipants(seed++, false);
+                teleport(bot, Vec(149.8, 120));
+                human.health = 9;
+                bot.health = 5;
+                armGas(game, 10, p => p.x < 150);
+                const botUpdate = bot.update.bind(bot);
+                bot.update = () => { drive(bot, 0); botUpdate(); };
+                ticks(2);
+                check(
+                    "11m the other one leaves the gas during the tick: the healthier one takes its hit and dies, the other wins",
+                    game.over && wins.length === 1 && wins[0] === bot && human.dead && !bot.dead && bot.position.x >= 150,
+                    `over ${game.over}, winners ${wins.map(w => w.name).join(",") || "none"}, human dead ${human.dead} health ${human.health}, bot dead ${bot.dead} x ${bot.position.x.toFixed(2)}`
+                );
+                endGame(game);
+            }
+            {
+                const { game, human, bot, wins } = twoParticipants(seed++, false);
+                human.health = 9;
+                bot.health = 5;
+                bot.shield = 10;
+                bot.inventory.vest = Armors.fromString("tactical_vest");
+                armGas(game, 16);
+                ticks(2);
+                check(
+                    "11n the other one survives the hit on its shield and vest: the healthier one takes its hit and dies, the other wins",
+                    game.over && wins.length === 1 && wins[0] === bot && human.dead && !bot.dead,
+                    `over ${game.over}, winners ${wins.map(w => w.name).join(",") || "none"}, human dead ${human.dead} health ${human.health}, bot dead ${bot.dead} health ${bot.health.toFixed(2)}`
+                );
                 endGame(game);
             }
 

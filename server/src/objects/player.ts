@@ -1467,15 +1467,19 @@ export class Player extends BaseGameObject.derive(ObjectCategory.Player) {
             this.activeItem.stopUse();
         }
 
-        // Gas damage (none for the one participant `Game.gasSpared` names)
+        // Gas damage (held back for the one participant `Game.gasSpared` names)
         const gas = this.game.gas;
         const now = Date.now();
         const applyScaleDamageFactor = (now - this.timeWhenLastOutsideOfGas) >= 10000;
-        if (gas.doDamage && gas.isInGas(this.position) && this !== this.game.gasSpared) {
-            this.piercingDamage({
-                amount: this.gasDamageThisTick(),
-                source: DamageSources.Gas
-            });
+        if (gas.doDamage && gas.isInGas(this.position)) {
+            if (this === this.game.gasSpared) {
+                this.game.holdGasHit(this.gasDamageThisTick());
+            } else {
+                this.piercingDamage({
+                    amount: this.gasDamageThisTick(),
+                    source: DamageSources.Gas
+                });
+            }
             if (applyScaleDamageFactor) {
                 this.additionalGasDamage = this.additionalGasDamage + (gas.getDef().scaleDamageFactor ?? 0);
             }
@@ -2715,7 +2719,7 @@ export class Player extends BaseGameObject.derive(ObjectCategory.Player) {
     }
 
     override damage(params: DamageParams): void {
-        if (this.invulnerable) return;
+        if (this.invulnerable || this.game.hasWon(this)) return;
 
         const { source, weaponUsed } = params;
         let { amount } = params;
@@ -2755,6 +2759,7 @@ export class Player extends BaseGameObject.derive(ObjectCategory.Player) {
         let { amount } = params;
         if (
             this.invulnerable
+            || this.game.hasWon(this)
             || (this.isZombie && amount > 0 && (
                 // Zombies do not hurt each other
                 (source instanceof Player && source.isZombie)

@@ -216,8 +216,42 @@ export class Game implements GameData {
         return timeout;
     }
 
-    /** The participant the gas does not hurt this tick, if any: see `_pickGasSpared`. */
+    /**
+     * The participant whose gas hit this tick is held back, if any: see `_pickGasSpared`.
+     * `Player.update` records the hit in `_heldGasHit` instead of applying it.
+     */
     gasSpared: Player | undefined;
+
+    /** The gas hit `gasSpared` would have taken this tick; settled by `_settleHeldGasHit`. */
+    private _heldGasHit: number | undefined;
+
+    /** Called by `Player.update` for `gasSpared` instead of applying its gas hit. */
+    holdGasHit(amount: number): void {
+        this._heldGasHit = amount;
+    }
+
+    /**
+     * After every player has moved and taken its gas hit: the held hit is dropped
+     * only if its player is now the one participant alive (everyone else in the gas
+     * died to theirs). Otherwise, because someone left the gas or survived the hit
+     * after all, it lands as it would have, and the match ends as it would have.
+     */
+    private _settleHeldGasHit(): void {
+        const player = this.gasSpared;
+        const amount = this._heldGasHit;
+        this.gasSpared = this._heldGasHit = undefined;
+        if (player === undefined || amount === undefined || player.dead) return;
+        if (this.aliveCount <= 1 && this.livingPlayers.has(player)) return;
+        player.piercingDamage({ amount, source: DamageSources.Gas });
+    }
+
+    /** The participants a solo match named its winners; nothing hurts them until the game stops. */
+    private readonly _winners = new Set<Player>();
+
+    /** Whether `player` has won this solo match: from then on it takes no damage. */
+    hasWon(player: Player): boolean {
+        return this._winners.has(player);
+    }
 
     /**
      * Whether a solo match must still name a winner: the same conditions the win
@@ -233,8 +267,10 @@ export class Game implements GameData {
 
     /**
      * When this tick's gas hit would kill every participant alive, all of them in
-     * the gas, the one with the most health is not hurt by it (ties: more kills,
-     * then the one who joined first), so the win check names it the winner.
+     * the gas, the one with the most health (ties: more kills, then the one who
+     * joined first) has its hit held back, so the win check names it the winner.
+     * This is decided before anyone moves; `_settleHeldGasHit` lands the hit after
+     * all if not everyone else died.
      */
     private _pickGasSpared(): Player | undefined {
         if (!this._mustNameWinner || this.aliveCount < 2) return undefined;
@@ -585,6 +621,7 @@ export class Game implements GameData {
         for (const player of this.livingPlayers) {
             player.update();
         }
+        this._settleHeldGasHit();
 
         // Serialize dirty objects
         for (const partialObject of this.partialDirtyObjects) {
@@ -670,6 +707,9 @@ export class Game implements GameData {
                 player.attacking = false;
                 player.sendEmote(player.loadout.emotes[6], true);
                 player.sendGameOverPacket(true);
+                // A solo winner stays alive for the second until the game ends: a
+                // death now would send it a second, losing game-over packet
+                if (!this.isTeamMode) this._winners.add(player);
                 this.pluginManager.emit("player_did_win", player);
             }
 
