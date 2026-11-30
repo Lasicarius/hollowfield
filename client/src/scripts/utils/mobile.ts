@@ -448,9 +448,10 @@ function askToLeave(leave: "match" | "party"): Promise<boolean> {
 
 /**
  * Inside the app (`html.ios-app`, set by the app before the page loads): links that leave
- * the game open in the system browser instead of replacing the game in the web view, and
- * the menu's footer row (build line, credits and legal links) moves to the settings, so
- * the first screen holds only the game.
+ * the game open in the system browser instead of replacing the game in the web view. The
+ * build line, credits and legal links are in the settings' About section on every touch
+ * device (index.html), so nothing is moved here; the app's first screen hides the menu's
+ * own footer row (sheets-touch.scss).
  */
 function setUpAppPage(): void {
     document.addEventListener("click", event => {
@@ -463,16 +464,4 @@ function setUpAppPage(): void {
         event.preventDefault();
         post({ type: "openExternal", url });
     });
-
-    const settings = document.getElementById("tab-mobile-content");
-    const version = document.getElementById("splash-version");
-    const partners = document.getElementById("splash-partners");
-    if (settings === null || version === null || partners === null) return;
-    const about = document.createElement("div");
-    about.id = "app-about";
-    about.className = "modal-item";
-    const heading = document.createElement("h4");
-    heading.textContent = translate("settings_about");
-    about.append(heading, version, partners);
-    settings.append(about);
 }

@@ -1,0 +1,974 @@
+@use "../../palette.scss";
+
+// Settings and loadout as sheets on phones and tablets.
+//
+// On a touch device (`html.touch-device`, set by scripts/utils/mobile.ts) the settings
+// (#settings-menu) and the loadout (#customize-menu) open over the whole screen, inside the
+// safe area, with large rows and controls. Sideways a list of sections sits on the left and
+// the chosen section on the right; upright the list comes first and a section opens over it
+// with a back control. The sections and their state come from scripts/ui.ts
+// (setUpTouchSheets): `data-section` on the dialog, `sheet-reading` while an upright screen
+// shows a section, `sheet-closing` while a sheet slides away.
+//
+// Every input keeps its place and id in the page. A settings row carries `data-sheet` with
+// the section it belongs to; a row without one is not shown on a touch device (key bindings,
+// mouse, crosshair, developer readouts, saving and loading settings as text).
+//
+// On a desktop nothing here applies except hiding the few elements that exist only for the
+// sheets, so both dialogs look and work as before.
+
+$tap: 44px;        // smallest tap target
+$row: 48px;        // smallest settings row and section button
+$header: 44px;     // the sheet's title row, under the top inset
+$tile: 72px;       // a loadout choice
+$sheet-ms: 250ms;  // as SHEET_MS in ui.ts
+
+// Elements that exist only for the sheets
+html:not(.touch-device) .sheet-only,
+html:not(.touch-device) .sheet-hint {
+    display: none !important;
+}
+
+// The app's first screen holds only the game: the menu's footer row (build line, credits
+// and legal links) is not shown there; the same lines are in Settings > About
+html.ios-app #splash-version,
+html.ios-app #splash-partners {
+    display: none !important;
+}
+
+@keyframes sheet-in {
+    from { transform: translateX(100%); }
+    to { transform: none; }
+}
+
+@keyframes sheet-out {
+    from { transform: none; }
+    to { transform: translateX(100%); }
+}
+
+@keyframes sheet-fade-in {
+    from { opacity: 0; }
+    to { opacity: 1; }
+}
+
+@keyframes sheet-fade-out {
+    from { opacity: 1; }
+    to { opacity: 0; }
+}
+
+// ---- Both sheets: the frame ----
+
+html.touch-device {
+    #settings-menu,
+    #customize-menu {
+        position: fixed;
+        inset: 0;
+        z-index: 9000; // over the HUD, under the region list and the rotate prompt
+        width: 100%;
+        max-width: none;
+        height: 100%;
+        max-height: none;
+        margin: 0;
+        transform: none;
+        flex-direction: column;
+        border-radius: 0 !important;
+        box-shadow: none;
+        background: palette.$bg;
+        overflow: hidden;
+        animation: sheet-in $sheet-ms ease-out;
+
+        &.sheet-closing {
+            animation: sheet-out $sheet-ms ease-in forwards;
+            pointer-events: none;
+        }
+
+        // opened from the pause menu: still a solid sheet, the game is not readable behind it
+        &.in-game {
+            background: palette.$bg;
+        }
+
+        .dialog-header {
+            flex: none;
+            height: auto;
+            min-height: $header;
+            box-sizing: content-box;
+            padding: var(--inset-top) var(--inset-right) 4px var(--inset-left);
+            gap: 4px;
+
+            h3 {
+                margin: 0 0 0 4px;
+                font-size: 20px;
+            }
+
+            .dialog-close-btn {
+                display: flex;
+                align-items: center;
+                justify-content: center;
+                flex: none;
+                width: $tap;
+                height: $tap;
+                line-height: $tap;
+                font-size: 24px;
+                border-radius: 12px;
+
+                &:active {
+                    color: inherit;
+                    background: palette.$grey_bg;
+                }
+            }
+        }
+    }
+
+    @media (prefers-reduced-motion: reduce) {
+        #settings-menu,
+        #customize-menu {
+            animation: sheet-fade-in $sheet-ms ease-out;
+
+            &.sheet-closing {
+                animation: sheet-fade-out $sheet-ms ease-in forwards;
+            }
+        }
+    }
+}
+
+// ---- Settings ----
+
+html.touch-device #settings-menu {
+    .sheet-back {
+        display: none;
+        align-items: center;
+        justify-content: center;
+        flex: none;
+        width: $tap;
+        height: $tap;
+        padding: 0;
+        border: 0;
+        border-radius: 12px;
+        background: none;
+        color: inherit;
+        font-size: 22px;
+
+        &:active {
+            background: palette.$grey_bg;
+        }
+    }
+
+    .sheet-section-title {
+        display: none;
+        margin-left: 4px;
+        font-size: 20px;
+        font-weight: bold;
+    }
+
+    #settings-tabs-container {
+        flex: 1 1 auto;
+        min-height: 0;
+        display: flex;
+        gap: 12px;
+        padding: 0 var(--inset-right) var(--inset-bottom) var(--inset-left);
+    }
+
+    // the desktop's tab bar gives way to the list of sections
+    #settings-tab-bar {
+        display: none !important;
+    }
+
+    .sheet-nav {
+        display: flex;
+        flex-direction: column;
+        gap: 4px;
+        flex: none;
+        width: clamp(150px, 24vw, 220px);
+        min-height: 0;
+        overflow-y: auto;
+        overscroll-behavior: contain;
+        -webkit-overflow-scrolling: touch;
+    }
+
+    .sheet-tab {
+        display: flex;
+        align-items: center;
+        gap: 12px;
+        flex: none;
+        min-height: $row;
+        padding: 0 14px;
+        border: 0;
+        border-radius: 12px;
+        background: none;
+        color: inherit;
+        font-size: 17px;
+        font-weight: bold;
+        text-align: left;
+        transition: background-color 120ms;
+
+        i {
+            width: 22px;
+            font-size: 18px;
+            text-align: center;
+        }
+
+        &.active {
+            background: palette.$grey_bg;
+            box-shadow: inset 4px 0 0 palette.$orange;
+        }
+
+        &:active {
+            background: palette.$grey;
+        }
+    }
+
+    #settings-tabs {
+        display: flex;
+        flex-direction: column;
+        flex: 1 1 auto;
+        min-width: 0;
+        width: auto;
+        height: auto;
+        max-height: none;
+        padding: 0 16px;
+        border-radius: 14px;
+        background: palette.$transparent_bg;
+        overflow-y: auto;
+        overscroll-behavior: contain;
+        -webkit-overflow-scrolling: touch;
+
+        // the desktop's tabs no longer group anything: their rows are the section's rows
+        .tab-content {
+            display: contents !important;
+        }
+
+        // the reload notes of the desktop tabs; the rows say it themselves
+        .tab-content > i,
+        .tab-content > p:not([data-sheet]) {
+            display: none !important;
+        }
+    }
+
+    @each $section in sound, controls, graphics, game, about {
+        &[data-section="#{$section}"] #settings-tabs .tab-content > :not([data-sheet~="#{$section}"]) {
+            display: none !important;
+        }
+    }
+
+    // the picture quality leads the graphics section; options moved in from other tabs
+    // follow the section's own rows
+    #settings-tabs .modal-item:has(#render-quality-select) {
+        order: -1;
+    }
+
+    #settings-tabs .modal-item:has(#toggle-autopickup),
+    #settings-tabs .modal-item:has(#toggle-autopickup-dual-guns),
+    #settings-tabs .modal-item:has(#toggle-responsive-rotation) {
+        order: 1;
+    }
+
+    #settings-tabs .modal-item:has(#toggle-mobile-controls) {
+        order: 2;
+    }
+
+    #settings-tabs .sheet-reload-row {
+        order: 3;
+    }
+
+    // ---- Rows: the label on the left, the control on the right ----
+
+    #settings-tabs .modal-item {
+        flex: none;
+        // the desktop's gaps between rows go; the indent of the sub-options stays
+        margin-top: 0 !important;
+        margin-bottom: 0;
+        padding: 0;
+        line-height: normal;
+        border-bottom: 1px solid palette.$light_transparent_bg;
+    }
+
+    #settings-tabs .modal-item > label {
+        display: grid;
+        grid-template-columns: minmax(0, 1fr) auto auto;
+        grid-template-areas:
+            "title value control"
+            "hint  value control";
+        align-content: center;
+        align-items: center;
+        column-gap: 12px;
+        min-height: 56px;
+        padding: 6px 0;
+        box-sizing: border-box;
+        cursor: pointer;
+    }
+
+    // a row without a line of its own: the title alone, beside the control
+    #settings-tabs .modal-item > label:not(:has(.sheet-hint)) {
+        grid-template-areas: "title value control";
+    }
+
+    #settings-tabs .setting-title {
+        grid-area: title;
+        margin: 0;
+        font-size: 16px;
+        line-height: 1.25;
+
+        // the reload marker: the row's own line says it
+        i {
+            display: none;
+        }
+    }
+
+    #settings-tabs .sheet-hint {
+        grid-area: hint;
+        display: block;
+        margin-top: 2px;
+        font-size: 13px;
+        font-weight: normal;
+        line-height: 1.25;
+        opacity: 0.75;
+    }
+
+    // the side-swap line that follows that switch
+    #settings-tabs .sheet-hint-row {
+        flex: none;
+        margin: -8px 0 0;
+        padding: 0 0 10px;
+        font-size: 13px !important;
+        line-height: 1.25;
+        opacity: 0.75;
+        border-bottom: 1px solid palette.$light_transparent_bg;
+
+        i {
+            font-style: normal;
+        }
+    }
+
+    #settings-tabs .modal-item:has(+ .sheet-hint-row) {
+        border-bottom: 0;
+    }
+
+    #settings-tabs .range-input-value {
+        grid-area: value;
+        float: none;
+        min-width: 3.4em;
+        font-size: 15px;
+        font-weight: bold;
+        text-align: right;
+        font-variant-numeric: tabular-nums;
+    }
+
+    #settings-tabs input,
+    #settings-tabs select {
+        grid-area: control;
+        float: none;
+        margin: 0;
+    }
+
+    // Sliders: a 28px thumb on a track wide enough to place it exactly
+    #settings-tabs input[type="range"] {
+        display: block;
+        width: clamp(130px, 24vw, 220px);
+        height: $tap;
+        margin: 0;
+        border: 0;
+        touch-action: pan-y;
+
+        &::-webkit-slider-runnable-track {
+            height: 8px;
+            border-radius: 4px;
+        }
+
+        &::-webkit-slider-thumb {
+            width: 28px;
+            height: 28px;
+            margin-top: -10px;
+            border: 3px solid palette.$light;
+            box-sizing: border-box;
+            box-shadow: 0 1px 4px rgba(0, 0, 0, 0.5);
+            transition: transform 100ms;
+        }
+
+        &::-moz-range-thumb {
+            width: 28px;
+            height: 28px;
+            border: 3px solid palette.$light;
+            box-sizing: border-box;
+        }
+
+        &:active::-webkit-slider-thumb {
+            transform: scale(1.2);
+        }
+    }
+
+    // Switches: 52 x 32, drawn over the same checkbox
+    #settings-tabs input[type="checkbox"]:not(.regular-checkbox) {
+        position: relative;
+        bottom: 0;
+        display: block;
+        width: 52px;
+        height: 32px;
+        margin: 0;
+        border: 0;
+        flex: none;
+
+        &::after {
+            display: block;
+            width: 52px;
+            height: 32px;
+            border-radius: 16px;
+            background: palette.$grey;
+            box-shadow: inset 0 0 0 2px rgba(0, 0, 0, 0.25);
+        }
+
+        &::before {
+            z-index: 1;
+            left: 3px;
+            top: 3px;
+            width: 26px;
+            height: 26px;
+            padding: 0;
+            box-sizing: border-box;
+            background: palette.$light;
+            transition: left 150ms, width 100ms;
+        }
+
+        &:checked::before {
+            left: 23px;
+        }
+
+        &:checked::after {
+            background: palette.$orange;
+        }
+
+        &:focus {
+            border: 0;
+        }
+
+        // pressed: the knob widens toward the side it will go
+        &:active::before {
+            width: 32px;
+        }
+
+        &:checked:active::before {
+            left: 17px;
+        }
+    }
+
+    #settings-tabs label:active input[type="checkbox"]::before {
+        width: 32px;
+    }
+
+    #settings-tabs label:active input[type="checkbox"]:checked::before {
+        left: 17px;
+    }
+
+    #settings-tabs select {
+        min-width: 150px;
+        max-width: 46vw;
+        height: $tap;
+        padding: 0 12px;
+        border-radius: 10px;
+        font-size: 16px; // 16px or more: WebKit does not zoom into it
+        color: inherit;
+
+        &:active {
+            background-color: palette.$grey_bg;
+        }
+    }
+
+    #settings-tabs input[type="color"] {
+        position: static;
+        width: 56px;
+        height: 36px;
+        margin: 0 !important;
+        padding: 0;
+
+        &:active {
+            transform: scale(0.94);
+        }
+    }
+
+    #settings-tabs .sheet-reload-row {
+        border-bottom: 0;
+        padding-top: 12px;
+
+        .btn {
+            min-height: $row;
+            margin: 0 !important;
+            width: 100%;
+
+            &:active {
+                transform: scale(0.98);
+            }
+        }
+    }
+
+    // ---- About ----
+
+    #settings-tabs .sheet-build {
+        display: flex;
+        align-items: center;
+        justify-content: space-between;
+        gap: 12px;
+        min-height: 56px;
+
+        #settings-sheet-build {
+            font-size: 14px;
+            opacity: 0.8;
+            text-align: right;
+            overflow-wrap: anywhere;
+        }
+    }
+
+    #settings-tabs .sheet-link {
+        display: flex;
+        align-items: center;
+        justify-content: space-between;
+        flex: none;
+        min-height: 56px;
+        padding: 0;
+        color: inherit;
+        font-size: 16px;
+        font-weight: bold;
+        text-decoration: none;
+        border-bottom: 1px solid palette.$light_transparent_bg;
+
+        i {
+            opacity: 0.6;
+        }
+
+        &:active {
+            background: palette.$grey_bg;
+        }
+    }
+
+    // ---- Sideways: list and section side by side ----
+
+    @media (orientation: landscape) {
+        .sheet-back,
+        .sheet-section-title {
+            display: none !important;
+        }
+    }
+
+    // ---- Upright: the list, then a section over it ----
+
+    @media (orientation: portrait) {
+        #settings-tabs-container {
+            flex-direction: column;
+        }
+
+        .sheet-nav {
+            flex: 1 1 auto;
+            width: auto;
+        }
+
+        #settings-tabs {
+            display: none;
+        }
+
+        &.sheet-reading {
+            .sheet-nav {
+                display: none;
+            }
+
+            #settings-tabs {
+                display: flex;
+            }
+
+            .sheet-back,
+            .sheet-section-title {
+                display: inline-flex;
+            }
+
+            .dialog-header h3 {
+                display: none;
+            }
+        }
+
+        #settings-tabs input[type="range"] {
+            width: clamp(120px, 36vw, 220px);
+        }
+    }
+}
+
+// ---- Loadout ----
+
+html.touch-device #customize-menu {
+    // the side column: the character, or the emote slots
+    --sheet-side: clamp(248px, 30vw, 300px);
+
+    #customize-tabs-container {
+        flex: 1 1 auto;
+        min-height: 0;
+        display: grid;
+        grid-template-columns: var(--sheet-side) minmax(0, 1fr);
+        grid-template-rows: auto minmax(0, 1fr);
+        grid-template-areas:
+            "preview bar"
+            "preview tabs";
+        column-gap: 12px;
+        padding: 0 var(--inset-right) var(--inset-bottom) var(--inset-left);
+    }
+
+    #loadout-sheet-preview {
+        grid-area: preview;
+        display: flex;
+        flex-direction: column;
+        align-items: center;
+        justify-content: center;
+        gap: 10px;
+        min-height: 0;
+        border-radius: 14px;
+        background: palette.$grass_bg;
+        overflow: hidden;
+    }
+
+    #loadout-sheet-skin {
+        display: flex;
+        align-items: center;
+        justify-content: center;
+        width: 160px;
+        height: 150px;
+
+        .skin {
+            flex: none;
+            transform: scale(1.5);
+        }
+    }
+
+    #loadout-sheet-skin-name {
+        max-width: 90%;
+        font-size: 18px;
+        font-weight: bold;
+        text-align: center;
+    }
+
+    @media (min-height: 380px) {
+        #loadout-sheet-skin {
+            width: 200px;
+            height: 200px;
+
+            .skin {
+                transform: scale(2);
+            }
+        }
+    }
+
+    // the row of section buttons
+    #customize-tab-bar {
+        grid-area: bar;
+        display: flex !important;
+        flex-direction: row;
+        gap: 8px;
+        width: auto;
+        padding-bottom: 8px;
+        overflow-x: auto;
+        overscroll-behavior: contain;
+    }
+
+    #customize-tab-bar .tab {
+        display: flex;
+        align-items: center;
+        gap: 8px;
+        flex: none;
+        width: auto;
+        min-height: $tap;
+        padding: 0 16px;
+        border: 0;
+        border-radius: 12px;
+        background: palette.$grey_bg;
+        font-size: 16px;
+        font-weight: bold;
+
+        i,
+        img {
+            position: static;
+            width: 20px;
+            margin: 0;
+        }
+
+        &.active {
+            background: palette.$orange_bg;
+            box-shadow: inset 0 -3px 0 palette.$orange;
+        }
+
+        &:active {
+            transform: scale(0.96);
+        }
+    }
+
+    // a pointer's crosshair and the developer's options mean nothing here
+    #tab-crosshairs,
+    #tab-special {
+        display: none !important;
+    }
+
+    #customize-tabs {
+        grid-area: tabs;
+        width: auto;
+        height: auto;
+        max-height: none;
+        min-height: 0;
+        border-radius: 14px;
+        background: palette.$transparent_bg;
+        overflow-y: auto;
+        overscroll-behavior: contain;
+        -webkit-overflow-scrolling: touch;
+
+        .tab-content {
+            padding: 10px;
+            box-sizing: border-box;
+        }
+    }
+
+    // ---- Tiles ----
+
+    #skins-list,
+    #emotes-list,
+    #badges-list {
+        display: grid;
+        grid-template-columns: repeat(auto-fill, $tile);
+        gap: 8px;
+        justify-content: start;
+        align-content: start;
+        height: auto;
+        overflow: visible;
+    }
+
+    .skins-list-item-container,
+    .emotes-list-item-container,
+    .badges-list-item-container,
+    .emote-display {
+        position: relative;
+        box-sizing: border-box;
+        width: $tile;
+        height: $tile;
+        margin: 0;
+        padding: 0;
+        border: 3px solid transparent;
+        border-radius: 12px;
+        background-color: palette.$grey_bg;
+        overflow: hidden;
+        transition: transform 100ms;
+
+        &.selected {
+            border-color: palette.$yellow;
+            background-color: palette.$orange_bg;
+            box-shadow: 0 0 0 2px palette.$bg, 0 0 0 4px palette.$yellow;
+        }
+
+        &:active {
+            transform: scale(0.94);
+        }
+    }
+
+    // a tick in the corner of the chosen tile
+    .skins-list-item-container.selected::after,
+    .emotes-list-item-container.selected::after,
+    .badges-list-item-container.selected::after {
+        content: "\2713";
+        position: absolute;
+        right: 2px;
+        bottom: 2px;
+        width: 18px;
+        height: 18px;
+        border-radius: 50%;
+        background: palette.$yellow;
+        color: palette.$bg;
+        font-size: 12px;
+        font-weight: bold;
+        line-height: 18px;
+        text-align: center;
+    }
+
+    .skins-list-item-container {
+        gap: 0;
+
+        .skin {
+            position: absolute;
+            left: 50%;
+            top: 50%;
+            transform: translate(-50%, -50%) scale(0.6);
+        }
+
+        .skin-name {
+            display: none;
+        }
+    }
+
+    #emotes-list {
+        .emote-list-header {
+            grid-column: 1 / -1;
+            margin-top: 4px;
+            font-size: 15px;
+        }
+
+        .emotes-list-item-container {
+            display: flex;
+            align-items: center;
+            justify-content: center;
+        }
+
+        .emotes-list-item {
+            width: 50px;
+            height: 50px;
+            background-size: contain;
+            background-repeat: no-repeat;
+            background-position: center;
+        }
+
+        .emote-name {
+            display: none;
+        }
+    }
+
+    #badges-list {
+        .badges-list-item-container {
+            justify-content: center;
+            gap: 2px;
+            padding: 2px;
+        }
+
+        .badges-list-item {
+            width: 40px;
+            height: 40px;
+            font-size: 28px;
+
+            div {
+                width: 40px;
+                height: 40px;
+            }
+        }
+
+        .badge-name {
+            max-width: 100%;
+            font-size: 10px;
+            line-height: 1.1;
+            white-space: nowrap;
+            overflow: hidden;
+            text-overflow: ellipsis;
+        }
+    }
+
+    // ---- Emote slots: tiles too; tap a slot, then an emote ----
+
+    #tab-emotes-content {
+        display: block;
+    }
+
+    // sideways the slots take the character's place beside the list
+    &[data-section="emotes"] #loadout-sheet-preview {
+        visibility: hidden;
+    }
+
+    #emote-wheel-container {
+        position: absolute;
+        top: calc(var(--inset-top) + #{$header} + 4px);
+        bottom: var(--inset-bottom);
+        left: var(--inset-left);
+        width: var(--sheet-side);
+        min-width: 0;
+        margin: 0;
+        padding: 10px;
+        box-sizing: border-box;
+        display: grid;
+        grid-template-columns: repeat(3, $tile);
+        grid-auto-rows: auto;
+        gap: 8px;
+        justify-content: center;
+        align-content: center;
+        border-radius: 14px;
+        background: palette.$grass_bg;
+        overflow-y: auto;
+    }
+
+    #emote-customize-wheel,
+    #emote-wheel-bottom {
+        display: contents;
+    }
+
+    #loadout-sheet-slots-hint {
+        grid-column: 1 / -1;
+        margin: 0;
+        font-size: 13px;
+        line-height: 1.25;
+        text-align: center;
+        opacity: 0.85;
+    }
+
+    .emote-display {
+        background-size: 48px 48px;
+
+        // the slot's sign (win, death) and its clear control
+        .fa-crown,
+        img {
+            position: absolute;
+            left: 4px;
+            top: 4px;
+            width: 16px;
+            height: 16px;
+            font-size: 14px;
+        }
+
+        .fa-trash {
+            position: absolute;
+            top: 0;
+            right: 0;
+            display: flex;
+            align-items: center;
+            justify-content: center;
+            width: 26px;
+            height: 26px;
+            margin: 0;
+            font-size: 13px;
+            border-radius: 0 0 0 9px;
+            background: rgba(0, 0, 0, 0.35);
+
+            &:hover {
+                transform: none;
+            }
+        }
+    }
+
+    // ---- Upright: the character on top, then the buttons, then the tiles ----
+
+    @media (orientation: portrait) {
+        #customize-tabs-container {
+            grid-template-columns: minmax(0, 1fr);
+            grid-template-rows: auto auto minmax(0, 1fr);
+            grid-template-areas:
+                "preview"
+                "bar"
+                "tabs";
+            row-gap: 8px;
+        }
+
+        #loadout-sheet-preview {
+            flex-direction: row;
+            height: 132px;
+        }
+
+        #loadout-sheet-skin {
+            width: 130px;
+            height: 120px;
+
+            .skin {
+                transform: scale(1.15);
+            }
+        }
+
+        &[data-section="emotes"] #loadout-sheet-preview {
+            display: none;
+        }
+
+        #emote-wheel-container {
+            position: static;
+            width: auto;
+            margin-bottom: 12px;
+            padding: 0 0 12px;
+            grid-template-columns: repeat(auto-fill, $tile);
+            justify-content: start;
+            border-radius: 0;
+            background: none;
+            border-bottom: 1px solid palette.$light_transparent_bg;
+            overflow: visible;
+        }
+    }
+}

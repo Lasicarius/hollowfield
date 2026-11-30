@@ -1323,12 +1323,23 @@
     <div class="modal dialog" id="settings-menu" style="display: none">
       <!-- Header -->
       <div class="dialog-header">
+        <!-- Touch devices: back to the list of sections when the screen is upright -->
+        <button type="button" class="sheet-back sheet-only" id="settings-sheet-back" aria-label="Back"><i class="fa-solid fa-chevron-left"></i></button>
         <h3 translation="settings"></h3>
+        <span class="sheet-section-title sheet-only" id="settings-sheet-title"></span>
         <span class="dialog-close-btn fa-solid fa-xmark" id="close-settings"></span>
       </div>
 
       <!-- Content -->
       <div id="settings-tabs-container">
+        <!-- Touch devices: the settings in sections made for a phone (the rows carry data-sheet) -->
+        <nav class="sheet-nav sheet-only" id="settings-sheet-nav">
+          <button type="button" class="sheet-tab" data-section="sound"><i class="fa-solid fa-volume-high"></i><span translation="sheet_sound"></span></button>
+          <button type="button" class="sheet-tab" data-section="controls"><i class="fa-solid fa-gamepad"></i><span translation="sheet_controls"></span></button>
+          <button type="button" class="sheet-tab" data-section="graphics"><i class="fa-solid fa-display"></i><span translation="sheet_graphics"></span></button>
+          <button type="button" class="sheet-tab" data-section="game"><i class="fa-solid fa-sliders"></i><span translation="sheet_game"></span></button>
+          <button type="button" class="sheet-tab" data-section="about"><i class="fa-solid fa-circle-info"></i><span translation="settings_about"></span></button>
+        </nav>
         <!-- Tab buttons -->
         <div class="tab-bar" id="settings-tab-bar">
           <button class="tab active" id="tab-volume"><i class="fa-solid fa-volume-high"></i><span translation="settings_volume"></span></button>
@@ -1344,37 +1355,38 @@
         <div id="settings-tabs" class="persistent-scrollbar">
           <!-- Volume tab -->
           <div class="tab-content active" id="tab-volume-content">
-            <div class="modal-item">
+            <div class="modal-item" data-sheet="sound">
               <label>
                 <span class="setting-title" translation="settings_master_volume"></span>
                 <span class="range-input-value"></span>
                 <input type="range" max="1" min="0" id="slider-master-volume" step="0.1" value="1">
               </label>
             </div>
-            <div class="modal-item">
+            <div class="modal-item" data-sheet="sound">
               <label>
                 <span class="setting-title" translation="settings_sfx_volume"></span>
                 <span class="range-input-value"></span>
                 <input type="range" max="1" min="0" id="slider-sfx-volume" step="0.1" value="1">
               </label>
             </div>
-            <div class="modal-item">
+            <div class="modal-item" data-sheet="sound">
               <label>
                 <span class="setting-title" translation="settings_ambience_volume"></span>
                 <span class="range-input-value"></span>
                 <input type="range" max="1" min="0" id="slider-ambience-volume" step="0.1" value="1">
               </label>
             </div>
-            <div class="modal-item">
+            <div class="modal-item" data-sheet="sound">
               <label>
                 <span class="setting-title" translation="settings_music_volume"></span>
                 <span class="range-input-value"></span>
                 <input type="range" max="1" min="0" id="slider-music-volume" step="0.1" value="1">
               </label>
             </div>
-            <div class="modal-item checkbox-setting">
+            <div class="modal-item checkbox-setting" data-sheet="sound">
               <label>
                 <span class="setting-title"><span translation="settings_old_menu_music"></span><i>*</i></span>
+                <span class="sheet-hint" translation="sheet_hint_reload"></span>
                 <input type="checkbox" id="toggle-old-music">
               </label>
             </div>
@@ -1420,7 +1432,7 @@
                 <input type="checkbox" id="toggle-alt-texture-loading">
               </label>
             </div>
-            <div class="modal-item checkbox-setting">
+            <div class="modal-item checkbox-setting" data-sheet="graphics">
               <label>
                 <span class="setting-title" translation="settings_ambient_particles"></span>
                 <input type="checkbox" id="toggle-ambient-particles">
@@ -1432,19 +1444,20 @@
                 <input type="checkbox" id="toggle-antialias">
               </label>
             </div>
-            <div class="modal-item checkbox-setting">
+            <div class="modal-item checkbox-setting" data-sheet="graphics">
               <label>
                 <span class="setting-title" translation="settings_movement_smoothing">Movement smoothing</span>
                 <input type="checkbox" id="toggle-movement-smoothing">
               </label>
             </div>
-            <div class="modal-item checkbox-setting">
+            <div class="modal-item checkbox-setting" data-sheet="controls">
               <label>
                 <span class="setting-title" translation="settings_responsive_rotation">Responsive rotation</span>
+                <span class="sheet-hint" translation="sheet_hint_rotation"></span>
                 <input type="checkbox" id="toggle-responsive-rotation">
               </label>
             </div>
-            <div class="modal-item checkbox-setting">
+            <div class="modal-item checkbox-setting" data-sheet="graphics">
               <label>
                 <span class="setting-title" translation="settings_camera_shake"></span>
                 <input type="checkbox" id="toggle-camera-shake">
@@ -1466,31 +1479,31 @@
 
           <!-- Cooler graphics tab -->
           <div class="tab-content" id="tab-cooler-graphics-content" style="display: none">
-            <div class="modal-item checkbox-setting">
+            <div class="modal-item checkbox-setting" data-sheet="graphics">
               <label>
                 <span class="setting-title" translation="settings_cooler_graphics"></span>
                 <input type="checkbox" id="toggle-cooler-graphics">
               </label>
             </div>
-            <div class="modal-item checkbox-setting" style="margin-left: 20px;">
+            <div class="modal-item checkbox-setting" style="margin-left: 20px;" data-sheet="graphics">
               <label>
                 <span class="setting-title" translation="settings_explosion_shockwaves"></span>
                 <input type="checkbox" id="toggle-cooler-explosions">
               </label>
             </div>
-            <div class="modal-item checkbox-setting" style="margin-left: 20px;">
+            <div class="modal-item checkbox-setting" style="margin-left: 20px;" data-sheet="graphics">
               <label>
                 <span class="setting-title" translation="settings_bullet_trail_bloom"></span>
                 <input type="checkbox" id="toggle-cooler-bullet-trails">
               </label>
             </div>
-            <div class="modal-item checkbox-setting" style="margin-left: 20px;">
+            <div class="modal-item checkbox-setting" style="margin-left: 20px;" data-sheet="graphics">
               <label>
                 <span class="setting-title" translation="settings_blood_splatter"></span>
                 <input type="checkbox" id="toggle-cooler-blood">
               </label>
             </div>
-            <div class="modal-item checkbox-setting" style="margin-left: 20px;">
+            <div class="modal-item checkbox-setting" style="margin-left: 20px;" data-sheet="graphics">
               <label>
                 <span class="setting-title" translation="settings_cooler_weapon_gas"></span>
                 <input type="checkbox" id="toggle-cooler-weapon-gas">
@@ -1500,6 +1513,13 @@
 
           <!-- Interface tab -->
           <div class="tab-content" id="tab-interface-content" style="display: none">
+            <!-- Touch devices: the language (on a desktop it is chosen from the menu's globe) -->
+            <div class="modal-item select-setting sheet-only" data-sheet="game">
+              <label>
+                <span class="setting-title" translation="sheet_language"></span>
+                <select id="sheet-language-select"></select>
+              </label>
+            </div>
             <div class="modal-item" id="ui-scale-container">
               <label>
                 <span class="setting-title" translation="settings_interface_scale">Interface scale</span>
@@ -1507,21 +1527,21 @@
                 <input type="range" max="2" min="0.1" id="slider-ui-scale" step="0.05">
               </label>
             </div>
-            <div class="modal-item">
+            <div class="modal-item" data-sheet="game">
               <label>
                 <span class="setting-title" translation="settings_minimap_opacity">Minimap opacity</span>
                 <span class="range-input-value"></span>
                 <input type="range" max="1" min="0.1" id="slider-minimap-transparency" step="0.1">
               </label>
             </div>
-            <div class="modal-item">
+            <div class="modal-item" data-sheet="game">
               <label>
                 <span class="setting-title" translation="settings_fs_map_opacity">Fullscreen map opacity</span>
                 <span class="range-input-value"></span>
                 <input type="range" max="1" min="0.1" id="slider-big-map-transparency" step="0.1">
               </label>
             </div>
-            <div class="modal-item checkbox-setting">
+            <div class="modal-item checkbox-setting" data-sheet="game">
               <label>
                 <span class="setting-title" translation="settings_hide_minimap">Hide minimap</span>
                 <input type="checkbox" id="toggle-hide-minimap">
@@ -1533,7 +1553,7 @@
                 <input type="checkbox" id="toggle-blur-splash">
               </label>
             </div>
-            <div class="modal-item checkbox-setting">
+            <div class="modal-item checkbox-setting" data-sheet="game">
               <label>
                 <span class="setting-title" translation="settings_hide_rules">Hide rules button</span>
                 <input type="checkbox" id="toggle-hide-rules">
@@ -1545,13 +1565,13 @@
                 <input type="checkbox" id="toggle-leave-warning">
               </label>
             </div>
-            <div class="modal-item checkbox-setting">
+            <div class="modal-item checkbox-setting" data-sheet="game">
               <label>
                 <span class="setting-title" translation="settings_show_fps">Show FPS</span>
                 <input type="checkbox" id="toggle-fps">
               </label>
             </div>
-            <div class="modal-item checkbox-setting">
+            <div class="modal-item checkbox-setting" data-sheet="game">
               <label>
                 <span class="setting-title" translation="settings_show_ping">Show ping</span>
                 <input type="checkbox" id="toggle-ping">
@@ -1569,37 +1589,37 @@
                 <input type="checkbox" id="toggle-pos">
               </label>
             </div>
-            <div class="modal-item checkbox-setting">
+            <div class="modal-item checkbox-setting" data-sheet="game">
               <label>
                 <span class="setting-title" translation="settings_anon_names">Anonymous player names</span>
                 <input type="checkbox" id="toggle-anonymous-player">
               </label>
             </div>
-            <div class="modal-item checkbox-setting">
+            <div class="modal-item checkbox-setting" data-sheet="game">
               <label>
                 <span class="setting-title" translation="settings_hide_emotes">Hide emotes</span>
                 <input type="checkbox" id="toggle-hide-emote">
               </label>
             </div>
-            <div class="modal-item checkbox-setting" id="toggle-text-kill-feed-option">
+            <div class="modal-item checkbox-setting" id="toggle-text-kill-feed-option" data-sheet="game">
               <label>
                 <span class="setting-title" translation="settings_text_killfeed">Text-based killfeed</span>
                 <input type="checkbox" id="toggle-text-kill-feed">
               </label>
             </div>
-            <div class="modal-item checkbox-setting">
+            <div class="modal-item checkbox-setting" data-sheet="game">
               <label>
                 <span class="setting-title" translation="settings_colored_weapon_slots">Colored weapon slots</span>
                 <input type="checkbox" id="toggle-colored-slots">
               </label>
             </div>
-            <div class="modal-item checkbox-setting">
+            <div class="modal-item checkbox-setting" data-sheet="game">
               <label>
                 <span class="setting-title" translation="settings_weapon_compare">Pickup weapon comparison</span>
                 <input type="checkbox" id="toggle-weapon-comparison">
               </label>
             </div>
-            <div class="modal-item checkbox-setting">
+            <div class="modal-item checkbox-setting" data-sheet="game">
               <label>
                 <span class="setting-title" translation="settings_weapon_compare_condensed">Condensed pickup stats</span>
                 <input type="checkbox" id="toggle-weapon-comparison-condensed">
@@ -1617,15 +1637,17 @@
                 <input type="checkbox" id="toggle-draw-hud">
               </label>
             </div>
-            <div class="modal-item checkbox-setting">
+            <div class="modal-item checkbox-setting" data-sheet="controls">
               <label>
                 <span class="setting-title" translation="settings_autopickup">Enable Autopickup</span>
+                <span class="sheet-hint" translation="sheet_hint_autopickup"></span>
                 <input type="checkbox" id="toggle-autopickup">
               </label>
             </div>
-            <div class="modal-item checkbox-setting">
+            <div class="modal-item checkbox-setting" data-sheet="controls">
               <label>
                 <span class="setting-title" translation="settings_autopickup_dual_guns">Autopickup Dual Guns</span>
+                <span class="sheet-hint" translation="sheet_hint_dual_guns"></span>
                 <input type="checkbox" id="toggle-autopickup-dual-guns">
               </label>
             </div>
@@ -1655,70 +1677,79 @@
 
           <!-- Mobile tab -->
           <div class="tab-content" id="tab-mobile-content" style="display: none">
-            <div class="modal-item">
+            <div class="modal-item" data-sheet="controls">
               <label>
                 <span class="setting-title" translation="settings_joystick_size"></span>
+                <span class="sheet-hint" translation="sheet_hint_stick_size"></span>
                 <span class="range-input-value"></span>
                 <input type="range" max="180" min="90" id="slider-joystick-size" step="10">
               </label>
             </div>
-            <div class="modal-item">
+            <div class="modal-item" data-sheet="controls">
               <label>
                 <span class="setting-title" translation="settings_joystick_opacity"></span>
+                <span class="sheet-hint" translation="sheet_hint_stick_opacity"></span>
                 <span class="range-input-value"></span>
                 <input type="range" max="1" min="0.1" id="slider-joystick-transparency" step="0.1">
               </label>
             </div>
-            <div class="modal-item">
+            <div class="modal-item" data-sheet="controls">
               <label>
                 <span class="setting-title" translation="settings_fire_distance"></span>
+                <span class="sheet-hint" translation="sheet_hint_fire_ring"></span>
                 <span class="range-input-value"></span>
                 <input type="range" max="0.8" min="0.35" id="slider-fire-distance" step="0.05">
               </label>
             </div>
-            <div class="modal-item">
+            <div class="modal-item" data-sheet="controls">
               <label>
                 <span class="setting-title" translation="settings_hud_size"></span>
+                <span class="sheet-hint" translation="sheet_hint_hud_size"></span>
                 <span class="range-input-value"></span>
                 <input type="range" max="1.2" min="0.8" id="slider-hud-size" step="0.05">
               </label>
             </div>
-            <div class="modal-item checkbox-setting">
+            <div class="modal-item checkbox-setting" data-sheet="controls">
               <label>
                 <span class="setting-title" translation="settings_lock_joysticks"></span>
+                <span class="sheet-hint" translation="sheet_hint_lock"></span>
                 <input type="checkbox" id="toggle-mobile-joystick-lock">
               </label>
             </div>
-            <div class="modal-item checkbox-setting">
+            <div class="modal-item checkbox-setting" data-sheet="controls">
               <label>
                 <span class="setting-title" translation="settings_swap_sides"></span>
                 <input type="checkbox" id="toggle-mobile-joysticks">
               </label>
             </div>
-            <p style="font-size: 15px"><i id="mb-joystick-info"></i></p>
-            <div class="modal-item">
+            <p style="font-size: 15px" class="sheet-hint-row" data-sheet="controls"><i id="mb-joystick-info"></i></p>
+            <div class="modal-item" data-sheet="controls">
               <label>
                 <span class="setting-title" translation="settings_left_joystick_color"></span>
+                <span class="sheet-hint" translation="sheet_hint_left_color"></span>
                 <input type="color" style="margin-right: 135px" id="left-joystick-color-picker">
               </label>
             </div>
-            <div style="margin-top: 25px" class="modal-item">
+            <div style="margin-top: 25px" class="modal-item" data-sheet="controls">
               <label>
                 <span class="setting-title" translation="settings_right_joystick_color"></span>
+                <span class="sheet-hint" translation="sheet_hint_right_color"></span>
                 <input type="color" style="margin-right: 135px" id="right-joystick-color-picker">
               </label>
             </div>
-            <div class="modal-item checkbox-setting" style="margin-top: 25px">
+            <div class="modal-item checkbox-setting" style="margin-top: 25px" data-sheet="controls">
               <label>
                 <span class="setting-title" translation="settings_haptics"></span>
+                <span class="sheet-hint" translation="sheet_hint_haptics"></span>
                 <input type="checkbox" id="toggle-haptics">
               </label>
             </div>
             <!-- Motion settings: hidden where the browser gives motion events only after a permission prompt (iOS) -->
-            <div id="mobile-motion-settings">
+            <div id="mobile-motion-settings" data-sheet="controls">
               <div class="modal-item checkbox-setting">
                 <label>
                   <span class="setting-title" translation="settings_gyro_angle"></span>
+                  <span class="sheet-hint" translation="sheet_hint_gyro"></span>
                   <span class="range-input-value"></span>
                   <input type="range" max="45" min="0" id="slider-gyro-angle" step="1">
                 </label>
@@ -1726,12 +1757,14 @@
               <div class="modal-item checkbox-setting">
                 <label>
                     <span class="setting-title" translation="settings_shake_to_reload"></span>
+                    <span class="sheet-hint" translation="sheet_hint_shake"></span>
                     <input type="checkbox" id="toggle-shake-to-reload">
                 </label>
               </div>
               <div class="modal-item">
                 <label>
                     <span class="setting-title" translation="settings_shake_count"></span>
+                    <span class="sheet-hint" translation="sheet_hint_shake_count"></span>
                     <span class="range-input-value"></span>
                     <input type="range" max="10" min="2" id="slider-shake-count" step="1">
                 </label>
@@ -1739,6 +1772,7 @@
               <div class="modal-item">
                 <label>
                     <span class="setting-title" translation="settings_shake_force"></span>
+                    <span class="sheet-hint" translation="sheet_hint_shake_force"></span>
                     <span class="range-input-value"></span>
                     <input type="range" max="30" min="1" id="slider-shake-force" step="1">
                 </label>
@@ -1746,6 +1780,7 @@
               <div class="modal-item">
                 <label>
                     <span class="setting-title" translation="settings_shake_delay"></span>
+                    <span class="sheet-hint" translation="sheet_hint_shake_delay"></span>
                     <span class="range-input-value"></span>
                     <input type="range" max="500" min="10" id="slider-shake-delay" step="10">
                 </label>
@@ -1753,25 +1788,28 @@
             </div>
             <!-- These need the page to be reloaded -->
             <i translation="settings_require_reload"></i>
-            <div class="modal-item checkbox-setting">
+            <div class="modal-item checkbox-setting" data-sheet="controls">
               <label>
                 <span class="setting-title"><span translation="settings_mobile_controls"></span><i>*</i></span>
+                <span class="sheet-hint" translation="sheet_hint_mobile_controls"></span>
                 <input type="checkbox" id="toggle-mobile-controls">
               </label>
             </div>
-            <div class="modal-item checkbox-setting">
+            <div class="modal-item checkbox-setting" data-sheet="graphics">
               <label>
                 <span class="setting-title"><span translation="settings_hires_textures"></span><i>*</i></span>
+                <span class="sheet-hint" translation="sheet_hint_reload"></span>
                 <input type="checkbox" id="toggle-high-res-mobile">
               </label>
             </div>
-            <div class="modal-item checkbox-setting">
+            <div class="modal-item checkbox-setting" data-sheet="graphics">
               <label>
                 <span class="setting-title"><span translation="settings_antialias"></span><i>*</i></span>
+                <span class="sheet-hint" translation="sheet_hint_reload"></span>
                 <input type="checkbox" id="toggle-antialias-mobile">
               </label>
             </div>
-            <div class="modal-item select-setting">
+            <div class="modal-item select-setting" data-sheet="graphics">
               <label>
                 <span class="setting-title" translation="settings_render_quality"></span>
                 <select id="render-quality-select">
@@ -1782,11 +1820,23 @@
                 </select>
               </label>
             </div>
-            <div class="modal-item">
+            <div class="modal-item sheet-reload-row" data-sheet="graphics">
               <button style="margin-bottom: 10px;" class="btn btn-lg btn-darken btn-secondary"
                 onclick="location.reload()"><i class="fa-solid fa-rotate-right"></i><span translation="settings_reload"></span></button>
             </div>
             <p style="color: red"><i translation="settings_performance_warning"></i></p>
+          </div>
+
+          <!-- Touch devices: about the game (build, credits, legal pages, source) -->
+          <div class="tab-content sheet-only" id="settings-sheet-about">
+            <div class="modal-item sheet-build" data-sheet="about">
+              <span class="setting-title" translation="sheet_build"></span>
+              <span id="settings-sheet-build"></span>
+            </div>
+            <a class="sheet-link" data-sheet="about" href="./credits/" target="_blank" rel="noopener noreferrer"><span translation="credits">Credits</span><i class="fa-solid fa-chevron-right"></i></a>
+            <a class="sheet-link" data-sheet="about" href="./privacy/" target="_blank" rel="noopener noreferrer"><span translation="privacy"></span><i class="fa-solid fa-chevron-right"></i></a>
+            <a class="sheet-link" data-sheet="about" href="./terms/" target="_blank" rel="noopener noreferrer"><span translation="terms">Terms</span><i class="fa-solid fa-chevron-right"></i></a>
+            <a class="sheet-link" data-sheet="about" href="%BRAND_REPO_URL%" target="_blank" rel="noopener noreferrer"><span translation="source_code">Source</span><i class="fa-solid fa-chevron-right"></i></a>
           </div>
         </div>
       </div>
@@ -1802,6 +1852,12 @@
 
       <!-- Content -->
       <div id="customize-tabs-container">
+        <!-- Touch devices: the character large, wearing the chosen skin -->
+        <div class="sheet-only" id="loadout-sheet-preview">
+          <div id="loadout-sheet-skin"></div>
+          <span id="loadout-sheet-skin-name"></span>
+        </div>
+
         <!-- Tab buttons -->
         <div class="tab-bar" id="customize-tab-bar">
           <button class="tab active" id="tab-skins"><i class="fa-solid fa-shirt"></i><span translation="loadout_skins"></span></button>
@@ -1821,6 +1877,7 @@
           <!-- Emotes tab -->
           <div class="tab-content" id="tab-emotes-content" style="display: none">
             <div id="emote-wheel-container">
+              <p class="sheet-only" id="loadout-sheet-slots-hint" translation="sheet_emote_slots"></p>
               <div id="emote-customize-wheel">
                 <div class="emote-top emote-display"></div>
                 <div class="emote-right emote-display"></div>

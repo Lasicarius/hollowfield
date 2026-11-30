@@ -1146,6 +1146,152 @@ export async function finalizeUI(): Promise<void> {
     MapManager.container.filters = filter ? [filter] : [];
 }
 
+// --- Settings and loadout as sheets on phones and tablets -------------------------------------
+//
+// On a touch device (the same test that puts `touch-device` on <html>) the settings and the
+// loadout dialogs open over the whole screen as sheets (scss/pages/client/sheets-touch.scss):
+// a list of sections and the chosen section. The inputs stay where they are in the page, with
+// their ids and listeners; a settings section shows the rows marked for it with `data-sheet`.
+// On a desktop none of this runs and both dialogs open and close as before.
+
+const touchSheets = isMobile.any;
+
+/** How long a sheet takes to slide in or out; the stylesheet's animations take as long. */
+const SHEET_MS = 250;
+
+const sheetClosing = new WeakMap<HTMLElement, number>();
+
+function showSheet(menu: JQuery): void {
+    const element = menu[0];
+    const pending = sheetClosing.get(element);
+    if (pending !== undefined) {
+        window.clearTimeout(pending);
+        sheetClosing.delete(element);
+    }
+    // the slide comes from the stylesheet each time the sheet goes from hidden to shown
+    menu.stop(true, true).removeClass("sheet-closing").css("opacity", "").show();
+}
+
+function hideSheet(menu: JQuery): void {
+    const element = menu[0];
+    if (!menu.is(":visible") || sheetClosing.has(element)) return;
+    menu.addClass("sheet-closing");
+    sheetClosing.set(element, window.setTimeout(() => {
+        sheetClosing.delete(element);
+        menu.hide().removeClass("sheet-closing");
+    }, SHEET_MS));
+}
+
+/** Opens a dialog: a sheet on a touch device, the old fade elsewhere. */
+function openDialog(menu: JQuery): void {
+    if (touchSheets) showSheet(menu);
+    else menu.fadeToggle(SHEET_MS);
+}
+
+/** Closes a dialog: a sheet slides away on a touch device, elsewhere it fades as before. */
+function closeDialog(menu: JQuery): void {
+    if (touchSheets) hideSheet(menu);
+    else menu.fadeOut(SHEET_MS);
+}
+
+/**
+ * Sections of the two sheets. Settings: a list of sections (Sound, Controls, Graphics,
+ * Game, About); sideways the list and the chosen section show side by side, upright the
+ * list comes first and a section opens over it with a back control. Loadout: the tab bar
+ * is the row of section buttons, and the character beside it wears the chosen skin.
+ */
+function setUpTouchSheets(settingsMenu: JQuery, customizeMenu: JQuery): void {
+    if (!touchSheets) return;
+
+    // WebKit shows :active (the pressed look) only on a page that listens for touches
+    document.addEventListener("touchstart", () => { /* lets :active apply */ }, { passive: true });
+
+    // Settings
+    const nav = document.getElementById("settings-sheet-nav");
+    const title = document.getElementById("settings-sheet-title");
+    const content = document.getElementById("settings-tabs");
+    const buttons = Array.from(nav?.querySelectorAll<HTMLButtonElement>(".sheet-tab") ?? []);
+    let section = "sound";
+
+    const chooseSection = (next: string, reading: boolean): void => {
+        section = next;
+        settingsMenu.attr("data-section", next).toggleClass("sheet-reading", reading);
+        for (const button of buttons) {
+            const chosen = button.dataset.section === next;
+            button.classList.toggle("active", chosen);
+            if (chosen) {
+                button.setAttribute("aria-current", "true");
+                if (title !== null) title.textContent = button.textContent;
+            } else {
+                button.removeAttribute("aria-current");
+            }
+        }
+        if (content !== null) content.scrollTop = 0;
+    };
+
+    for (const button of buttons) {
+        button.addEventListener("click", () => chooseSection(button.dataset.section ?? "sound", true));
+    }
+    $("#settings-sheet-back").on("click", () => chooseSection(section, false));
+
+    // Opening shows the list first when the screen is upright; sideways it shows both anyway
+    const onOpen = (): void => {
+        chooseSection(section, false);
+        $("#settings-sheet-build").text($("#splash-version-text").text());
+        if (nav !== null) nav.scrollTop = 0;
+    };
+    $("#btn-settings, #btn-settings-game").on("click", onOpen);
+    chooseSection(section, false);
+
+    // The language, as the menu's globe sets it (the page reloads in the new language)
+    const languageSelect = document.getElementById("sheet-language-select");
+    if (languageSelect instanceof HTMLSelectElement) {
+        for (const [language, { name }] of Object.entries(TRANSLATIONS.translations)) {
+            const option = document.createElement("option");
+            option.value = language;
+            option.textContent = name;
+            languageSelect.append(option);
+        }
+        languageSelect.value = GameConsole.getBuiltInCVar("cv_language");
+        languageSelect.addEventListener("change", () => {
+            GameConsole.setBuiltInCVar("cv_language", languageSelect.value);
+        });
+    }
+
+    // Loadout: the chosen section names itself on the sheet, for the stylesheet
+    const markLoadoutSection = (): void => {
+        const active = customizeMenu.find("#customize-tab-bar .tab.active").attr("id") ?? "tab-skins";
+        customizeMenu.attr("data-section", active.replace(/^tab-/, ""));
+        // the chosen tile in view
+        const list = document.getElementById("customize-tabs");
+        const chosen = customizeMenu.find(`#${active}-content .selected`).not(".emote-display")[0];
+        if (list !== null && chosen !== undefined) {
+            const box = list.getBoundingClientRect();
+            const tile = chosen.getBoundingClientRect();
+            if (tile.top < box.top || tile.bottom > box.bottom) list.scrollTop += tile.top - box.top - 12;
+        }
+        // the emote slots work as tap a slot, then an emote: start with the first slot chosen
+        if (active === "tab-emotes" && customizeMenu.find("#emote-wheel-container .emote-display.selected").length === 0) {
+            customizeMenu.find("#emote-wheel-container .emote-top").trigger("click");
+        }
+    };
+    customizeMenu.find("#customize-tab-bar .tab").on("click", markLoadoutSection);
+    $("#btn-customize").on("click", markLoadoutSection);
+    markLoadoutSection();
+
+    // The character beside the tiles wears the chosen skin
+    const preview = document.getElementById("loadout-sheet-skin");
+    const previewName = document.getElementById("loadout-sheet-skin-name");
+    const showChosenSkin = (): void => {
+        const tile = document.getElementById(`skin-${GameConsole.getBuiltInCVar("cv_loadout_skin")}`);
+        const skin = tile?.querySelector(".skin");
+        preview?.replaceChildren(...(skin ? [skin.cloneNode(true)] : []));
+        if (previewName !== null) previewName.textContent = tile?.querySelector(".skin-name")?.textContent ?? "";
+    };
+    GameConsole.variables.addChangeListener("cv_loadout_skin", showChosenSkin);
+    showChosenSkin();
+}
+
 // biome-ignore lint/suspicious/useAwait: there's a lot going on in this function
 export async function setUpUI(): Promise<void> {
     const ui = UIManager.ui;
@@ -2374,25 +2520,25 @@ export async function setUpUI(): Promise<void> {
     });
 
     $<HTMLButtonElement>("#btn-settings").on("click", () => {
-        $(".dialog").fadeOut(250);
-        settingsMenu.fadeToggle(250);
+        $(".dialog").not(touchSheets ? settingsMenu : []).fadeOut(250);
+        openDialog(settingsMenu);
         settingsMenu.removeClass("in-game");
     });
 
     $<HTMLButtonElement>("#btn-settings-game").on("click", () => {
         gameMenu.fadeOut(250);
-        settingsMenu.fadeToggle(250);
+        openDialog(settingsMenu);
         settingsMenu.addClass("in-game");
     });
 
-    $<HTMLButtonElement>("#close-settings").on("click", () => settingsMenu.fadeOut(250));
+    $<HTMLButtonElement>("#close-settings").on("click", () => closeDialog(settingsMenu));
 
     const customizeMenu = $<HTMLButtonElement>("#customize-menu");
     $<HTMLButtonElement>("#btn-customize").on("click", () => {
-        $(".dialog").hide();
-        customizeMenu.fadeToggle(250);
+        $(".dialog").not(touchSheets ? customizeMenu : []).hide();
+        openDialog(customizeMenu);
     });
-    $<HTMLButtonElement>("#close-customize").on("click", () => customizeMenu.fadeOut(250));
+    $<HTMLButtonElement>("#close-customize").on("click", () => closeDialog(customizeMenu));
 
     $<HTMLButtonElement>("#close-report").on("click", () => ui.reportingModal.fadeOut(250));
 
@@ -3719,6 +3865,9 @@ export async function setUpUI(): Promise<void> {
         $("#tab-mobile").show();
         $("#mobile-options").show();
     }
+
+    // Settings and loadout as sheets on touch devices
+    setUpTouchSheets(settingsMenu, customizeMenu);
     // Mobile event listeners
     if (InputManager.isMobile) {
 
