@@ -1,5 +1,5 @@
 import type { HtmlTagDescriptor, Plugin } from "vite";
-import { Brand, pageDescription, unfilledBrandSettings } from "../../../common/src/brand";
+import { Brand, pageDescription, releaseHost, unfilledBrandSettings } from "../../../common/src/brand";
 
 /**
  * Puts the game's identity from `common/src/brand.ts` into the HTML pages and the
@@ -14,6 +14,8 @@ import { Brand, pageDescription, unfilledBrandSettings } from "../../../common/s
  *   the deployment knows whether it is the released site, so it removes that
  *   tag when it starts, and only when the host of its public address is
  *   `Brand.domain`. The canonical link is written only when `Brand.domain` is set.
+ * - Writes `release-host.txt` (`RELEASE_HOST_FILE`) on every build, which the
+ *   deployment reads to know that host.
  * - Prints, on every build, the brand settings that are still empty.
  * - Generates `manifest.json` at build time and serves it in dev.
  *
@@ -23,6 +25,19 @@ import { Brand, pageDescription, unfilledBrandSettings } from "../../../common/s
 const PLUGIN_NAME = "vite-brand-plugin";
 
 const MANIFEST_FILE = "manifest.json";
+
+/**
+ * Written at the root of every build: `Brand.domain` as a bare lower-case host
+ * and a newline, or nothing at all while it is empty. The deployment deletes
+ * `ROBOTS_NOINDEX_TAG` only when the host of its public address equals it.
+ */
+export const RELEASE_HOST_FILE = "release-host.txt";
+
+/** The content of `RELEASE_HOST_FILE`. */
+export function releaseHostFile(): string {
+    const host = releaseHost();
+    return host === "" ? "" : `${host}\n`;
+}
 const ICON_DIR = "img/brand";
 
 /** Replaced with the public address (scheme and host, no trailing slash) when the deployment starts. */
@@ -52,7 +67,7 @@ const unescapeHtml = (text: string): string => text
     .replace(/&#39;/g, "'")
     .replace(/&amp;/g, "&");
 
-const domain = Brand.domain.trim().replace(/^https?:\/\//, "").replace(/\/+$/, "");
+const domain = releaseHost();
 const contact = Brand.contact.trim();
 
 /** Text placeholders; their values are HTML-escaped. */
@@ -231,6 +246,7 @@ export function brand(): Plugin {
 
         generateBundle() {
             this.emitFile({ type: "asset", fileName: MANIFEST_FILE, source: buildManifest() });
+            this.emitFile({ type: "asset", fileName: RELEASE_HOST_FILE, source: releaseHostFile() });
         }
     };
 }

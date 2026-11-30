@@ -99,6 +99,26 @@ export function unfilledBrandSettings(): string[] {
     return settings.filter(([, value]) => value.trim() === "").map(([name]) => name);
 }
 
+/**
+ * `domain` as a bare host name in lower case: no scheme, user, port, path,
+ * query or trailing dot, so "HTTPS://Play.Example.com.:443/" becomes
+ * "play.example.com". An empty string while `domain` is empty.
+ *
+ * Every build writes this to `release-host.txt` at the root of the client, and
+ * the deployment compares it with the host of its public address to decide
+ * whether its pages may be indexed.
+ */
+export function releaseHost(domain: string = Brand.domain): string {
+    return domain
+        .trim()
+        .replace(/^[a-z][a-z0-9+.-]*:\/\//i, "")
+        .replace(/[/?#].*$/s, "")
+        .replace(/^.*@/, "")
+        .replace(/:\d*$/, "")
+        .replace(/\.+$/, "")
+        .toLowerCase();
+}
+
 /** The description of the pages and the share preview: the positioning line, else `description`. */
 export function pageDescription(): string {
     return Brand.positioningLine.trim() || Brand.description;
