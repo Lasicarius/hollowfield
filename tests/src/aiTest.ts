@@ -56,6 +56,11 @@ const CHECKS: readonly CheckSpec[] = [
     { name: "match", what: "one idle real player plus bots and zombies play to a winner" },
     { name: "gunless", what: "a bot without a gun ignores a far armed enemy and loots and heals; it backs off a near one and answers a hit" },
     { name: "brawl", what: "unarmed bots start fist fights only when they are brawlers" },
+    {
+        name: "crowd",
+        what: "bots do not crowd one crate, and never swing their fists while someone else is in reach of them",
+        tuning: { bots: { brawlChance: 0 } }
+    },
     { name: "blocker", what: "a bot holding a loaded gun punches through a crate in its way without flipping weapons" },
     {
         name: "sight",
@@ -871,7 +876,8 @@ async function child(): Promise<void> {
                     + `zombies killed ${record.deaths.filter(d => d.player.isZombie).length}; bot shots ${shots}; human ${human.dead ? "died" : "survived"}`);
                 const lastBot = botDeaths.reduce((t, d) => Math.max(t, d.at), 0);
                 const humanWon = record.winner === human;
-                console.log(`    alive: ${pace.join(", ")}; last bot died ${lastBot > 0 ? clockText((lastBot - started) / 1000) : "-"} from the start; the real player ${humanWon ? "won" : "did not win"}`);
+                const fistKills = record.deaths.filter(d => !d.player.isZombie && d.weapon === "fists" && src(d) !== undefined && src(d)?.isZombie !== true && d.at - started <= 60000).length;
+                console.log(`    alive: ${pace.join(", ")}; killed by fists in the first 60 s ${fistKills}; last bot died ${lastBot > 0 ? clockText((lastBot - started) / 1000) : "-"} from the start; the real player ${humanWon ? "won" : "did not win"}`);
                 if (process.env.MATCH_DEATHS) {
                     // Every death of a participant, in order: when, who, by whom and with what
                     for (const d of record.deaths) {
@@ -1355,6 +1361,86 @@ async function child(): Promise<void> {
             break;
         }
 
+        // ============================================================== a crowd at one crate
+        case "crowd": {
+            const { spawnBot } = await import("../../server/src/ai/participants");
+            const fistDamage = (record: ReturnType<typeof listen>, among: Set<PlayerT>): number => record.damage
+                .filter(d => among.has(d.player) && among.has(d.source as PlayerT)).reduce((n, d) => n + d.amount, 0);
+
+            // Four unarmed bots around one crate
+            {
+                const game = newGame(121, "lootTest");
+                quiet(() => game.pluginManager.loadPlugin(AiPlugin));
+                const brain = brainOf(game);
+                const record = listen(game);
+                const C = Vec(150, 180);
+                const crate = game.map.generateObstacle("regular_crate", C, { rotation: 0, layer: Layer.Ground, scale: 1 });
+                if (crate === undefined) throw new Error("could not place the crate");
+                const h = addRealPlayer(game, "Watcher");
+                teleport(h, Vec(150, 230));
+                record.protect.add(h);
+                const bots = new Set<PlayerT>();
+                const agents: ReturnType<typeof brain.adoptBot>[] = [];
+                for (let i = 0; i < 4; i++) {
+                    const a = i * Math.PI / 2;
+                    const b = quiet(() => spawnBot(game, `Crowd ${i}`, { position: Vec(C.x + Math.cos(a) * 9, C.y + Math.sin(a) * 9), layer: Layer.Ground }));
+                    if (b === undefined) throw new Error("could not create a bot");
+                    bots.add(b);
+                    agents.push(brain.adoptBot(b));
+                }
+                let brokenAt: number | undefined;
+                let claimsMax = 0;
+                const t0 = game.now;
+                for (let i = 0; i < 300; i++) {
+                    run(0.1);
+                    claimsMax = Math.max(claimsMax, brain.claimCount);
+                    if (brokenAt === undefined && crate.dead) brokenAt = (game.now - t0) / 1000;
+                }
+                const hurt = fistDamage(record, bots);
+                check(`brawlChance ${Tuning.bots.brawlChance}: four unarmed bots at one crate hurt nobody with their fists in 30 s, and the crate is broken`,
+                    hurt === 0 && brokenAt !== undefined,
+                    `${fmt(hurt, 0)} fist damage between them, crate broken after ${fmt(brokenAt ?? NaN)} s, at most ${claimsMax} claim(s) at once, ${agents.reduce((n, a) => n + a.swingsHeld, 0)} swings held back`);
+                endGame(game);
+            }
+
+            // A bystander inside the reach of a bot breaking a crate: the swing waits for them to leave
+            {
+                const game = newGame(122, "lootTest");
+                quiet(() => game.pluginManager.loadPlugin(AiPlugin));
+                const brain = brainOf(game);
+                const record = listen(game);
+                const C = Vec(150, 180);
+                const crate = game.map.generateObstacle("regular_crate", C, { rotation: 0, layer: Layer.Ground, scale: 1 });
+                if (crate === undefined) throw new Error("could not place the crate");
+                const h = addRealPlayer(game, "Watcher");
+                teleport(h, Vec(150, 230));
+                record.protect.add(h);
+                const b = quiet(() => spawnBot(game, "Puncher", { position: Vec(C.x - 9, C.y), layer: Layer.Ground }));
+                const by = quiet(() => spawnBot(game, "Bystander", { position: Vec(C.x - 9, C.y - 12), layer: Layer.Ground }));
+                if (b === undefined || by === undefined) throw new Error("could not create the bots");
+                const bot = brain.adoptBot(b);
+                // Kept beside the puncher, a little toward the crate: inside the fist's reach
+                const place = (): void => {
+                    const a = Math.atan2(C.y - b.position.y, C.x - b.position.x) - Math.PI / 3;
+                    teleport(by, Vec(b.position.x + Math.cos(a) * 3.2, b.position.y + Math.sin(a) * 3.2));
+                };
+                // Shorter than bots.hitGiveUp, after which it would leave the crate for another
+                for (let i = 0; i < 60; i++) {
+                    place();
+                    run(0.025);
+                }
+                const onBystander = record.damage.filter(d => d.player === by && d.source === b).length;
+                const healthBefore = crate.health;
+                check("a bystander inside the reach of a bot's fists is not hit while it breaks a crate", onBystander === 0 && bot.swingsHeld > 0,
+                    `${onBystander} hits on the bystander, crate health ${fmt(healthBefore, 0)} of ${fmt(crate.maxHealth, 0)}, ${bot.swingsHeld} swings held back`);
+                teleport(by, Vec(100, 100));
+                run(3);
+                check("once the bystander is gone, the crate is broken", crate.dead || crate.health < healthBefore, `crate health ${crate.dead ? "0 (broken)" : fmt(crate.health, 0)}`);
+                endGame(game);
+            }
+            break;
+        }
+
         // ============================================================== 7. duels
         case "duels": {
             // The stand-in "average human": reacts 0.25 s after the duel begins, aims at the
@@ -1474,8 +1560,9 @@ async function child(): Promise<void> {
                     `empty ${fmt(after, 2)} s after they left; ${brain.zombies.size + brain.bots.size} still driven`);
                 const statsBefore = brain.stats.decisions;
                 run(5);
-                check("the empty game costs nothing: no decisions, no path finder held",
-                    brain.stats.decisions === statsBefore && (brain as unknown as { _nav?: unknown })._nav === undefined);
+                check("the empty game costs nothing: no decisions, no path finder held, no container claims left",
+                    brain.stats.decisions === statsBefore && (brain as unknown as { _nav?: unknown })._nav === undefined && brain.claimCount === 0,
+                    `${brain.claimCount} claims`);
 
                 const t0 = game.now;
                 addRealPlayer(game, "comes later");
