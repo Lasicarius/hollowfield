@@ -75,9 +75,28 @@ export class Game implements GameData {
 
     updateObjects = false;
 
+    /** Every living player-entity, zombies included: this set drives `Player.update`. */
     readonly livingPlayers = new Set<Player>();
+    /** The zombies in `livingPlayers`. They are not participants; see `aliveCount`. */
+    readonly livingZombies = new Set<Player>();
     readonly connectedPlayers = new Set<Player>();
+    /** Participants that can be watched. Zombies are never added. */
     readonly spectatablePlayers: Player[] = [];
+
+    /** True once a zombie has been in this game. Until then the zombie-kill counter is not sent. */
+    hadZombies = false;
+
+    private _realPlayerCount = 0;
+    /**
+     * Real players (joined with a socket) still connected to this game, playing or
+     * watching. This is what `/api/serverInfo` reports as `playerCount`.
+     */
+    get realPlayerCount(): number { return this._realPlayerCount; }
+
+    /** Real players that have joined this game so far, including those who left. */
+    realPlayersJoined = 0;
+    /** Bots that have joined this game so far, including those removed. */
+    botsJoined = 0;
     /**
      * New players created this tick
      */
@@ -202,8 +221,26 @@ export class Game implements GameData {
     allowJoin = false;
     over = false;
 
+    /**
+     * Participants alive: real players and bots. Zombies are in `livingPlayers` so
+     * that they are updated, but never count here, so this one number keeps them
+     * out of players alive, the start and win conditions, placement and `findGame`'s
+     * capacity check.
+     */
     get aliveCount(): number {
-        return this.livingPlayers.size;
+        return this.livingPlayers.size - this.livingZombies.size;
+    }
+
+    /**
+     * Whether the match may start (or keep its start timer): enough participants,
+     * and at least one of them a real player, so bots alone never start a match.
+     */
+    get canStart(): boolean {
+        if ((this.isTeamMode ? this.teams.size : this.aliveCount) < (Config.minTeamsToStart ?? 2)) return false;
+        for (const player of this.livingPlayers) {
+            if (player.socket !== undefined) return true;
+        }
+        return false;
     }
 
     aliveCountDirty = false;
@@ -248,6 +285,7 @@ export class Game implements GameData {
         this.isTeamMode = this.teamMode > TeamMode.Solo;
         this.updateGameData({
             aliveCount: 0,
+            realPlayerCount: 0,
             allowJoin: false,
             over: false,
             startedTime: Number.MAX_VALUE // Makes it so games that haven't started yet are joined first
@@ -527,12 +565,14 @@ export class Game implements GameData {
             && (Config.minTeamsToStart ?? 2) > 1
             && (
                 this.isTeamMode
-                    ? this.aliveCount <= (this.teamMode as number) && new Set([...this.livingPlayers].map(p => p.teamID)).size <= 1
+                    ? this.aliveCount <= (this.teamMode as number) && new Set([...this.livingPlayers].filter(p => !p.isZombie).map(p => p.teamID)).size <= 1
                     : this.aliveCount <= 1
             )
             && this.now - this.startedTime > 5000
         ) {
             for (const player of this.livingPlayers) {
+                // Zombies still walking about have not won anything
+                if (player.isZombie) continue;
                 const { movement } = player;
                 movement.up = movement.down = movement.left = movement.right = false;
                 player.attacking = false;
@@ -583,7 +623,7 @@ export class Game implements GameData {
         }
     }
 
-    setGameData(data: Partial<Omit<GameData, "aliveCount">>): void {
+    setGameData(data: Partial<Omit<GameData, "aliveCount" | "realPlayerCount">>): void {
         for (const [key, value] of Object.entries(data)) {
             // HACK this is kinda really fkin dumb, i dunno why this isn't working
             this[key as keyof typeof data] = value as never;
@@ -610,6 +650,9 @@ export class Game implements GameData {
     }
 
     updateKillLeader(player: Player): void {
+        // A zombie is never kill leader
+        if (player.isZombie) return;
+
         const killLeader = this.killLeader;
 
         if (
@@ -628,6 +671,7 @@ export class Game implements GameData {
         let mostKills = GameConstants.player.killLeaderMinKills - 1;
         let newKillLeader: Player | undefined;
         for (const player of this.livingPlayers) {
+            if (player.isZombie) continue;
             if (player.kills > mostKills) {
                 mostKills = player.kills;
                 newKillLeader = player;
@@ -639,11 +683,23 @@ export class Game implements GameData {
         this.killLeaderDirty = true;
     }
 
-    addPlayer(socket?: Bun.ServerWebSocket<PlayerSocketData>): Player | undefined {
+    /**
+     * Creates a player for a new connection, or a server-side one when `socket` is
+     * undefined. The player is not in the game until `activatePlayer` runs.
+     * @param at An exact place to put the player, skipping the spawn search. Only for
+     * players without a socket (see `ai/participants.ts`); they also get no team.
+     */
+    addPlayer(socket?: Bun.ServerWebSocket<PlayerSocketData>, at?: { readonly position: Vector, readonly layer?: Layer }): Player | undefined {
         const rejectedBy = this.pluginManager.emit("player_will_connect");
         if (rejectedBy) {
             socket?.close(1000, `Connection rejected by server plugin '${rejectedBy.constructor.name}'`);
             return;
+        }
+
+        if (at !== undefined && socket === undefined) {
+            const player = new Player(this, undefined, Vec.clone(at.position), at.layer ?? Layer.Ground);
+            this.pluginManager.emit("player_did_connect", player);
+            return player;
         }
 
         let spawnPosition;
@@ -826,14 +882,24 @@ export class Game implements GameData {
         player.loadout.emotes = packet.emotes;
 
         this.livingPlayers.add(player);
-        this.spectatablePlayers.push(player);
+        if (player.isZombie) {
+            this.livingZombies.add(player);
+        } else {
+            this.spectatablePlayers.push(player);
+        }
         this.connectedPlayers.add(player);
+        if (player.socket !== undefined) {
+            this._realPlayerCount++;
+            this.realPlayersJoined++;
+        } else if (!player.isZombie) {
+            this.botsJoined++;
+        }
         this.newPlayers.push(player);
         this.grid.addObject(player);
         player.setDirty();
         this.aliveCountDirty = true;
         this.updateObjects = true;
-        this.updateGameData({ aliveCount: this.aliveCount });
+        this.updateGameData({ aliveCount: this.aliveCount, realPlayerCount: this._realPlayerCount });
 
         player.joined = true;
 
@@ -852,7 +918,7 @@ export class Game implements GameData {
         this.addTimeout(() => { player.disableInvulnerability(); }, 5000);
 
         if (
-            (this.isTeamMode ? this.teams.size : this.aliveCount) >= (Config.minTeamsToStart ?? 2)
+            this.canStart
             && !this._started
             && this.startTimeout === undefined
         ) {
@@ -871,7 +937,7 @@ export class Game implements GameData {
         this.log(
             `"${player.name}" joined`,
             player.socket === undefined
-                ? "[bot]"
+                ? (player.isZombie ? "[zombie]" : "[bot]")
                 : `[${platformTag(packet.platform)}, ${packet.isMobile ? "touch" : "keyboard+mouse"}, build ${packet.buildId || "-"}, id ${player.playerId ?? "none"}]`
         );
         // Access log to store usernames for this connection
@@ -899,6 +965,10 @@ export class Game implements GameData {
         player.disconnected = true;
         this.aliveCountDirty = true;
         this.connectedPlayers.delete(player);
+        if (player.socket !== undefined && player.joined) {
+            this._realPlayerCount--;
+            this.updateGameData({ realPlayerCount: this._realPlayerCount });
+        }
 
         this.log(`"${player.name}" left`);
 
@@ -943,6 +1013,7 @@ export class Game implements GameData {
 
         if (player.canDespawn) {
             this.livingPlayers.delete(player);
+            this.livingZombies.delete(player);
             this.removeObject(player);
             this.deletedPlayers.push(player.id);
             removeFrom(this.spectatablePlayers, player);
@@ -973,7 +1044,7 @@ export class Game implements GameData {
             player.spectating.spectators.delete(player);
         }
 
-        if (this.aliveCount < 2) {
+        if (this.isTeamMode ? this.aliveCount < 2 : (!this._started && !this.canStart)) {
             this.startTimeout?.kill();
             this.startTimeout = undefined;
         }
@@ -990,6 +1061,36 @@ export class Game implements GameData {
             // not a really big deal if we can't close the socket (when does this ever fail?)
         }
         this.pluginManager.emit("player_disconnect", player);
+    }
+
+    /**
+     * Takes a player without a socket (a bot or a zombie) out of the game for good:
+     * out of every player set, out of the grid, its id freed and sent to clients in
+     * the deleted players list. A living one is first removed the way a leaving
+     * player is (on most maps that kills it). Does nothing for real players or for
+     * a player already removed. Dead bots and zombies are removed this way on the
+     * tick after they die.
+     */
+    removeAiPlayer(player: Player): void {
+        if (player.socket !== undefined) return;
+
+        if (!player.disconnected) {
+            const wasAlive = !player.dead;
+            this.removePlayer(player);
+            // It died just now: its death schedules the rest for the next tick,
+            // so that this tick's kill packet can still name it
+            if (wasAlive && player.dead) return;
+        }
+
+        // removePlayer keeps a dead body in the grid, as it does for real players
+        if (!this.grid.pool.getCategory(ObjectCategory.Player).has(player)) return;
+
+        if (this.livingPlayers.delete(player)) this.aliveCountDirty = true;
+        this.livingZombies.delete(player);
+        removeFrom(this.spectatablePlayers, player);
+        this.removeObject(player);
+        this.deletedPlayers.push(player.id);
+        this.updateGameData({ aliveCount: this.aliveCount });
     }
 
     // !!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!

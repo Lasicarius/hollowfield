@@ -35,7 +35,10 @@ export type WorkerMessage =
     };
 
 export interface GameData {
+    /** Participants alive: real players and bots, never zombies */
     aliveCount: number
+    /** Real players connected (with a socket), playing or watching */
+    realPlayerCount: number
     allowJoin: boolean
     over: boolean
     startedTime: number
@@ -48,12 +51,14 @@ export class GameContainer {
 
     private _data: GameData = {
         aliveCount: 0,
+        realPlayerCount: 0,
         allowJoin: false,
         over: false,
         startedTime: -1
     };
 
     get aliveCount(): number { return this._data.aliveCount; }
+    get realPlayerCount(): number { return this._data.realPlayerCount; }
     get allowJoin(): boolean { return this._data.allowJoin; }
     get over(): boolean { return this._data.over; }
     get startedTime(): number { return this._data.startedTime; }
@@ -89,8 +94,9 @@ export class GameManager {
     readonly games: Array<GameContainer | undefined> = [];
     creating: GameContainer | undefined;
 
+    /** Real players in games that are not over. Bots and zombies are not counted; `findGame` counts bots as capacity. */
     get playerCount(): number {
-        return this.games.filter(g => !g?.over).reduce((a, b) => (a + (b?.aliveCount ?? 0)), 0);
+        return this.games.filter(g => !g?.over).reduce((a, b) => (a + (b?.realPlayerCount ?? 0)), 0);
     }
 
     teamMode: Switcher<TeamMode>;

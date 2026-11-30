@@ -44,6 +44,7 @@ import { Inventory, type InventoryItem } from "../inventory/inventory";
 import { CountableInventoryItem, InventoryItemBase } from "../inventory/inventoryItem";
 import { MeleeItem } from "../inventory/meleeItem";
 import { ThrowableItem } from "../inventory/throwableItem";
+import { Tuning } from "../data/tuning";
 import { type Team } from "../team";
 import { Config } from "../utils/config";
 import { serverWarn } from "../utils/serverHelpers";
@@ -145,6 +146,37 @@ export class Player extends BaseGameObject.derive(ObjectCategory.Player) {
         this._kills = kills;
         this.game.updateKillLeader(this);
     }
+
+    /**
+     * A zombie: a server-controlled player that is never a participant. It is
+     * updated, drawn and hit like any player, but it never counts towards players
+     * alive, placement, the kill leader or the win, and killing one is not a kill.
+     * Set once, before the zombie is activated (see `spawnZombie` in `ai/participants.ts`).
+     */
+    isZombie = false;
+
+    /**
+     * A bot: a server-controlled participant. It counts everywhere a real player
+     * counts. Anything without a socket that is not a zombie is a bot.
+     */
+    get isBot(): boolean { return this.socket === undefined && !this.isZombie; }
+
+    private _zombieKills = 0;
+    /** Zombies this player has killed. Zombie kills are not kills: `kills` is untouched by them. */
+    get zombieKills(): number { return this._zombieKills; }
+    set zombieKills(zombieKills: number) {
+        if (this._zombieKills === zombieKills) return;
+
+        this._zombieKills = zombieKills;
+        this.dirty.zombieKills = true;
+    }
+
+    /**
+     * Maximum health before modifiers (perks, items). `updateAndApplyModifiers`
+     * multiplies this, so a value set here survives re-equipping and kills,
+     * unlike a `maxHealth` set directly.
+     */
+    baseMaxHealth = GameConstants.player.defaultHealth;
 
     private _maxHealth = GameConstants.player.defaultHealth;
     get maxHealth(): number { return this._maxHealth; }
@@ -466,7 +498,9 @@ export class Player extends BaseGameObject.derive(ObjectCategory.Player) {
         activeC4s: true,
         perks: true,
      //   updatedPerks: true,
-        teamID: true
+        teamID: true,
+        // Not sent until the first zombie kill, so maps without zombies never show the counter
+        zombieKills: false
     };
 
     readonly inventory = new Inventory(this);
@@ -1810,6 +1844,13 @@ export class Player extends BaseGameObject.derive(ObjectCategory.Player) {
         this.game.pluginManager.emit("player_update", this);
     }
 
+    /**
+     * When true, players without a socket build and serialize their update
+     * packets like everyone else (and throw them away). Only for tests and
+     * measurements that compare both ways; the game never sets it.
+     */
+    static buildUpdatesWithoutSocket = false;
+
     private _firstPacket = true;
 
     private readonly _packetStream = new PacketStream(new SuroiByteStream(new ArrayBuffer(1 << 16)));
@@ -1818,6 +1859,18 @@ export class Player extends BaseGameObject.derive(ObjectCategory.Player) {
      * Calculate visible objects, check team, and send packets
      */
     secondUpdate(): void {
+        // A player without a socket (a bot or a zombie) has nobody to send to, so
+        // building and serializing its update would be thrown away. Packets queued
+        // for it are dropped here, as they would be after sending. Nothing below
+        // changes state that other players' updates read: a spectator builds its
+        // own update from the watched player's fields and its own visible set.
+        // `postPacket` still runs for it, which clears its dirty flags.
+        if (this.socket === undefined && !Player.buildUpdatesWithoutSocket) {
+            this._packets.length = 0;
+            this._mapPings.length = 0;
+            return;
+        }
+
         const packet = UpdatePacket.create();
 
         const player = this.spectating ?? this;
@@ -1971,6 +2024,11 @@ export class Player extends BaseGameObject.derive(ObjectCategory.Player) {
 
         if (player.dirty.teamID || forceInclude) {
             playerData.teamID = player.teamID;
+        }
+
+        // Only in games that have had zombies, so the counter stays hidden elsewhere
+        if ((player.dirty.zombieKills || forceInclude || this._firstPacket) && game.hadZombies) {
+            playerData.zombieKills = Numeric.min(player._zombieKills, 0xffff);
         }
 
         // Cull bullets
@@ -2689,6 +2747,11 @@ export class Player extends BaseGameObject.derive(ObjectCategory.Player) {
         let { amount } = params;
         if (
             this.invulnerable
+            || (this.isZombie && amount > 0 && (
+                // Zombies do not hurt each other
+                (source instanceof Player && source.isZombie)
+                || (source === DamageSources.Gas && Tuning.zombies.gasImmune)
+            ))
             || (
                 this.game.isTeamMode
                 && source instanceof Player
@@ -2959,7 +3022,7 @@ export class Player extends BaseGameObject.derive(ObjectCategory.Player) {
             fireRate
         } = this._modifiers = this._calculateModifiers();
 
-        this.maxHealth = GameConstants.player.defaultHealth * maxHealth;
+        this.maxHealth = this.baseMaxHealth * maxHealth;
         this.maxAdrenaline = GameConstants.player.maxAdrenaline * maxAdrenaline;
         this.maxShield = GameConstants.player.maxShield * maxShield;
         this.minAdrenaline = minAdrenaline;
@@ -3047,6 +3110,17 @@ export class Player extends BaseGameObject.derive(ObjectCategory.Player) {
                 } else if (!(weaponUsed instanceof Obstacle)) {
                     downedBy.swapWeaponRandomly(weaponUsed, true);
                 }
+            }
+        } else if (source instanceof Player && source !== this && (this.isZombie || source.isZombie)) {
+            // Zombies are not participants: killing one is not a kill (no kill
+            // count, streak or perks), and a zombie's victim is announced as
+            // killed by it, but the zombie gets no credit. Leaving `killedBy`
+            // unset stops the victim from spectating the zombie.
+            if (this.isZombie) {
+                if (!source.isZombie) source.zombieKills++;
+            } else {
+                packet.attackerId = source.id;
+                packet.kills = 0;
             }
         } else if (source instanceof Player && source !== this) {
             this.killedBy = source;
@@ -3145,7 +3219,8 @@ export class Player extends BaseGameObject.derive(ObjectCategory.Player) {
             this.lastSelfKillTime = this.game.now;
         }
 
-        this.game.packets.push(packet);
+        // A zombie's death is not kill-feed news
+        if (!this.isZombie) this.game.packets.push(packet);
 
         // Reset movement and attacking variables
         this.movement.up = this.movement.down = this.movement.left = this.movement.right = false;
@@ -3159,6 +3234,7 @@ export class Player extends BaseGameObject.derive(ObjectCategory.Player) {
         this.sendEmote(this.loadout.emotes[7], true);
 
         this.game.livingPlayers.delete(this);
+        this.game.livingZombies.delete(this);
         this.game.updateGameData({ aliveCount: this.game.aliveCount });
         this.game.fullDirtyObjects.add(this);
         removeFrom(this.game.spectatablePlayers, this);
@@ -3169,89 +3245,91 @@ export class Player extends BaseGameObject.derive(ObjectCategory.Player) {
 
         this.teamWipe();
 
-        //
-        // Drop loot
-        //
-
+        // A zombie leaves nothing behind: no loot and no death marker (dozens would pile up)
         const { position, layer } = this;
+        if (!this.isZombie) {
+            //
+            // Drop loot
+            //
 
-        // Drop weapons
-        this.inventory.unlockAllSlots();
-        this.inventory.dropWeapons();
+            // Drop weapons
+            this.inventory.unlockAllSlots();
+            this.inventory.dropWeapons();
 
-        // Drop inventory items
-        for (const item in this.inventory.items.asRecord()) {
-            const count = this.inventory.items.getItem(item);
-            const def = Loots.fromString(item);
+            // Drop inventory items
+            for (const item in this.inventory.items.asRecord()) {
+                const count = this.inventory.items.getItem(item);
+                const def = Loots.fromString(item);
 
-            if (count > 0) {
-                if (def.noDrop || ("ephemeral" in def && def.ephemeral)) continue;
+                if (count > 0) {
+                    if (def.noDrop || ("ephemeral" in def && def.ephemeral)) continue;
 
-                if (def.defType === DefinitionType.Ammo && count !== Infinity) {
-                    let left = count;
-                    let subtractAmount = 0;
+                    if (def.defType === DefinitionType.Ammo && count !== Infinity) {
+                        let left = count;
+                        let subtractAmount = 0;
 
-                    do {
-                        left -= subtractAmount = Numeric.min(left, def.maxStackSize);
-                        this.game.addLoot(item, position, layer, { count: subtractAmount });
-                    } while (left > 0);
+                        do {
+                            left -= subtractAmount = Numeric.min(left, def.maxStackSize);
+                            this.game.addLoot(item, position, layer, { count: subtractAmount });
+                        } while (left > 0);
 
-                    continue;
-                }
+                        continue;
+                    }
 
-                this.game.addLoot(item, position, layer, { count });
-                this.inventory.items.setItem(item, 0);
-            }
-        }
-
-        // Drop equipment
-        for (const itemType of ["helmet", "vest", "backpack"] as const) {
-            const item = this.inventory[itemType];
-            if (item && !item.noDrop) {
-                this.game.addLoot(item, position, layer);
-            }
-        }
-        this.inventory.helmet = this.inventory.vest = undefined;
-
-        // Drop skin
-        const { skin } = this.loadout;
-        if (skin.hideFromLoadout && !skin.noDrop) {
-            this.game.addLoot(skin, position, layer);
-        }
-
-        // Drop perks
-        for (const perk of this.perks) {
-            if (!this.hasPerk(PerkIds.Infected)) {
-                if (!perk.noDrop) {
-                    this.game.addLoot(perk, position, layer);
-                } else if (perk.noDrop && perk.category === PerkCategories.Halloween) {
-                    this.game.addLoot(PerkIds.PlumpkinGamble, position, layer);
+                    this.game.addLoot(item, position, layer, { count });
+                    this.inventory.items.setItem(item, 0);
                 }
             }
-        }
 
-        // Disguise funnies
-        if (this.activeDisguise !== undefined && !this.activeDisguise.indestructible) {
-            const disguiseObstacle = this.game.map.generateObstacle(this.activeDisguise?.idString, this.position, { layer: this.layer });
-            const disguiseDef = Obstacles.reify(this.activeDisguise);
+            // Drop equipment
+            for (const itemType of ["helmet", "vest", "backpack"] as const) {
+                const item = this.inventory[itemType];
+                if (item && !item.noDrop) {
+                    this.game.addLoot(item, position, layer);
+                }
+            }
+            this.inventory.helmet = this.inventory.vest = undefined;
 
-            if (disguiseObstacle?.collidable) disguiseObstacle.collidable = false;
-
-            if (disguiseObstacle !== undefined) {
-                this.game.addTimeout(() => {
-                    disguiseObstacle.damage({
-                        amount: disguiseObstacle.health,
-                    });
-                }, 10); // small delay so sound plays
+            // Drop skin
+            const { skin } = this.loadout;
+            if (skin.hideFromLoadout && !skin.noDrop) {
+                this.game.addLoot(skin, position, layer);
             }
 
-            if (disguiseDef.explosion) {
-                this.game.addExplosion(disguiseDef.explosion, this.position, this, this.layer);
+            // Drop perks
+            for (const perk of this.perks) {
+                if (!this.hasPerk(PerkIds.Infected)) {
+                    if (!perk.noDrop) {
+                        this.game.addLoot(perk, position, layer);
+                    } else if (perk.noDrop && perk.category === PerkCategories.Halloween) {
+                        this.game.addLoot(PerkIds.PlumpkinGamble, position, layer);
+                    }
+                }
             }
-        }
 
-        // Create death marker
-        this.game.grid.addObject(new DeathMarker(this, layer));
+            // Disguise funnies
+            if (this.activeDisguise !== undefined && !this.activeDisguise.indestructible) {
+                const disguiseObstacle = this.game.map.generateObstacle(this.activeDisguise?.idString, this.position, { layer: this.layer });
+                const disguiseDef = Obstacles.reify(this.activeDisguise);
+
+                if (disguiseObstacle?.collidable) disguiseObstacle.collidable = false;
+
+                if (disguiseObstacle !== undefined) {
+                    this.game.addTimeout(() => {
+                        disguiseObstacle.damage({
+                            amount: disguiseObstacle.health,
+                        });
+                    }, 10); // small delay so sound plays
+                }
+
+                if (disguiseDef.explosion) {
+                    this.game.addExplosion(disguiseDef.explosion, this.position, this, this.layer);
+                }
+            }
+
+            // Create death marker
+            this.game.grid.addObject(new DeathMarker(this, layer));
+        }
 
         // remove all c4s
         for (const c4 of this.c4s) {
@@ -3262,7 +3340,7 @@ export class Player extends BaseGameObject.derive(ObjectCategory.Player) {
             this.mapIndicator.dead = true;
         }
 
-        if (!this.disconnected) {
+        if (!this.disconnected && !this.isZombie) {
             this.sendGameOverPacket();
         }
 
@@ -3275,6 +3353,13 @@ export class Player extends BaseGameObject.derive(ObjectCategory.Player) {
             player: this,
             ...params
         });
+
+        // Nobody plays a dead bot or zombie: take it out of the game on the next
+        // tick (after this tick's kill packet has named it), so it stops costing
+        // time every tick and its id is sent in the deleted players list.
+        if (this.socket === undefined) {
+            this.game.addTimeout(() => this.game.removeAiPlayer(this), 0);
+        }
     }
 
     teamWipe(): void {
@@ -3506,6 +3591,8 @@ export class Player extends BaseGameObject.derive(ObjectCategory.Player) {
 
                     for (const object of nearObjects) {
                         const { isLoot, isObstacle, isPlayer } = object;
+                        // Zombies never touch loot; doors still answer them
+                        if (isLoot && this.isZombie) continue;
                         const isInteractable = (isLoot || isObstacle || isPlayer) && object.canInteract(this) === true;
 
                         if (
