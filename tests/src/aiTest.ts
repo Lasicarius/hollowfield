@@ -11,6 +11,7 @@
         cd tests && bun src/aiTest.ts noise duels   # some of them
         COST_SECONDS=30 bun src/aiTest.ts cost       # a shorter cost run (default 120)
         TUNING_EXTRA='{"bots":{"healBelow":40}}' bun src/aiTest.ts duels   # try other values
+        MATCH_DEATHS=1 MATCH_SEEDS=61,62 bun src/aiTest.ts match     # list every death in the matches
 
     Prints one line per check (and tables for some) and exits non-zero if any check fails.
 */
@@ -296,7 +297,7 @@ async function child(): Promise<void> {
     /** Records plugin events for a game. */
     function listen(game: GameT): {
         emotes: Array<{ player: PlayerT, at: number }>
-        deaths: Array<{ player: PlayerT, source: unknown, at: number }>
+        deaths: Array<{ player: PlayerT, source: unknown, weapon?: string, at: number }>
         damage: Array<{ player: PlayerT, source: unknown, amount: number, at: number }>
         winner?: PlayerT
         winAt: number
@@ -305,7 +306,7 @@ async function child(): Promise<void> {
     } {
         const record = {
             emotes: [] as Array<{ player: PlayerT, at: number }>,
-            deaths: [] as Array<{ player: PlayerT, source: unknown, at: number }>,
+            deaths: [] as Array<{ player: PlayerT, source: unknown, weapon?: string, at: number }>,
             damage: [] as Array<{ player: PlayerT, source: unknown, amount: number, at: number }>,
             winner: undefined as PlayerT | undefined,
             winAt: 0,
@@ -314,7 +315,10 @@ async function child(): Promise<void> {
         game.pluginManager.loadPlugin(class TestListener extends GamePlugin {
             protected initListeners(): void {
                 this.on("player_did_emote", ({ player }) => { record.emotes.push({ player, at: game.now }); });
-                this.on("player_did_die", ({ player, source }) => { record.deaths.push({ player, source, at: game.now }); });
+                this.on("player_did_die", ({ player, source, weaponUsed }) => {
+                    const weapon = (weaponUsed as { definition?: { idString?: string } } | undefined)?.definition?.idString;
+                    record.deaths.push({ player, source, weapon, at: game.now });
+                });
                 this.on("player_did_piercing_damaged", ({ player, source, amount }) => { record.damage.push({ player, source, amount, at: game.now }); });
                 this.on("player_did_win", player => { record.winner ??= player; record.winAt = game.now; });
                 this.on("player_will_piercing_damaged", ({ player, amount }, event) => {
@@ -868,6 +872,16 @@ async function child(): Promise<void> {
                 const lastBot = botDeaths.reduce((t, d) => Math.max(t, d.at), 0);
                 const humanWon = record.winner === human;
                 console.log(`    alive: ${pace.join(", ")}; last bot died ${lastBot > 0 ? clockText((lastBot - started) / 1000) : "-"} from the start; the real player ${humanWon ? "won" : "did not win"}`);
+                if (process.env.MATCH_DEATHS) {
+                    // Every death of a participant, in order: when, who, by whom and with what
+                    for (const d of record.deaths) {
+                        if (d.player.isZombie) continue;
+                        const killer = src(d);
+                        const by = killer === undefined ? (d.source === 4 ? "the gas" : `source ${String(d.source)}`)
+                            : `${killer.isZombie ? "a zombie" : killer.isBot ? `bot ${killer.name}` : "the real player"}${d.weapon ? ` with ${d.weapon}` : ""}`;
+                        console.log(`      ${clockText((d.at - started) / 1000).padStart(5)}  ${d.player.isBot ? "bot" : "real"} ${d.player.name} killed by ${by}`);
+                    }
+                }
                 const names = ["none", "zone", "fight", "heal", "loot", "break", "explore"];
                 console.log(`    bot time by task: ${[...tasks].sort((a, b) => a[0] - b[0]).map(([k, n]) => `${names[k]} ${n}`).join(", ")}`);
                 void t0;
