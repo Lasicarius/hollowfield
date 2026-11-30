@@ -741,7 +741,7 @@ $tap: 44px; // smallest tap target (Apple's guideline; Android's 48dp is close t
     }
 
     // behind the end screen only the status row stays
-    html.touch-controls #game-ui:has(> #game-over-overlay:not([style*="display: none"])) {
+    html.touch-controls.touch-game-over #game-ui {
         #mobile-options,
         #scopes-container,
         #kill-feed,

@@ -184,6 +184,16 @@ class TouchHudClass {
             if (adrenaline !== null) place(adrenaline, { x: rect.x, y: rect.y, w: rect.w, h: 4 });
         });
 
+        // behind the end screen the HUD steps back (touch.scss): follow the overlay's display
+        const gameOver = byId("game-over-overlay");
+        if (gameOver !== null) {
+            const sync = (): void => {
+                document.documentElement.classList.toggle("touch-game-over", gameOver.style.display !== "none");
+            };
+            new MutationObserver(sync).observe(gameOver, { attributes: true, attributeFilter: ["style"] });
+            sync();
+        }
+
         const schedule = (): void => this.schedule();
         window.addEventListener("resize", schedule);
         window.addEventListener("orientationchange", schedule);

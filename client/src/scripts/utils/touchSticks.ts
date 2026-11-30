@@ -136,6 +136,10 @@ class TouchSticksClass {
         }
 
         zone.addEventListener("touchstart", this._onTouchStart, { passive: false });
+        // Chrome moves a touch that lands near a control onto that control ("touch adjustment"),
+        // choosing among elements that respond to clicks. Responding to clicks makes the zone
+        // one of those, and as it is under the finger it keeps the touch.
+        zone.addEventListener("click", () => { /* nothing: see above */ });
         window.addEventListener("touchmove", this._onTouchMove, { passive: true });
         window.addEventListener("touchend", this._onTouchEnd, { passive: true });
         window.addEventListener("touchcancel", this._onTouchCancel, { passive: true });
