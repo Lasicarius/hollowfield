@@ -17,7 +17,7 @@ import { logRetentionDays } from "./utils/datedLog";
 import { cleanUsername } from "./utils/misc";
 import { TuningOverrides, TuningProblems } from "./data/tuning";
 import * as Net from "./utils/net";
-import { getIP, getPunishment, getSearchParams, parseRole, RateLimiter, serverError, serverLog, serverWarn } from "./utils/serverHelpers";
+import { getIP, getPunishment, getSearchParams, parseRole, RateLimiter, serverError, serverLog, serverWarn, TokenBucket } from "./utils/serverHelpers";
 
 /** Open party lobbies by code (primary process) */
 let customTeams: Map<string, CustomTeam> | undefined;
@@ -308,6 +308,12 @@ if (Cluster.isPrimary && require.main === module) {
     // Page loads one address may report per minute, and failed stats logins
     const sessionsStarted = new RateLimiter(30, 60000);
     const statsFailures = new RateLimiter(10, 60000);
+    // The same over all addresses together, for clients that can change their
+    // address at will: 1200 page loads a minute (20 a second on average, a
+    // burst of 1200), and 100 failed stats logins an hour. Past the second, the
+    // page answers nobody until the hour has given some back.
+    const allSessions = new TokenBucket(1200, 20);
+    const allStatsFailures = new TokenBucket(100, 100 / 3600);
 
     /** `GET /api/stats` (HTML) and `/api/stats.json`: the analytics report, behind the stats secret */
     const statsRoute = (json: boolean) => (req: Bun.BunRequest, server: Parameters<typeof getIP>[1]): Response => {
@@ -319,9 +325,10 @@ if (Cluster.isPrimary && require.main === module) {
             if (req.method !== "GET" && req.method !== "HEAD") return plain(405, "Method not allowed", { Allow: "GET, HEAD" });
 
             const ip = getIP(req, server);
-            if (statsFailures.isLimited(ip)) return plain(429, "Too many failed attempts; try again in a minute");
+            if (statsFailures.isLimited(ip) || allStatsFailures.empty) return plain(429, "Too many failed attempts; try again later");
             if (!statsAuthorized(req, statsSecret)) {
                 statsFailures.increment(ip);
+                allStatsFailures.take();
                 return plain(401, "Authentication required", { "WWW-Authenticate": 'Basic realm="stats", charset="UTF-8"' });
             }
 
@@ -471,7 +478,7 @@ if (Cluster.isPrimary && require.main === module) {
                 }
 
                 const ip = getIP(req, res);
-                if (sessionsStarted.isLimited(ip)) {
+                if (sessionsStarted.isLimited(ip) || !allSessions.take()) {
                     return Response.json({ success: false, reason: "rate_limited" }, { status: 429 });
                 }
                 sessionsStarted.increment(ip);

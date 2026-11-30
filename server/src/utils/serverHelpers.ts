@@ -113,12 +113,38 @@ export function parseRole(searchParams: URLSearchParams): { readonly role?: stri
 }
 
 /**
+ * The key an address is counted under by the limits. An IPv6 address counts
+ * by its /64, the block one subscriber usually holds, so that a client cannot
+ * get a fresh count from each of its own addresses. An IPv4 address written as
+ * IPv6 (`::ffff:a.b.c.d`) counts as itself. A missing address (the configured
+ * address header was not sent) is the empty key, which all such requests share.
+ */
+export function addressKey(ip?: string): string {
+    const address = (ip ?? "").trim().toLowerCase().replace(/^\[|\]$/g, "").replace(/%.*$/, "");
+    const mapped = /^::ffff:(\d{1,3}(?:\.\d{1,3}){3})$/.exec(address);
+    if (mapped) return mapped[1];
+    if (!address.includes(":")) return address;
+
+    const [head, tail] = address.split("::", 2);
+    const headGroups = head === "" ? [] : head.split(":");
+    const tailGroups = tail === undefined || tail === "" ? [] : tail.split(":");
+    const groups = tail === undefined
+        ? headGroups
+        : [...headGroups, ...Array<string>(Math.max(0, 8 - headGroups.length - tailGroups.length)).fill("0"), ...tailGroups];
+    const prefix = groups.slice(0, 4).map(group => (Number.parseInt(group, 16) || 0).toString(16));
+    while (prefix.length < 4) prefix.push("0");
+    return `${prefix.join(":")}::/64`;
+}
+
+/**
  * Counts something per address: `max` is how many are allowed, so the
  * `max + 1`-th is limited. With a `resetInterval` (ms) every count goes back to
  * zero at that interval (a fixed window, not a sliding one); without one, the
  * caller counts up and down (for example open sockets).
  *
- * Addresses are kept in memory only, and dropped when their count is back at zero.
+ * Addresses are counted under `addressKey`: IPv6 by /64, and requests without
+ * an address all under one shared key. They are kept in memory only, and
+ * dropped when their count is back at zero.
  */
 export class RateLimiter {
     private readonly _ipMap = new Map<string, number>();
@@ -130,24 +156,56 @@ export class RateLimiter {
     }
 
     increment(ip?: string): void {
-        if (!ip) return;
-        this._ipMap.set(ip, (this._ipMap.get(ip) ?? 0) + 1);
+        const key = addressKey(ip);
+        this._ipMap.set(key, (this._ipMap.get(key) ?? 0) + 1);
     }
 
     decrement(ip?: string): void {
-        if (!ip) return;
-        const val = (this._ipMap.get(ip) ?? 0) - 1;
-        if (val > 0) this._ipMap.set(ip, val);
-        else this._ipMap.delete(ip);
+        const key = addressKey(ip);
+        const val = (this._ipMap.get(key) ?? 0) - 1;
+        if (val > 0) this._ipMap.set(key, val);
+        else this._ipMap.delete(key);
     }
 
     /** Whether the address has already used all `max` it is allowed */
     isLimited(ip?: string): boolean {
-        return !!ip && (this._ipMap.get(ip) ?? 0) >= this.max;
+        return (this._ipMap.get(addressKey(ip)) ?? 0) >= this.max;
     }
 
     reset(): void {
         this._ipMap.clear();
+    }
+}
+
+/**
+ * A limit over all addresses together: `capacity` at once, refilled at
+ * `perSecond`. It starts full.
+ */
+export class TokenBucket {
+    private _tokens: number;
+    private _at = Date.now();
+
+    constructor(readonly capacity: number, readonly perSecond: number) {
+        this._tokens = capacity;
+    }
+
+    private _refill(): void {
+        const now = Date.now();
+        this._tokens = Math.min(this.capacity, this._tokens + (now - this._at) * this.perSecond / 1000);
+        this._at = now;
+    }
+
+    /** Whether nothing is left to take */
+    get empty(): boolean {
+        this._refill();
+        return this._tokens < 1;
+    }
+
+    /** Takes one; false (and nothing taken) when nothing is left */
+    take(): boolean {
+        if (this.empty) return false;
+        this._tokens--;
+        return true;
     }
 }
 

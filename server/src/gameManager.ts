@@ -815,7 +815,8 @@ if (!Cluster.isPrimary) {
                 }
 
                 if (player) game.removePlayer(player);
-                if (ip) simultaneousConnections?.decrement(ip);
+                // Counted when the upgrade was accepted, under whatever address it had
+                simultaneousConnections?.decrement(ip);
             }
         }
     });
