@@ -29,9 +29,9 @@ The version travels as the first two bytes of the Join packet and in the JSON of
 | Version | What changed |
 | --- | --- |
 | 1001 | The Join packet starts with the frozen prefix (version, platform, build id) and carries the anonymous player token. `survivor` and `zombie` appended to `Skins`. |
-| 1002 | `zombie_claws` appended to `Melees` (index 26). `Loots` concatenates the item lists with Melees third, so `zombie_claws` is `Loots` index 118 and every `Loots` entry from 118 up (all throwables, healing items, armours, backpacks, scopes, skins and perks) moved up by one; `Loots` has 290 entries. `Emotes` contains one emote per gun, melee and throwable (`common/src/definitions/emotes.ts`), so it gained `zombie_claws` at index 230 and the nine throwable emotes moved up by one (240 entries). Five wrecked vehicles appended at the end of `Obstacles` (indices 491 to 495) and `village_church`, `village_streets` and `village_fields` at the end of `Buildings` (228 to 230); no existing index in those two lists moved. Player data gained the optional `zombieKills` field (see "Player data"). The `zombie` skin gained `noDrop`, `noSwap`, `hideEquipment` and a new `SkinDefinition` field `zombie`; no serializer reads these, so they change behaviour, not layout. |
+| 1002 | `zombie_claws` appended to `Melees` (index 26). `Loots` concatenates the item lists with Melees third, so `zombie_claws` is `Loots` index 118 and every `Loots` entry from 118 up (all throwables, healing items, armours, backpacks, scopes, skins and perks) moved up by one. `Loots` has 290 entries. `Emotes` contains one emote per gun, melee and throwable (`common/src/definitions/emotes.ts`), so it gained `zombie_claws` at index 230 and the nine throwable emotes moved up by one (240 entries). Five wrecked vehicles appended at the end of `Obstacles` (indices 491 to 495) and `village_church`, `village_streets` and `village_fields` at the end of `Buildings` (228 to 230). No existing index in those two lists moved. Player data gained the optional `zombieKills` field (see "Player data"). The `zombie` skin gained `noDrop`, `noSwap`, `hideEquipment` and a new `SkinDefinition` field `zombie`. No serializer reads these, so they change behaviour, not layout. |
 
-The comment on `protocolVersion` does not mention the `Emotes` change; it follows from the `Melees` one.
+The comment on `protocolVersion` does not mention the `Emotes` change, which follows from the `Melees` one.
 
 **What may never change, in any version.** A client that is years out of date must still be told to update, so these are frozen: the wire byte of the Join packet (3), the Join prefix (see "Join"), the meaning of the `DisconnectCode` close codes, and the `protocolVersion` and `clientBuildId` fields of the HTTP API.
 
@@ -132,7 +132,7 @@ Not an endpoint, but part of the contract with whatever reads results later. For
 
 - `kills` counts participants only: real players and bots. Zombies killed are in `zombieKills` and never in `kills`.
 - `realPlayers` and `bots` are how many real players (this one included) and bots had joined the match when the line was written (`Game.realPlayersJoined`, `Game.botsJoined`), counting those who had already left. Zombies are not counted.
-- `cause` says what killed the player. When the killer was a player-entity it is `self` (the player's own doing), `player` (a real player; only then is `killerId` written), `bot` or `zombie`. Otherwise it is the damage source in lower case (`gas`, `bleedout`, `disconnect`, ...) or `object`. A `won` line has no `cause`.
+- `cause` says what killed the player. When the killer was a player-entity it is `self` (the player's own doing), `player` (a real player, the only case with a `killerId`), `bot` or `zombie`. Otherwise it is the damage source in lower case (`gas`, `bleedout`, `disconnect`, ...) or `object`. A `won` line has no `cause`.
 
 Bots and zombies have no socket and get no line of their own. `left` means the player closed the connection while still alive. The game then kills the body, so a `left` line carries the placement that gave and the cause `disconnect` (or the attacker's kind, with a `killerId` for a real player, when someone who had just hit the leaver gets the kill). On a map whose spawn mode is `fixed` leaving does not kill, and `rank` is `null`. A connection that is refused, or closed before it joins, writes nothing.
 
@@ -524,7 +524,7 @@ Always present in practice: `Player.secondUpdate` always sets `pingSeq` and `blo
 | Field | Encoding | Bytes | Cond. | Meaning |
 | --- | --- | --- | --- | --- |
 | presence word | boolean group, 16 bits | 2 | | bit 0 minMax, 1 health, 2 adrenaline, 3 shield, 4 zoom, 5 layer, 6 id, 7 teammates, 8 highlightedPlayers, 9 inventory, 10 lockedSlots, 11 items, 12 activeC4s, 13 perks, 14 teamID, **15 blockEmoting (a value, not a presence bit)** |
-| presence byte | boolean group | 1 | | bit 0 infection; bit 1 reserved (upstream's disabled `updatedPerks`, always written 0); bit 2 zombieKills; bits 3 to 7 unused |
+| presence byte | boolean group | 1 | | bit 0 infection, bit 1 reserved (upstream's disabled `updatedPerks`, always written 0), bit 2 zombieKills, bits 3 to 7 unused |
 | pingSeq | u8 | 1 | | echo of the last input `pingSeq` the server accepted (0 to 127) |
 | maxHealth | f32 | 4 | minMax | |
 | minAdrenaline | f32 | 4 | minMax | |
