@@ -14,7 +14,11 @@ export const GameConstants = {
     // the byte stream, bump this by one as for any other change.
     //   1001: join packet starts with the frozen prefix (version, platform, build id)
     //         and carries the anonymous player token; survivor and zombie skins added
-    protocolVersion: 1001,
+    //   1002: zombie_claws added to Melees (every later Loots index moves up by one);
+    //         five wrecked vehicles appended to Obstacles; village_church,
+    //         village_streets and village_fields appended to Buildings; optional
+    //         zombieKills in the update packet's player data
+    protocolVersion: 1002,
     tps: 40,
     gridSize: 32,
     maxPosition: 1924,

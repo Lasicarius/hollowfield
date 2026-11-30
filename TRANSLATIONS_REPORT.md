@@ -98,6 +98,7 @@ This file is a report of all errors and missing keys in the translation files of
 - Key `kf_message` is not defined
 - Key `tt_desc` is not defined
 - Key `vaccine_syringe_desc` is not defined
+- Key `go_zombie_kills` is not defined
 - Key `create_team_force_start` is not defined
 - Key `create_team_ready` is not defined
 - Key `create_team_not_ready` is not defined
@@ -249,6 +250,7 @@ This file is a report of all errors and missing keys in the translation files of
 - Key `kf_disconnected` is not defined
 - Key `tt_desc` is not defined
 - Key `vaccine_syringe_desc` is not defined
+- Key `go_zombie_kills` is not defined
 - Key `report_instructions` is not defined
 - Key `power_vest` is not defined
 - Key `power_helmet` is not defined
@@ -368,6 +370,7 @@ This file is a report of all errors and missing keys in the translation files of
 - Key `km_suicide_finished_off` is not defined
 - Key `tt_desc` is not defined
 - Key `vaccine_syringe_desc` is not defined
+- Key `go_zombie_kills` is not defined
 - Key `create_team_force_start` is not defined
 - Key `create_team_ready` is not defined
 - Key `create_team_not_ready` is not defined
@@ -540,6 +543,7 @@ This file is a report of all errors and missing keys in the translation files of
 - Key `km_saw_down_you` is not defined
 - Key `tt_desc` is not defined
 - Key `vaccine_syringe_desc` is not defined
+- Key `go_zombie_kills` is not defined
 - Key `report_instructions` is not defined
 - Key `username_placeholder` is not defined
 - Key `power_vest` is not defined
@@ -728,6 +732,7 @@ This file is a report of all errors and missing keys in the translation files of
 - Key `km_suicide_finished_off` is not defined
 - Key `tt_desc` is not defined
 - Key `vaccine_syringe_desc` is not defined
+- Key `go_zombie_kills` is not defined
 - Key `create_team_force_start` is not defined
 - Key `create_team_not_ready` is not defined
 - Key `report_instructions` is not defined
@@ -1023,6 +1028,7 @@ This file is a report of all errors and missing keys in the translation files of
 - Key `kf_disconnected` is not defined
 - Key `km_saw_kill_you` is not defined
 - Key `km_saw_down_you` is not defined
+- Key `go_zombie_kills` is not defined
 - Key `report_instructions` is not defined
 - Key `power_vest` is not defined
 - Key `power_helmet` is not defined
@@ -1089,6 +1095,7 @@ This file is a report of all errors and missing keys in the translation files of
 - Key `settings_weapon_compare_condensed` is not defined
 - Key `msg_win` is not defined
 - Key `kf_disconnected` is not defined
+- Key `go_zombie_kills` is not defined
 - Key `report_instructions` is not defined
 - Key `plumpkin_shuffle` is not defined
 - Key `plumpkin_shuffle_desc` is not defined
@@ -1179,6 +1186,7 @@ This file is a report of all errors and missing keys in the translation files of
 - Key `km_suicide_finished_off` is not defined
 - Key `tt_desc` is not defined
 - Key `vaccine_syringe_desc` is not defined
+- Key `go_zombie_kills` is not defined
 - Key `create_team_force_start` is not defined
 - Key `create_team_not_ready` is not defined
 - Key `report_instructions` is not defined
@@ -1327,6 +1335,7 @@ This file is a report of all errors and missing keys in the translation files of
 - Key `km_saw_down_you` is not defined
 - Key `tt_desc` is not defined
 - Key `vaccine_syringe_desc` is not defined
+- Key `go_zombie_kills` is not defined
 - Key `report_instructions` is not defined
 - Key `power_vest` is not defined
 - Key `power_helmet` is not defined
@@ -1375,6 +1384,7 @@ This file is a report of all errors and missing keys in the translation files of
 - Key `settings_weapon_compare_condensed` is not defined
 - Key `msg_win` is not defined
 - Key `kf_disconnected` is not defined
+- Key `go_zombie_kills` is not defined
 - Key `report_instructions` is not defined
 - Key `plumpkin_shuffle` is not defined
 - Key `plumpkin_shuffle_desc` is not defined
@@ -1478,6 +1488,7 @@ This file is a report of all errors and missing keys in the translation files of
 - Key `km_suicide_finished_off` is not defined
 - Key `tt_desc` is not defined
 - Key `vaccine_syringe_desc` is not defined
+- Key `go_zombie_kills` is not defined
 - Key `create_team_force_start` is not defined
 - Key `create_team_ready` is not defined
 - Key `create_team_not_ready` is not defined
@@ -1622,6 +1633,7 @@ This file is a report of all errors and missing keys in the translation files of
 - Key `kf_disconnected` is not defined
 - Key `km_saw_kill_you` is not defined
 - Key `km_saw_down_you` is not defined
+- Key `go_zombie_kills` is not defined
 - Key `report_instructions` is not defined
 - Key `username_placeholder` is not defined
 - Key `power_vest` is not defined
@@ -1673,7 +1685,7 @@ This file is a report of all errors and missing keys in the translation files of
 - Key `overdrive` is not defined
 - Key `overdrive_desc` is not defined
 
-## 🇮🇹 Italiano (53% Complete) - it.hjson
+## 🇮🇹 Italiano (52% Complete) - it.hjson
 
 ### Invalid Keys
 
@@ -1777,6 +1789,7 @@ This file is a report of all errors and missing keys in the translation files of
 - Key `km_suicide_finished_off` is not defined
 - Key `tt_desc` is not defined
 - Key `vaccine_syringe_desc` is not defined
+- Key `go_zombie_kills` is not defined
 - Key `create_team_force_start` is not defined
 - Key `create_team_ready` is not defined
 - Key `create_team_not_ready` is not defined
@@ -2135,6 +2148,7 @@ This file is a report of all errors and missing keys in the translation files of
 
 - Key `msg_punishment_vpn_reason` is not defined
 - Key `msg_win` is not defined
+- Key `go_zombie_kills` is not defined
 - Key `report_instructions` is not defined
 
 ## 🇱🇹 Lietuvių (55% Complete) - lt.hjson
@@ -2224,6 +2238,7 @@ This file is a report of all errors and missing keys in the translation files of
 - Key `km_suicide_finished_off` is not defined
 - Key `tt_desc` is not defined
 - Key `vaccine_syringe_desc` is not defined
+- Key `go_zombie_kills` is not defined
 - Key `create_team_force_start` is not defined
 - Key `create_team_ready` is not defined
 - Key `create_team_not_ready` is not defined
@@ -2423,6 +2438,7 @@ This file is a report of all errors and missing keys in the translation files of
 - Key `km_suicide_finished_off` is not defined
 - Key `tt_desc` is not defined
 - Key `vaccine_syringe_desc` is not defined
+- Key `go_zombie_kills` is not defined
 - Key `create_team_force_start` is not defined
 - Key `create_team_ready` is not defined
 - Key `create_team_not_ready` is not defined
@@ -2554,6 +2570,7 @@ This file is a report of all errors and missing keys in the translation files of
 - Key `msg_win` is not defined
 - Key `bindings_use_consumable vaccine_syringe` is not defined
 - Key `kf_disconnected` is not defined
+- Key `go_zombie_kills` is not defined
 - Key `report_instructions` is not defined
 - Key `power_vest` is not defined
 - Key `power_helmet` is not defined
@@ -2662,6 +2679,7 @@ This file is a report of all errors and missing keys in the translation files of
 - Key `km_suicide_finished_off` is not defined
 - Key `tt_desc` is not defined
 - Key `vaccine_syringe_desc` is not defined
+- Key `go_zombie_kills` is not defined
 - Key `create_team_force_start` is not defined
 - Key `create_team_not_ready` is not defined
 - Key `report_instructions` is not defined
@@ -2834,6 +2852,7 @@ This file is a report of all errors and missing keys in the translation files of
 - Key `km_suicide_finished_off` is not defined
 - Key `tt_desc` is not defined
 - Key `vaccine_syringe_desc` is not defined
+- Key `go_zombie_kills` is not defined
 - Key `create_team_force_start` is not defined
 - Key `create_team_not_ready` is not defined
 - Key `report_instructions` is not defined
@@ -2962,6 +2981,7 @@ This file is a report of all errors and missing keys in the translation files of
 - Key `msg_win` is not defined
 - Key `bindings_use_consumable vaccine_syringe` is not defined
 - Key `kf_disconnected` is not defined
+- Key `go_zombie_kills` is not defined
 - Key `report_instructions` is not defined
 - Key `power_vest` is not defined
 - Key `power_helmet` is not defined
@@ -3028,6 +3048,7 @@ This file is a report of all errors and missing keys in the translation files of
 - Key `km_saw_down_you` is not defined
 - Key `tt_desc` is not defined
 - Key `vaccine_syringe_desc` is not defined
+- Key `go_zombie_kills` is not defined
 - Key `report_instructions` is not defined
 - Key `barrel_explosion` is not defined
 - Key `stove_explosion` is not defined
@@ -3049,7 +3070,7 @@ This file is a report of all errors and missing keys in the translation files of
 - Key `loot_baron_desc` is not defined
 - Key `baby_plumpkin_pie_desc` is not defined
 
-## 🇮🇳 தமிழ் (87% Complete) - ta.hjson
+## 🇮🇳 தமிழ் (86% Complete) - ta.hjson
 
 ### Invalid Keys
 
@@ -3075,6 +3096,7 @@ This file is a report of all errors and missing keys in the translation files of
 - Key `bindings_use_consumable vaccine_syringe` is not defined
 - Key `kf_impact_of` is not defined
 - Key `kf_disconnected` is not defined
+- Key `go_zombie_kills` is not defined
 - Key `report_instructions` is not defined
 - Key `power_vest` is not defined
 - Key `power_helmet` is not defined
@@ -3156,6 +3178,7 @@ This file is a report of all errors and missing keys in the translation files of
 - Key `km_saw_down_you` is not defined
 - Key `tt_desc` is not defined
 - Key `vaccine_syringe_desc` is not defined
+- Key `go_zombie_kills` is not defined
 - Key `create_team_force_start` is not defined
 - Key `create_team_not_ready` is not defined
 - Key `report_instructions` is not defined
@@ -3500,6 +3523,7 @@ This file is a report of all errors and missing keys in the translation files of
 - Key `msg_win` is not defined
 - Key `kf_impact_of` is not defined
 - Key `kf_disconnected` is not defined
+- Key `go_zombie_kills` is not defined
 - Key `report_instructions` is not defined
 
 ## 🇻🇳 Tiếng Việt (83% Complete) - vi.hjson
@@ -3534,6 +3558,7 @@ This file is a report of all errors and missing keys in the translation files of
 - Key `kf_disconnected` is not defined
 - Key `km_saw_kill_you` is not defined
 - Key `km_saw_down_you` is not defined
+- Key `go_zombie_kills` is not defined
 - Key `report_instructions` is not defined
 - Key `power_vest` is not defined
 - Key `power_helmet` is not defined
@@ -3811,5 +3836,6 @@ This file is a report of all errors and missing keys in the translation files of
 - Key `settings_cooler_weapon_gas` is not defined
 - Key `msg_win` is not defined
 - Key `kf_disconnected` is not defined
+- Key `go_zombie_kills` is not defined
 - Key `report_instructions` is not defined
 
