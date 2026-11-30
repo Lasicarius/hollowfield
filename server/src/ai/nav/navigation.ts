@@ -85,7 +85,6 @@ export class Navigation {
         this.buildTime = performance.now() - start;
 
         if (options.subscribe ?? true) {
-            // biome-ignore lint/complexity/noUselessThisAlias: the plugin class below needs the instance
             const nav = this;
             game.pluginManager.loadPlugin(class NavigationUpdates extends GamePlugin {
                 protected initListeners(): void {
@@ -144,7 +143,7 @@ export class Navigation {
         const allowDoors = options.doors ?? true;
         const allowBreaking = options.breaking ?? false;
 
-        const start = this._snap(from, Math.max(4, grid.cellSize * 2));
+        const start = this._snap(from, Math.max(4, grid.cellSize * 2), false);
         const goal = this.nearestWalkable(to);
         if (start === undefined || goal === undefined) return undefined;
 
@@ -226,9 +225,8 @@ export class Navigation {
         const queue = [startCell];
         let pick = startCell;
         let count = 0;
-        for (let i = 0; i < queue.length; i++) {
-            const c = queue[i];
-            if (grid.free(layer, c) && layer.stairTo[c] === NO_STAIR) {
+        for (const c of queue) { // grows while it is walked
+            if (grid.free(layer, c) && layer.stairTo[c] === NO_STAIR && (layer.ground[c] & Ground.Void) === 0) {
                 // reservoir sampling: every reachable cell equally likely
                 if (Math.random() * ++count < 1) pick = c;
             }
@@ -271,14 +269,15 @@ export class Navigation {
         return true;
     }
 
-    /** Snaps a point to where a player fits, searching outwards up to `maxDistance`. */
-    private _snap(p: NavPoint, maxDistance: number): NavPoint | undefined {
+    /** Snaps a point to where a player fits, searching outwards up to `maxDistance` (avoiding floorless cells unless told not to). */
+    private _snap(p: NavPoint, maxDistance: number, avoidVoid = true): NavPoint | undefined {
+        const voidMask = avoidVoid ? Ground.Void : 0;
         const grid = this.grid;
         const layer = grid.gridFor(p.layer);
         if (layer === undefined) return undefined;
 
         const cell = grid.cellOf(p.x, p.y);
-        if (grid.free(layer, cell) && this.bodyClear(p.x, p.y, p.x, p.y, p.layer, grid.playerRadius)) {
+        if (grid.free(layer, cell) && (layer.ground[cell] & voidMask) === 0 && this.bodyClear(p.x, p.y, p.x, p.y, p.layer, grid.playerRadius)) {
             return { x: p.x, y: p.y, layer: p.layer };
         }
 
@@ -297,7 +296,7 @@ export class Navigation {
                 for (let x = cx - ring; x <= cx + ring; x += edge ? 1 : 2 * ring) {
                     if (x < 0 || x >= width) continue;
                     const c = y * width + x;
-                    if (!grid.free(layer, c)) continue;
+                    if (!grid.free(layer, c) || (layer.ground[c] & voidMask)) continue;
                     const st = layer.stairTo[c];
                     if (st !== NO_STAIR && st !== layer.layer) continue;
                     const dx = (x + 0.5) * cs - p.x;

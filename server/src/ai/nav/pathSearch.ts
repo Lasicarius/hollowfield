@@ -11,7 +11,7 @@ import { Blocker, Ground, NO_STAIR, type NavGrid } from "./navGrid";
     `stairTo`), exactly as `Player.update` does.
 
     Costs are in units of distance: a step costs its length, times `waterCost` in
-    water, plus `doorCost` for a cell under a closed door and `breakableCost` for a
+    water, plus `doorCost` for a cell under a door and `breakableCost` for a
     cell under a breakable obstacle (only when breaking is allowed).
 
     The scratch arrays are allocated once per grid (5 bytes per node) and only the

@@ -3,7 +3,7 @@ import { CircleHitbox } from "@common/utils/hitbox";
 import { Tuning } from "../../data/tuning";
 import { type Obstacle } from "../../objects/obstacle";
 import { type Player } from "../../objects/player";
-import { Blocker, NO_STAIR } from "./navGrid";
+import { Blocker, NO_STAIR, obstacleBlocker } from "./navGrid";
 import { type NavPath, type Navigation, type NavPoint, type PathOptions } from "./navigation";
 
 /*
@@ -33,12 +33,17 @@ import { type NavPath, type Navigation, type NavPoint, type PathOptions } from "
       the goal, so the brain can choose another.
 
     What it leaves to the brain:
-    - `door`: a closed door on the way within `Tuning.ai.reportDistance`. When
-      `doorInReach` is true an Interact action opens it (the engine opens doors away
-      from the player). Do not send Interact when it is not reported: Interact
-      toggles, and would close an open door.
-    - `blocker`: a breakable obstacle in the way (only when breaking is allowed, or
-      when walking has stalled against one). Hit it.
+    - `door`: a door in the way within `Tuning.ai.reportDistance`: a closed one, or
+      an open one whose leaf stands across the path. When `doorInReach` is true an
+      Interact action toggles it (the engine opens doors away from the player, so
+      a leaf in the way is swung shut and then opened the other way). Do not send
+      Interact when no door is reported: Interact toggles, and would close a door
+      that is open and out of the way.
+    - `blocker`: a breakable obstacle in the way: on the path when the options
+      allow breaking (`follower.options = { breaking: true }`), or the one the body
+      is stuck against. Hit it when `blockerInReach`: hold the attack and keep
+      walking, facing the nearest point of its hitbox. While a door or blocker is in
+      reach the follower does not count the standing still as being stuck.
 */
 
 export interface FollowStep {
@@ -50,15 +55,17 @@ export interface FollowStep {
     readonly unreachable: boolean
     /** Waiting for a path search slot this tick; the angle is still given when it is safe. */
     readonly waiting: boolean
-    /** A closed door ahead on the path. */
+    /** A door ahead on the path: closed, or open with its leaf across the path. */
     readonly door?: Obstacle
     /** The door is within the engine's interact range now. */
     readonly doorInReach: boolean
     /** A breakable obstacle in the way. */
     readonly blocker?: Obstacle
+    /** The blocker is close enough to hit with fists (within 1.5 units of the body). */
+    readonly blockerInReach: boolean
 }
 
-const IDLE: FollowStep = { arrived: false, unreachable: false, waiting: false, doorInReach: false };
+const IDLE: FollowStep = { arrived: false, unreachable: false, waiting: false, doorInReach: false, blockerInReach: false };
 
 export class PathFollower {
     private _goal?: NavPoint;
@@ -226,9 +233,16 @@ export class PathFollower {
         const wp = pts[this._index];
         let angle = Math.atan2(wp.y - py, wp.x - px);
 
-        // What is ahead: a closed door, or a breakable obstacle
-        const { door, blocker } = this._lookAhead(px, py, layer, pts, this._index);
-        const doorInReach = door !== undefined && door.hitbox.collidesWith(this._probeAt(px, py));
+        // What is ahead: a door, or a breakable obstacle
+        const ahead = this._lookAhead(px, py, layer, pts, this._index);
+        const door = ahead.door;
+        // Something breakable the body is pressed against, in the walking direction, comes first
+        const blocker = ahead.blocker === undefined
+            ? undefined
+            : this._breakableTouching(px, py, layer, angle) ?? ahead.blocker;
+        const doorInReach = door?.hitbox.collidesWith(this._probeAt(px, py, 3)) ?? false;
+        // While the brain is opening a door or hitting a crate the player stands still: not stuck
+        const busy = doorInReach || (blocker?.hitbox.collidesWith(this._probeAt(px, py, this.nav.grid.playerRadius + 1.5)) ?? false);
 
         // Stuck?
         let blockerOut = blocker;
@@ -236,7 +250,7 @@ export class PathFollower {
             angle = this._sidestepAngle;
         } else if (now - this._anchorTime >= Tuning.ai.stuckTime * 1000) {
             const progress = Math.hypot(px - this._anchorX, py - this._anchorY);
-            if (progress < Tuning.ai.stuckDistance && !doorInReach) {
+            if (progress < Tuning.ai.stuckDistance && !busy) {
                 // Another body on the goal: close enough
                 if (layer === target.layer && distGoal <= Tuning.ai.arriveDistance + 2 * nav.grid.playerRadius + 0.5) {
                     this._arrived = true;
@@ -268,12 +282,14 @@ export class PathFollower {
             waiting: false,
             door,
             doorInReach,
-            blocker: blockerOut
+            blocker: blockerOut,
+            blockerInReach: blockerOut?.hitbox.collidesWith(this._probeAt(px, py, this.nav.grid.playerRadius + 1.5)) ?? false
         });
     }
 
-    private _probeAt(x: number, y: number): CircleHitbox {
+    private _probeAt(x: number, y: number, radius: number): CircleHitbox {
         const p = this._interactProbe;
+        p.radius = radius;
         p.position.x = x;
         p.position.y = y;
         return p;
@@ -306,7 +322,7 @@ export class PathFollower {
         return this._out({ ...IDLE, unreachable: true });
     }
 
-    /** The first closed door or breakable obstacle on the next legs, within `reportDistance`. */
+    /** The first door or breakable obstacle on the next legs, within `reportDistance`. */
     private _lookAhead(
         px: number, py: number, layer: Layer, pts: readonly NavPoint[], index: number
     ): { door?: Obstacle, blocker?: Obstacle } {
@@ -331,11 +347,11 @@ export class PathFollower {
                 if (b === Blocker.None) continue;
                 if (b & Blocker.Door) {
                     const door = lg.doors.get(c);
-                    if (door && !door.dead && door.door && !door.door.isOpen) return { door };
+                    if (door && !door.dead && door.door) return { door };
                 }
-                if (b & Blocker.Break) {
-                    const o = lg.breakables.get(c);
-                    if (o && !o.dead) return { blocker: o };
+                if ((b & Blocker.Break) && this.options.breaking) {
+                    const o = this._nearestBreakable(c, layer, px, py);
+                    if (o) return { blocker: o };
                 }
             }
             budget -= use;
@@ -343,6 +359,46 @@ export class PathFollower {
             ay = p.y;
         }
         return {};
+    }
+
+    /** The nearest breakable obstacle within hitting reach and roughly ahead (within 70 degrees of `angle`). */
+    private _breakableTouching(px: number, py: number, layer: Layer, angle: number): Obstacle | undefined {
+        const probe = this._probeAt(px, py, this.nav.grid.playerRadius + 1.5);
+        const cos = Math.cos(angle);
+        const sin = Math.sin(angle);
+        let best: Obstacle | undefined;
+        let bestD = Infinity;
+        for (const o of this.nav.game.grid.intersectsHitbox(probe, layer)) {
+            if (!o.isObstacle || o.dead || !o.collidable || o.definition.isStair) continue;
+            if (obstacleBlocker(o) !== Blocker.Break || !o.hitbox.collidesWith(probe)) continue;
+            const dx = o.position.x - px;
+            const dy = o.position.y - py;
+            const d = Math.hypot(dx, dy);
+            if (d > 0 && (dx * cos + dy * sin) / d < 0.34) continue;
+            if (d < bestD) {
+                bestD = d;
+                best = o;
+            }
+        }
+        return best;
+    }
+
+    /** Of the breakable obstacles covering a cell (crates are often stacked), the one nearest the player. */
+    private _nearestBreakable(cell: number, layer: Layer, px: number, py: number): Obstacle | undefined {
+        const grid = this.nav.grid;
+        const probe = this._probeAt(grid.centerX(cell), grid.centerY(cell), grid.bodyRadius);
+        let best: Obstacle | undefined;
+        let bestD = Infinity;
+        for (const o of this.nav.game.grid.intersectsHitbox(probe, layer)) {
+            if (!o.isObstacle || o.dead || !o.collidable || o.definition.isStair) continue;
+            if (obstacleBlocker(o) !== Blocker.Break || !o.hitbox.collidesWith(probe)) continue;
+            const d = Math.hypot(o.position.x - px, o.position.y - py);
+            if (d < bestD) {
+                bestD = d;
+                best = o;
+            }
+        }
+        return best;
     }
 
     /** A breakable obstacle right in front of the player, if walking has stalled against one. */
@@ -353,8 +409,8 @@ export class PathFollower {
         for (let d = 1; d <= 4; d++) {
             const c = grid.cellOf(px + Math.cos(angle) * d * 1.5, py + Math.sin(angle) * d * 1.5);
             if ((lg.blockers[c] & Blocker.Break) !== 0) {
-                const o = lg.breakables.get(c);
-                if (o && !o.dead) return o;
+                const o = this._nearestBreakable(c, layer, px, py);
+                if (o) return o;
             }
             if (lg.stairTo[c] !== NO_STAIR) break;
         }

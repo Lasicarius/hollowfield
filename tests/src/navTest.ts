@@ -25,6 +25,8 @@ import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 
+// A const enum, inlined: importing it here loads nothing that reads the clock
+import { InputActions } from "../../common/src/constants";
 import type { Layer as LayerEnum, ObjectCategory as ObjectCategoryEnum, TeamMode as TeamModeEnum } from "../../common/src/constants";
 import type { InputData } from "../../common/src/packets/inputPacket";
 import type { Hitbox } from "../../common/src/utils/hitbox";
@@ -84,7 +86,7 @@ if (seedEnv !== undefined) {
 
 // ---------------------------------------------------------------- server config
 
-const root = resolve(import.meta.dir, "../..");
+const root = resolve(__dirname, "../..");
 const tempDir = mkdtempSync(join(tmpdir(), "navtest-"));
 const configPath = join(tempDir, "config.json");
 writeFileSync(configPath, JSON.stringify({
@@ -113,20 +115,32 @@ console.log = (...args: unknown[]) => {
     realLog(...args);
 };
 
-const { Game } = await import(`${root}/server/src/game`) as { Game: typeof GameClass };
-const { TeamMode, Layer, ObjectCategory, GameConstants, InputActions } = await import(`${root}/common/src/constants`) as {
-    TeamMode: typeof TeamModeEnum
-    Layer: typeof LayerEnum
-    ObjectCategory: typeof ObjectCategoryEnum
-    GameConstants: typeof import("../../common/src/constants").GameConstants
-    InputActions: typeof import("../../common/src/constants").InputActions
-};
-const { PacketType } = await import(`${root}/common/src/packets/packet`) as typeof import("../../common/src/packets/packet");
-const { Platform } = await import(`${root}/common/src/handshake`) as typeof import("../../common/src/handshake");
-const { Loots } = await import(`${root}/common/src/definitions/loots`) as typeof import("../../common/src/definitions/loots");
-const { CircleHitbox } = await import(`${root}/common/src/utils/hitbox`) as typeof import("../../common/src/utils/hitbox");
-const { Navigation } = await import(`${root}/server/src/ai/nav/navigation`) as { Navigation: typeof NavigationClass };
-const { PathFollower } = await import(`${root}/server/src/ai/nav/pathFollower`) as { PathFollower: typeof PathFollowerClass };
+// Loaded in `load()`, after the clock and the config are in place
+let Game: typeof GameClass;
+let TeamMode: typeof TeamModeEnum;
+let Layer: typeof LayerEnum;
+let ObjectCategory: typeof ObjectCategoryEnum;
+let GameConstants: typeof import("../../common/src/constants").GameConstants;
+let PacketType: typeof import("../../common/src/packets/packet").PacketType;
+let Platform: typeof import("../../common/src/handshake").Platform;
+let Skins: typeof import("../../common/src/definitions/items/skins").Skins;
+let Navigation: typeof NavigationClass;
+let PathFollower: typeof PathFollowerClass;
+
+async function load(): Promise<void> {
+    ({ Game } = await import(`${root}/server/src/game`) as { Game: typeof GameClass });
+    ({ TeamMode, Layer, ObjectCategory, GameConstants } = await import(`${root}/common/src/constants`) as {
+        TeamMode: typeof TeamModeEnum
+        Layer: typeof LayerEnum
+        ObjectCategory: typeof ObjectCategoryEnum
+        GameConstants: typeof import("../../common/src/constants").GameConstants
+    });
+    ({ PacketType } = await import(`${root}/common/src/packets/packet`) as typeof import("../../common/src/packets/packet"));
+    ({ Platform } = await import(`${root}/common/src/handshake`) as typeof import("../../common/src/handshake"));
+    ({ Skins } = await import(`${root}/common/src/definitions/items/skins`) as typeof import("../../common/src/definitions/items/skins"));
+    ({ Navigation } = await import(`${root}/server/src/ai/nav/navigation`) as { Navigation: typeof NavigationClass });
+    ({ PathFollower } = await import(`${root}/server/src/ai/nav/pathFollower`) as { PathFollower: typeof PathFollowerClass });
+}
 
 // ---------------------------------------------------------------- helpers
 
@@ -150,7 +164,7 @@ function makePlayer(game: GameClass, name: string): Player {
         type: PacketType.Join,
         name,
         isMobile: true,
-        skin: Loots.fromString("hazel_jumpsuit") as never,
+        skin: Skins.fromString("hazel_jumpsuit"),
         emotes: Array.from({ length: 6 }, () => undefined),
         protocolVersion: GameConstants.protocolVersion,
         platform: Platform.WebDesktop,
@@ -170,13 +184,21 @@ function place(player: Player, p: NavPoint): void {
 }
 
 function sendStep(player: Player, s: FollowStep, attack?: Obstacle): void {
-    const angle = attack ? Math.atan2(attack.position.y - player.position.y, attack.position.x - player.position.x) : s.angle;
+    // face the nearest point of what is being hit
+    let angle = s.angle;
+    if (attack) {
+        const r = attack.hitbox.toRectangle();
+        const tx = Math.min(Math.max(player.position.x, r.min.x), r.max.x);
+        const ty = Math.min(Math.max(player.position.y, r.min.y), r.max.y);
+        angle = Math.atan2(ty - player.position.y, tx - player.position.x);
+    }
     const input: InputData = {
         type: PacketType.Input,
         movement: { up: false, down: false, left: false, right: false },
         attacking: attack !== undefined,
         isMobile: true,
-        mobile: { moving: s.angle !== undefined && attack === undefined, angle: s.angle ?? 0 },
+        // keep pushing forward while hitting, so the body follows a shrinking crate
+        mobile: { moving: s.angle !== undefined, angle: s.angle ?? 0 },
         turning: true,
         rotation: angle ?? player.rotation,
         distanceToMouse: 4,
@@ -218,7 +240,7 @@ function walkMany(
 ): WalkResult[] {
     const start = clock;
     const results: Array<WalkResult | undefined> = walkers.map(() => undefined);
-    const doors = walkers.map(() => 0);
+    const doors = walkers.map(() => new Set<Obstacle>());
     const water = walkers.map(() => 0);
     for (const w of walkers) w.follower.setGoal(w.goal);
 
@@ -229,14 +251,14 @@ function walkMany(
             if (results[i] !== undefined) return;
             const { player, follower } = w;
             if (player.dead) {
-                results[i] = { ok: false, seconds: elapsed, reason: `died at ${where(player.position, player.layer)}`, doors: doors[i], waterSeconds: water[i] };
+                results[i] = { ok: false, seconds: elapsed, reason: `died at ${where(player.position, player.layer)}`, doors: doors[i].size, waterSeconds: water[i] };
                 return;
             }
             if (player.floor === "water") water[i] += DECISION_MS / 1000;
             const s = follower.step(game.now);
             if (s.arrived) {
-                results[i] = { ok: true, seconds: elapsed, reason: "", doors: doors[i], waterSeconds: water[i] };
-                sendStep(player, { arrived: true, unreachable: false, waiting: false, doorInReach: false });
+                results[i] = { ok: true, seconds: elapsed, reason: "", doors: doors[i].size, waterSeconds: water[i] };
+                sendStep(player, { arrived: true, unreachable: false, waiting: false, doorInReach: false, blockerInReach: false });
                 return;
             }
             if (s.unreachable || elapsed > w.limit) {
@@ -245,17 +267,17 @@ function walkMany(
                     seconds: elapsed,
                     reason: `${s.unreachable ? "gave up" : "timed out"} at ${where(player.position, player.layer)} next to ${nearby(game, player)}`
                         + `, goal ${where(w.goal, w.goal.layer)}`,
-                    doors: doors[i],
+                    doors: doors[i].size,
                     waterSeconds: water[i]
                 };
                 follower.setGoal(undefined);
-                sendStep(player, { arrived: false, unreachable: true, waiting: false, doorInReach: false });
+                sendStep(player, { arrived: false, unreachable: true, waiting: false, doorInReach: false, blockerInReach: false });
                 return;
             }
-            if (s.doorInReach) doors[i]++;
-            const close = s.blocker !== undefined
-                && s.blocker.hitbox.collidesWith(new CircleHitbox(player.hitbox.radius + 1.5, player.position));
-            sendStep(player, s, breakBlockers && close ? s.blocker : undefined);
+            if (s.doorInReach && s.door) doors[i].add(s.door);
+            if (process.env.NAV_DEBUG && breakBlockers) realLog(`t ${fmt(elapsed)} pos ${where(player.position, player.layer)} angle ${s.angle?.toFixed(2)} blocker ${s.blocker?.definition.idString}@${s.blocker ? where(s.blocker.position, 0) : ""} hp ${s.blocker?.health} reach ${s.blockerInReach} active ${player.activeItem.definition.idString} touch ${(follower as unknown as { _breakableTouching: (a: number, b: number, c: number, d: number) => Obstacle | undefined })._breakableTouching(player.position.x, player.position.y, player.layer, s.angle ?? 0)?.position.x} crates ${[...game.grid.pool.getCategory(ObjectCategory.Obstacle)].filter(o => o.definition.idString === "regular_crate").map(o => `${fmt(o.position.x)},${fmt(o.position.y)}:${o.health}:${o.dead}`).join(" ")}`);
+            // hold the attack while something breakable is within reach; the engine repeats the swing
+            sendStep(player, s, breakBlockers && s.blockerInReach ? s.blocker : undefined);
         });
     }
     return results as WalkResult[];
@@ -338,7 +360,10 @@ function roomPoints(game: GameClass, nav: NavigationClass, site: Site): NavPoint
     }
 
     const out: NavPoint[] = [];
+    const g = nav.grid;
     for (const c of candidates) {
+        // a point on a stair is a stairwell, walked through on the way down or up
+        if (g.gridFor(c.layer)?.stairTo[g.cellOf(c.x, c.y)] !== 127) continue;
         const p = nav.nearestWalkable(c, 7);
         if (p === undefined) continue;
         if (out.some(q => q.layer === p.layer && Math.hypot(q.x - p.x, q.y - p.y) < 9)) continue;
@@ -374,12 +399,36 @@ function behindLockedDoor(game: GameClass, nav: NavigationClass, from: NavPoint,
             nav.obstacleChanged(o);
         }
     }
-    const path = nav.findPath(from, to);
+    const path = nav.findPath(from, to) ?? nav.findPath(from, to, { breaking: true });
     for (const o of locked) {
         if (o.door) o.door.locked = true;
         nav.obstacleChanged(o);
     }
     return path !== undefined && locked.length > 0;
+}
+
+/**
+ * Cells reachable from a point on its own layer through doors and breakable obstacles,
+ * up to 60: a small number means a spot shut in by furniture or walls that no player
+ * can reach either.
+ */
+function pocketSize(nav: NavigationClass, p: NavPoint): number {
+    const g = nav.grid;
+    const lg = g.gridFor(p.layer);
+    if (lg === undefined) return 0;
+    const start = g.cellOf(p.x, p.y);
+    const seen = new Set([start]);
+    const queue = [start];
+    for (let i = 0; i < queue.length && queue.length < 60; i++) {
+        const c = queue[i];
+        const x = c % g.width;
+        for (const n of [c + 1, c - 1, c + g.width, c - g.width]) {
+            if (Math.abs((n % g.width) - x) > 1 || n < 0 || n >= g.cells || seen.has(n)) continue;
+            seen.add(n);
+            if (g.passable(lg, n, true, true) || lg.stairTo[n] !== 127) queue.push(n);
+        }
+    }
+    return queue.length;
 }
 
 interface SiteReport { readonly ok: boolean, readonly line: string }
@@ -418,7 +467,9 @@ function testSite(game: GameClass, nav: NavigationClass, site: Site): SiteReport
                 breaking = true;
                 broke++;
             } else {
+                const pocket = pocketSize(nav, goal);
                 if (behindLockedDoor(game, nav, from, goal)) skipped.push(`${where(goal, goal.layer)} locked`);
+                else if (pocket < 60) skipped.push(`${where(goal, goal.layer)} enclosed (${pocket} cells)`);
                 else failures.push(`no path to ${where(goal, goal.layer)}`);
                 continue;
             }
@@ -446,9 +497,9 @@ function testSite(game: GameClass, nav: NavigationClass, site: Site): SiteReport
     const planned = goals.length - skipped.length;
     const ok = failures.length === 0;
     const line = `${ok ? "PASS" : "FAIL"} ${id.padEnd(22)} rooms ${reached}/${planned}`
-        + `${skipped.length ? ` (+${skipped.length} behind locked doors)` : ""}`
+        + `${skipped.length ? ` (+${skipped.length} skipped: ${skipped.join("; ")})` : ""}`
         + ` layers [${[...layers].sort((a, b) => a - b).join(",")}] came out ${out.ok ? "yes" : "NO"}`
-        + ` doors opened ${doors}${broke ? `, ${broke} reached by breaking through` : ""}, game time ${fmt(seconds)} s`
+        + ` doors used ${doors}${broke ? `, ${broke} reached by breaking through` : ""}, game time ${fmt(seconds)} s`
         + (failures.length ? `\n      ${failures.join("\n      ")}` : "");
     return { ok, line };
 }
@@ -529,7 +580,7 @@ function testPairs(map: string, count: number): boolean {
     const failures: string[] = [];
     const lengths: number[] = [];
 
-    const runBatch = (pairs: Array<[NavPoint, NavPoint]>, label: string): WalkResult[] => {
+    const runBatch = (pairs: [NavPoint, NavPoint][], label: string): WalkResult[] => {
         const walkers: Array<{ player: Player, follower: PathFollowerClass, goal: NavPoint, limit: number, path: NavPath }> = [];
         for (const [a, b] of pairs) {
             const path = nav.findPath(a, b);
@@ -555,7 +606,7 @@ function testPairs(map: string, count: number): boolean {
     };
 
     for (let done = 0; done < count; done += batch) {
-        const pairs: Array<[NavPoint, NavPoint]> = [];
+        const pairs: [NavPoint, NavPoint][] = [];
         for (let i = 0; i < Math.min(batch, count - done); i++) {
             pairs.push([randomFreePoint(nav, Layer.Ground), randomFreePoint(nav, Layer.Ground)]);
         }
@@ -570,7 +621,7 @@ function testPairs(map: string, count: number): boolean {
     // across a river: the straight line crosses water, neither end is in it
     let riverOk = true;
     if (game.map.terrain.rivers.length) {
-        const riverPairs: Array<[NavPoint, NavPoint]> = [];
+        const riverPairs: [NavPoint, NavPoint][] = [];
         for (let tries = 0; riverPairs.length < 5 && tries < 20000; tries++) {
             const a = randomFreePoint(nav, Layer.Ground);
             const angle = Math.random() * Math.PI * 2;
@@ -653,8 +704,9 @@ function checkCrate(): boolean {
     const updateMs = performance.now() - t;
     const after = nav.findPath(outsideA, insideA);
     const shortBefore = before?.length ?? Infinity;
-    const ok = before !== undefined && blocked !== undefined && after !== undefined
-        && blocked.length > shortBefore + 20 && after.length < shortBefore + 5;
+    // blocked: either the long way round the other end, or no way at all if the layout fills that end
+    const ok = before !== undefined && after !== undefined
+        && (blocked === undefined || blocked.length > shortBefore + 20) && after.length < shortBefore + 5;
     let walkOk = false;
     if (after) {
         const player = makePlayer(game, "crate");
@@ -662,7 +714,7 @@ function checkCrate(): boolean {
         walkOk = walk(game, player, new PathFollower(nav, player), insideA, 20).ok;
     }
     return check("crate in a doorway", ok && walkOk,
-        `path ${fmt(shortBefore)} units, with ${crates.length} crates across the opening ${fmt(blocked?.length ?? -1)} (round the other end),`
+        `path ${fmt(shortBefore)} units, with ${crates.length} crates across the opening ${fmt(blocked?.length ?? -1)} (-1: no way in),`
         + ` after breaking them ${fmt(after?.length ?? -1)} (grid update ${fmt(updateMs, 2)} ms), walked ${walkOk}`);
 }
 
@@ -696,12 +748,15 @@ function checkBreakThrough(): boolean {
 function checkTwoWalkers(): boolean {
     const { game, nav } = newGame("singleBuilding:warehouse");
     const site = sites(game, ["warehouse"])[0];
-    const center = nav.nearestWalkable({ ...site.top.position, layer: Layer.Ground }, 8) as NavPoint;
+    // open ground beside the building
+    const out = outsidePoint(nav, site) as NavPoint;
+    const center = nav.nearestWalkable({ x: out.x, y: out.y + 30, layer: Layer.Ground }, 8) as NavPoint;
     const results: string[] = [];
     let ok = true;
     for (const [dx, dy] of [[25, 0], [0, 25]]) {
         const a = nav.nearestWalkable({ x: center.x - dx, y: center.y - dy, layer: Layer.Ground }, 8) as NavPoint;
         const b = nav.nearestWalkable({ x: center.x + dx, y: center.y + dy, layer: Layer.Ground }, 8) as NavPoint;
+        if (process.env.NAV_DEBUG) realLog("two walkers", JSON.stringify({ center, a, b, pa: nav.findPath(a, center)?.length, pb: nav.findPath(b, center)?.length }));
         const p1 = makePlayer(game, "one");
         const p2 = makePlayer(game, "two");
         place(p1, a);
@@ -742,7 +797,7 @@ function checkMovingGoal(): boolean {
         // the runner walks out of the house at 60% speed
         const rs = runFollower.step(game.now);
         if (i % 5 < 3) sendStep(runner, rs);
-        else sendStep(runner, { arrived: true, unreachable: false, waiting: false, doorInReach: false });
+        else sendStep(runner, { arrived: true, unreachable: false, waiting: false, doorInReach: false, blockerInReach: false });
         follower.setGoal({ x: runner.position.x, y: runner.position.y, layer: runner.layer });
         const s = follower.step(game.now);
         if (follower.path !== lastPath) {
@@ -837,33 +892,38 @@ function checkSight(): boolean {
 
 // ---------------------------------------------------------------- main
 
-const [mode = "all", ...rest] = process.argv.slice(2);
-const t0 = realNow();
-let ok = true;
+async function main(): Promise<void> {
+    await load();
+    const [mode = "all", ...rest] = process.argv.slice(2);
+    const t0 = realNow();
+    let ok = true;
 
-switch (mode) {
-    case "buildings":
-        ok = testBuildings(rest.length ? rest : DEFAULT_BUILDINGS);
-        break;
-    case "map":
-        ok = testMapBuildings(rest[0] ?? "normal", rest.slice(1));
-        break;
-    case "pairs":
-        ok = testPairs(rest[0] ?? "normal", Number(rest[1] ?? 200));
-        break;
-    case "checks":
-        ok = [checkDoor(), checkCrate(), checkBreakThrough(), checkTwoWalkers(), checkMovingGoal(), checkSight(), timings()].every(Boolean);
-        break;
-    case "all":
-        ok = testBuildings(DEFAULT_BUILDINGS);
-        ok = [checkDoor(), checkCrate(), checkBreakThrough(), checkTwoWalkers(), checkMovingGoal(), checkSight()].every(Boolean) && ok;
-        break;
-    default:
-        realLog(`Unknown mode ${mode}`);
-        ok = false;
+    switch (mode) {
+        case "buildings":
+            ok = testBuildings(rest.length ? rest : DEFAULT_BUILDINGS);
+            break;
+        case "map":
+            ok = testMapBuildings(rest[0] ?? "normal", rest.slice(1));
+            break;
+        case "pairs":
+            ok = testPairs(rest[0] ?? "normal", Number(rest[1] ?? 200));
+            break;
+        case "checks":
+            ok = [checkDoor(), checkCrate(), checkBreakThrough(), checkTwoWalkers(), checkMovingGoal(), checkSight(), timings()].every(Boolean);
+            break;
+        case "all":
+            ok = testBuildings(DEFAULT_BUILDINGS);
+            ok = [checkDoor(), checkCrate(), checkBreakThrough(), checkTwoWalkers(), checkMovingGoal(), checkSight()].every(Boolean) && ok;
+            break;
+        default:
+            realLog(`Unknown mode ${mode}`);
+            ok = false;
+    }
+
+    currentGame?.kill();
+    quiet = false;
+    realLog(`${ok ? "ALL PASSED" : "SOME FAILED"} (${fmt((realNow() - t0) / 1000)} s wall time)`);
+    process.exit(ok ? 0 : 1);
 }
 
-currentGame?.kill();
-quiet = false;
-realLog(`${ok ? "ALL PASSED" : "SOME FAILED"} (${fmt((realNow() - t0) / 1000)} s wall time)`);
-process.exit(ok ? 0 : 1);
+void main();

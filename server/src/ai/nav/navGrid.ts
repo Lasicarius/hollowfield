@@ -19,7 +19,7 @@ import { type Obstacle } from "../../objects/obstacle";
 
     - nothing (walkable),
     - something solid (`Hard`): a wall, a tree, a locked door, the map edge,
-    - a closed door that can be opened (`Door`),
+    - a door that can be opened (`Door`): a closed one, or the leaf of an open one,
     - something that can be broken (`Break`): a crate, a barrel, a fence.
 
     A second byte holds what the ground is (`Water` slows a player) and whether the
@@ -49,7 +49,13 @@ export const enum Blocker {
 export const enum Ground {
     Dry = 0,
     Water = 1,
-    Outside = 2
+    Outside = 2,
+    /**
+     * A basement or upper-floor cell with no floor under it. Walkable (the engine
+     * does not stop anyone there), but not a place to send someone: snapping and
+     * random points avoid it.
+     */
+    Void = 4
 }
 
 /** `stairTo` value of a cell that no stair touches. */
@@ -62,7 +68,7 @@ export class LayerGrid {
     readonly ground: Uint8Array;
     /** The layer a player on this layer ends up on when standing on the cell, or {@link NO_STAIR}. */
     readonly stairTo: Int8Array;
-    /** The closed door behind each `Door` cell. */
+    /** The door behind each `Door` cell. */
     readonly doors = new Map<number, Obstacle>();
     /** The breakable obstacle behind each `Break` cell. */
     readonly breakables = new Map<number, Obstacle>();
@@ -79,7 +85,8 @@ export function obstacleBlocker(obstacle: Obstacle): Blocker {
     const def = obstacle.definition;
     if (obstacle.door !== undefined) {
         const door = obstacle.door;
-        if (door.isOpen) return Blocker.Hard; // the open leaf is a wall until it closes again
+        // An open leaf in the way can be swung shut and opened again the other way, so
+        // it counts as a door too.
         if (
             door.locked
             || (def as { automatic?: boolean }).automatic
@@ -401,7 +408,9 @@ export class NavGrid {
                     const floor = floors?.[c] ?? 0;
                     if (floor !== 0) {
                         if (floor === 2) ground[c] = Ground.Water;
-                    } else if (ground0 && inside[c] !== 1) {
+                    } else if (!ground0) {
+                        ground[c] = Ground.Void;
+                    } else if (inside[c] !== 1) {
                         ground[c] = Ground.Water; // the ocean, or a river
                     }
                 }
