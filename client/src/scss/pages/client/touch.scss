@@ -34,11 +34,20 @@ $tap: 44px; // smallest tap target (Apple's guideline; Android's 48dp is close t
         text-size-adjust: 100%;
     }
 
-    // No callout (save image, open link) on a long press during play
+    // No callout (save image, open link) and no text selection on a long press during play.
+    // Safari only knows the prefixed -webkit-user-select. The menu's text fields are outside #game.
     html.touch-device #game,
     html.touch-device #game *,
     html.touch-device #rotate-overlay {
         -webkit-touch-callout: none;
+        -webkit-user-select: none;
+        user-select: none;
+    }
+
+    // ...except the frame-rate readout, which is there to be copied
+    html.touch-device #game #frame-stats {
+        -webkit-user-select: text;
+        user-select: text;
     }
 
     // ---- Rotate prompt: a phone held upright during a match ----
@@ -72,10 +81,10 @@ $tap: 44px; // smallest tap target (Apple's guideline; Android's 48dp is close t
         }
     }
 
-    // A match is running while the canvas carries `active` (added when joined,
-    // removed when the player is back on the menu)
+    // `in-play` is on <html> while the player controls a character (set in
+    // `scripts/utils/mobile.ts`): not on the end screen, while spectating or on the menu
     @media (orientation: portrait) {
-        html.touch-device body:has(#game-canvas.active) #rotate-overlay {
+        html.touch-device.in-play #rotate-overlay {
             display: flex;
         }
     }
@@ -164,9 +173,33 @@ $tap: 44px; // smallest tap target (Apple's guideline; Android's 48dp is close t
         min-height: $tap;
     }
 
-    html.touch-controls #healing-items-container .item-slot {
-        min-height: $tap;
-        min-width: 64px;
+    // Five healing slots 44px tall in one column would reach into the minimap on a landscape
+    // phone (the minimap and the round buttons beside it sit above them and take their taps),
+    // so up to 1280px wide they sit in a grid under the minimap: two columns of three (138px
+    // tall), or one row of five when the screen is too short for that. Wider screens (tablets)
+    // keep the single column, which fits under their larger minimap.
+    html.touch-controls #healing-items-container {
+        @media (max-width: 1280px) {
+            display: grid;
+            grid-template-columns: repeat(2, auto);
+            gap: 3px;
+        }
+
+        @media (max-width: 1280px) and (max-height: 364px) {
+            grid-template-columns: repeat(5, auto);
+        }
+
+        // From 769 to 1280px wide the equipment slots (60px tall) come in from the left along
+        // the bottom edge: three columns of two, above them
+        @media (min-width: 769px) and (max-width: 1280px) {
+            bottom: 68px;
+            grid-template-columns: repeat(3, auto);
+        }
+
+        .item-slot {
+            min-height: $tap;
+            min-width: 64px;
+        }
     }
 
     html.touch-controls #scopes-container .inventory-slot {

@@ -54,3 +54,12 @@ function setUpAudioResume(): void {
     document.addEventListener("touchend", resume, { capture: true, passive: true });
     document.addEventListener("pointerup", resume, { capture: true, passive: true });
 }
+
+/**
+ * Marks `<html>` with `in-play` while the player controls a character in a match: from
+ * joining until the end screen (death or win) or leaving. The rotate prompt for a phone
+ * held upright shows only then, so it never covers the end screen or spectating.
+ */
+export function setInPlay(inPlay: boolean): void {
+    document.documentElement.classList.toggle("in-play", inPlay);
+}

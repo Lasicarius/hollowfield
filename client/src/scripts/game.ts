@@ -62,6 +62,7 @@ import { DebugRenderer } from "./utils/debugRenderer";
 import { FrameGate, FrameRecorder, formatFrameSummary, gateTicker } from "./utils/frameStats";
 import { setUpNetGraph } from "./utils/graph/netGraph";
 import { Identity } from "./utils/identity";
+import { setInPlay } from "./utils/mobile";
 import { loadSpritesheets, SuroiSprite } from "./utils/pixi";
 import { showUpdateScreenForClose } from "./utils/updateScreen";
 import { translate, initTranslation } from "./utils/translations/translations";
@@ -1024,6 +1025,7 @@ export const Game = new (class Game {
                 this.processUpdate(packet);
                 break;
             case PacketType.GameOver:
+                setInPlay(false);
                 UIManager.showGameOverScreen(packet);
                 this.reportFrameStats(true);
                 break;
@@ -1130,6 +1132,7 @@ export const Game = new (class Game {
 
         ui.canvas.addClass("active");
         ui.splashUi.fadeOut(400, () => resetPlayButtons());
+        setInPlay(true);
 
         this.frameRecorder.reset();
         this._recordFrames = this.frameStatsFromUrl || GameConsole.getBuiltInCVar("pf_frame_stats");
@@ -1156,6 +1159,7 @@ export const Game = new (class Game {
             // Left before the end of the match: the numbers still go to the console
             if (!this.gameOver) this.reportFrameStats(false);
             this._recordFrames = false;
+            setInPlay(false);
 
             SoundManager.stopAll();
             this.gameOver = true;
