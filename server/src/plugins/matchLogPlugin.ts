@@ -59,9 +59,9 @@ interface MatchResult {
     readonly killerId?: string
 }
 
-/** Whether a real player came into this game with a party (a lobby code the primary admitted). */
-function inParty(player: Player): boolean {
-    return player.game.teamMode !== TeamMode.Solo && Boolean(player.socket?.data.teamID);
+/** Whether a real player came into a team game with a party (a lobby code the primary admitted). */
+function inParty(teamMode: TeamMode, player: Player): boolean {
+    return teamMode !== TeamMode.Solo && Boolean(player.socket?.data?.teamID);
 }
 
 /**
@@ -91,7 +91,7 @@ export default class MatchLogPlugin extends GamePlugin {
                 pid: player.playerId,
                 matchId: this.game.matchId,
                 platform: platformName(player),
-                party: inParty(player)
+                party: inParty(this.game.teamMode, player)
             }, this.game.now);
         });
 
@@ -141,7 +141,7 @@ export default class MatchLogPlugin extends GamePlugin {
         player.resultLogged = true;
 
         const game = this.game;
-        const party = inParty(player);
+        const party = inParty(game.teamMode, player);
         const result: MatchResult = {
             time: new Date(game.now).toISOString(),
             region: region.id,
