@@ -641,17 +641,19 @@ class UIManagerClass {
                     : ""
             );
 
+            // The labels of the desktop's cards, translated in every language, without their
+            // closing colon (a tile puts its label under the figure)
             const tile = (key: TranslationKeys, value: string | number): string => html`
-                <div class="go-tile"><b>${value}</b><span translation="${key}">${translate(key)}</span></div>`;
+                <div class="go-tile"><b>${value}</b><span>${translate(key).replace(/\s*[:：]\s*$/u, "")}</span></div>`;
             const zombieTile = this.zombieKills !== undefined && playerID === Game.activePlayerID
-                ? tile("go_tile_zombies", this.zombieKills)
+                ? tile("go_zombie_kills", this.zombieKills)
                 : "";
             const card = tiles
                 ? html`
             <div class="game-over-screen go-card">
               ${hasTeammates ? html`<div class="go-name">${medalHTML}<span>${name}</span>${badgeHTML}</div>` : ""}
               <div class="go-tiles">
-                ${tile("go_tile_kills", kills)}${zombieTile}${tile("go_tile_damage_done", damageDone)}${tile("go_tile_damage_taken", damageTaken)}${tile("go_tile_time_alive", formatDate(timeAlive))}
+                ${tile("go_kills", kills)}${zombieTile}${tile("go_damage_done", damageDone)}${tile("go_damage_taken", damageTaken)}${tile("go_time_alive", formatDate(timeAlive))}
               </div>
             </div>
             `

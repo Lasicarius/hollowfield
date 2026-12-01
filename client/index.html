@@ -723,8 +723,16 @@
 
     <!-- Main UI -->
     <div id="splash-ui">
-      <!-- Phones and tablets: the picture behind the menu, set by ui.ts (menu-touch.scss); never shown on a desktop -->
-      <div id="menu-backdrop" aria-hidden="true"></div>
+      <!-- Phones and tablets: the picture behind the menu (menu-touch.scss), faded in by ui.ts once
+           decoded; never shown on a desktop. In the markup so that it is fetched while the loading
+           screen still shows, at low priority so that it gives way to the game's own files; the
+           media query keeps a desktop from fetching it at all -->
+      <div id="menu-backdrop" aria-hidden="true">
+        <picture>
+          <source media="(any-pointer: coarse)" srcset="./img/backgrounds/menu-wide.jpg" type="image/jpeg" />
+          <img id="menu-backdrop-picture" alt="" decoding="async" fetchpriority="low" />
+        </picture>
+      </div>
 
       <!-- Logo -->
       <div id="splash-logo">
@@ -1930,10 +1938,11 @@
     </div>
 
     <!-- Team menu -->
-    <div class="modal dialog persistent-scrollbar" id="create-team-menu" style="display: none">
+    <div class="modal dialog persistent-scrollbar" id="create-team-menu" style="display: none" role="dialog" aria-modal="true" aria-labelledby="create-team-title" tabindex="-1">
       <div class="dialog-header">
-        <h3 translation="party_title"></h3>
-        <span class="dialog-close-btn fa-solid fa-xmark" id="close-create-team"></span>
+        <h3 id="create-team-title" translation="party_title"></h3>
+        <!-- named by ui.ts (translated); Enter and Space work on it as on a button -->
+        <span class="dialog-close-btn fa-solid fa-xmark" id="close-create-team" role="button" tabindex="0"></span>
       </div>
       <div id="create-team-container">
         <div id="create-team-players"></div>

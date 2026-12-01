@@ -867,6 +867,50 @@ function dimMenu(on: boolean): void {
     } else {
         splash.css({ filter: on ? "brightness(0.6)" : "", pointerEvents: on ? "none" : "" });
     }
+    lobbyFocus(on);
+}
+
+/** What had the focus when the party lobby opened, to be given it back when the player closes the lobby */
+let lobbyOpener: HTMLElement | undefined;
+/** Set by the lobby's close control: the lobby's next close gives the focus back */
+let lobbyClosedByPlayer = false;
+
+/**
+ * The party lobby is a modal dialog (index.html): the focus moves into it when it opens, so
+ * that a screen reader reads it and the keys work in it, and back to what opened it when the
+ * player closes it. A close for any other reason (the match starting) leaves the focus alone.
+ */
+function lobbyFocus(open: boolean): void {
+    const lobby = document.getElementById("create-team-menu");
+    if (lobby === null) return;
+    const focus = document.activeElement;
+    if (open) {
+        if (lobby.contains(focus)) return;
+        if (focus instanceof HTMLElement && focus !== document.body) lobbyOpener = focus;
+        lobby.focus({ preventScroll: true });
+        return;
+    }
+    if (lobbyClosedByPlayer && (focus === null || focus === document.body || lobby.contains(focus))) {
+        const target = lobbyOpener?.isConnected && lobbyOpener.getClientRects().length > 0
+            ? lobbyOpener
+            : document.getElementById("btn-play-friends");
+        target?.focus({ preventScroll: true });
+    }
+    lobbyClosedByPlayer = false;
+    lobbyOpener = undefined;
+}
+
+/** The lobby's close control: a name, and Enter and Space as on a button. Before its own handler. */
+function setUpLobbyDialog(): void {
+    const close = document.getElementById("close-create-team");
+    if (close === null) return;
+    close.setAttribute("aria-label", translate("menu_close"));
+    close.addEventListener("click", () => { lobbyClosedByPlayer = true; });
+    close.addEventListener("keydown", event => {
+        if (event.key !== "Enter" && event.key !== " ") return;
+        event.preventDefault();
+        close.click();
+    });
 }
 
 /** How often the menu's tip line changes on phones and tablets */
@@ -886,17 +930,27 @@ function setUpTouchMenu(tips: readonly string[]): void {
     const backdrop = document.getElementById("menu-backdrop");
     if (splash === null || backdrop === null) return;
 
-    // The picture: decoded before it is shown, then faded in over the veil's colour
-    const picture = new Image();
-    // asked for ahead of the match files, which wait for a tap anyway
-    picture.fetchPriority = "high";
-    picture.src = "./img/backgrounds/menu-wide.png";
-    picture.decode()
-        .then(() => {
-            backdrop.style.backgroundImage = `url("${picture.src}")`;
-            backdrop.classList.add("ready");
-        })
-        .catch(() => { /* no picture: the veil's colour stays */ });
+    // The picture (index.html, fetched while the loading screen shows): faded in over the
+    // veil's colour once decoded
+    const picture = document.getElementById("menu-backdrop-picture");
+    if (picture instanceof HTMLImageElement) {
+        const show = (): void => {
+            if (picture.naturalWidth === 0) return; // no picture: the veil's colour stays
+            void picture.decode()
+                .catch(() => { /* drawn as it is */ })
+                .then(() => backdrop.classList.add("ready"));
+        };
+        if (picture.complete) show();
+        else picture.addEventListener("load", show, { once: true });
+    }
+
+    // A message from the server: on a short screen it takes the character's place (menu-touch.scss)
+    const message = document.getElementById("splash-server-message");
+    if (message !== null) {
+        const mark = (): void => { splash.classList.toggle("has-message", message.style.display !== "none"); };
+        new MutationObserver(mark).observe(message, { attributes: true, attributeFilter: ["style"] });
+        mark();
+    }
 
     // The drift stops while nobody can see it
     const still = (): void => { root.classList.toggle("menu-still", document.visibilityState !== "visible"); };
@@ -927,32 +981,73 @@ function setUpTouchMenu(tips: readonly string[]): void {
     label("btn-menu-settings", translate("settings"));
     label("btn-news-close", translate("menu_close"));
 
-    /** One small panel at a time: the news or the links under About */
+    // Over the menu the news is a dialog: named, modal, and it holds the focus while open
+    const newsPanel = document.getElementById("splash-news");
+    const newsClose = document.getElementById("btn-news-close");
+    newsPanel?.setAttribute("role", "dialog");
+    newsPanel?.setAttribute("aria-modal", "true");
+    newsPanel?.setAttribute("aria-label", translate("news"));
+
+    // The language list (uiHelpers.ts) is the third thing that opens under the top row
+    const languageButton = document.getElementById("btn-language");
+    const languageList = document.getElementById("languages-selector");
+    /** Closes the language list through its own button, so that the list knows it is closed */
+    const closeLanguages = (): void => {
+        if (languageList?.classList.contains("active")) languageButton?.click();
+    };
+
+    /** One thing open under the top row at a time: the news, the links under About or the languages */
     const openPanel = (name: "news" | "about" | undefined): void => {
+        const wasNews = splash.classList.contains("news-open");
+        if (name !== undefined) closeLanguages();
         const news = name === "news";
         const about = name === "about";
         splash.classList.toggle("news-open", news);
         splash.classList.toggle("about-open", about);
         newsButton?.setAttribute("aria-expanded", String(news));
         aboutButton?.setAttribute("aria-expanded", String(about));
+        if (news && !wasNews) {
+            newsClose?.focus();
+        } else if (wasNews && !news) {
+            // back to the News button, unless the tap that closed the panel put the focus elsewhere
+            const focus = document.activeElement;
+            if (focus === null || focus === document.body || newsPanel?.contains(focus)) newsButton?.focus();
+        }
     };
-    newsButton?.addEventListener("click", event => {
-        event.stopPropagation();
-        openPanel(splash.classList.contains("news-open") ? undefined : "news");
+    // These clicks go on to the page, which closes the language list (uiHelpers.ts)
+    newsButton?.addEventListener("click", () => openPanel(splash.classList.contains("news-open") ? undefined : "news"));
+    aboutButton?.addEventListener("click", () => openPanel(splash.classList.contains("about-open") ? undefined : "about"));
+    // The language button stops its click (uiHelpers.ts), so it closes the panels itself. Its own
+    // handler, added earlier, has already opened or closed the list by now.
+    languageButton?.addEventListener("click", () => {
+        if (languageList?.classList.contains("active")) openPanel(undefined);
     });
-    aboutButton?.addEventListener("click", event => {
-        event.stopPropagation();
-        openPanel(splash.classList.contains("about-open") ? undefined : "about");
-    });
-    document.getElementById("btn-news-close")?.addEventListener("click", () => openPanel(undefined));
+    newsClose?.addEventListener("click", () => openPanel(undefined));
     // A tap anywhere else closes them
     document.addEventListener("click", event => {
         const target = event.target as Element | null;
-        if (target?.closest("#splash-news, #splash-partners") !== null && target?.closest("#splash-partners a") === null) return;
+        if (target?.closest("#btn-menu-news, #btn-menu-about")) return;
+        if (target?.closest("#splash-news, #splash-partners") && !target.closest("#splash-partners a")) return;
         if (splash.classList.contains("news-open") || splash.classList.contains("about-open")) openPanel(undefined);
     });
     document.addEventListener("keydown", event => {
         if (event.key === "Escape") openPanel(undefined);
+    });
+    // Tab and Shift+Tab stay inside the open news
+    newsPanel?.addEventListener("keydown", event => {
+        if (event.key !== "Tab" || !splash.classList.contains("news-open")) return;
+        const stops = Array.from(newsPanel.querySelectorAll<HTMLElement>("a[href], button"))
+            .filter(element => element.getClientRects().length > 0);
+        const first = stops[0];
+        const last = stops[stops.length - 1];
+        if (first === undefined || last === undefined) return;
+        if (event.shiftKey && document.activeElement === first) {
+            event.preventDefault();
+            last.focus();
+        } else if (!event.shiftKey && document.activeElement === last) {
+            event.preventDefault();
+            first.focus();
+        }
     });
 
     document.getElementById("btn-menu-rules")?.addEventListener("click", () => $("#btn-rules").trigger("click"));
@@ -960,6 +1055,7 @@ function setUpTouchMenu(tips: readonly string[]): void {
         // the dialog would take this tap as one outside it
         event.stopPropagation();
         openPanel(undefined);
+        closeLanguages();
         $("#btn-settings").trigger("click");
     });
 
@@ -1201,6 +1297,7 @@ export async function setUpUI(): Promise<void> {
     }
     socials.toggle(socials.children().length > 0);
     setUpTouchMenu(marqueeTexts);
+    setUpLobbyDialog();
 
     ui.lockedInfo.on("click", () => ui.lockedTooltip.fadeToggle(250));
 

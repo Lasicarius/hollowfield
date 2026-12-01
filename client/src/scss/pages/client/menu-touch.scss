@@ -40,6 +40,12 @@ $tall: "(orientation: landscape) and (min-height: 380px)";
     display: none;
 }
 
+// The party lobby takes the focus when it opens (ui.ts), to be read as a dialog: the box
+// itself needs no ring for that
+#create-team-menu:focus {
+    outline: none;
+}
+
 // On a desktop only the language selector of the top row shows, placed as before
 #menu-bar {
     display: contents;
@@ -138,9 +144,6 @@ $tall: "(orientation: landscape) and (min-height: 380px)";
         inset: 0;
         z-index: 0;
         background-color: #17150f;
-        background-position: center;
-        background-size: cover;
-        background-repeat: no-repeat;
         opacity: 0;
         transition: opacity 400ms ease-out;
         pointer-events: none;
@@ -149,6 +152,14 @@ $tall: "(orientation: landscape) and (min-height: 380px)";
 
         &.ready {
             opacity: 1;
+        }
+
+        img {
+            position: absolute;
+            inset: 0;
+            width: 100%;
+            height: 100%;
+            object-fit: cover;
         }
 
         // the veil, so that light text reads on any part of the picture
@@ -588,21 +599,39 @@ $tall: "(orientation: landscape) and (min-height: 380px)";
             gap: 6px;
         }
 
-        // the message goes into the free middle of the top row
+        // The column has no room for a message here: it takes the left half instead, in the
+        // character's place, with Loadout under it. The left half is what the column leaves of
+        // the width between the insets; the message never reaches the column or the top row.
         html.touch-device #splash-modals #splash-server-message {
             position: fixed;
             z-index: 4;
-            top: var(--inset-top);
-            left: 0;
-            right: 0;
-            width: fit-content;
-            max-width: calc(100% - 560px);
-            min-height: $bar;
-            margin: 0 auto;
-            padding: 4px 10px;
-            display: flex;
-            align-items: center;
+            top: calc(var(--inset-top) + #{$bar} + #{$gap});
+            left: var(--inset-left);
+            width: calc(100vw - var(--inset-left) - var(--inset-right) - 16px - min(#{$column}, (100vw - var(--inset-left) - var(--inset-right)) / 2));
+            max-height: calc(100vh - var(--inset-top) - var(--inset-bottom) - #{$bar} - #{$line} - #{$tap} - 2 * #{$gap} - 12px);
+            max-height: calc(100dvh - var(--inset-top) - var(--inset-bottom) - #{$bar} - #{$line} - #{$tap} - 2 * #{$gap} - 12px);
+            margin: 0;
+            padding: 6px 10px;
+            overflow: hidden;
+            box-sizing: border-box;
             font-size: 13px;
+
+            // a long message ends in an ellipsis rather than running under Loadout
+            span {
+                display: -webkit-box;
+                -webkit-box-orient: vertical;
+                -webkit-line-clamp: 5;
+                line-clamp: 5;
+                overflow: hidden;
+            }
+        }
+
+        html.touch-device #splash-ui.has-message #splash-modals #splash-customize {
+            justify-content: flex-end;
+
+            #skin-container {
+                display: none;
+            }
         }
 
         html.touch-device #splash-logo .brand-wordmark {
@@ -1005,7 +1034,6 @@ $tall: "(orientation: landscape) and (min-height: 380px)";
                     .create-team-player-state {
                         top: 50px !important;
                         transform: translateX(-50%) !important;
-                        font-size: 11px !important;
                     }
                 }
             }

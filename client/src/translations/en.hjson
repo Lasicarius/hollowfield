@@ -394,11 +394,6 @@
 "region_invite_unreachable": "The party's region is not answering. Reload the page to try again."
 // Menu, lobby and end screen on phones and tablets
 "menu_close": "Close"
-"go_tile_kills": "Kills"
-"go_tile_zombies": "Zombies"
-"go_tile_damage_done": "Damage dealt"
-"go_tile_damage_taken": "Damage taken"
-"go_tile_time_alive": "Time alive"
 
 // Consumables
 "gauze": "Gauze"

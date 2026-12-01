@@ -18,8 +18,10 @@
  *   background colour when the file exists. Until a picture is chosen for it,
  *   it is a plain fill of that same colour, so the menu looks the same and the
  *   request is not a 404;
- * - `public/img/backgrounds/menu-wide.png`: the 1600 x 900 village behind the menu
- *   on phones and tablets, from the same sprites as the share picture.
+ * - `public/img/backgrounds/menu-wide.jpg`: the 1600 x 900 village behind the menu
+ *   on phones and tablets, from the same sprites as the share picture. It is drawn
+ *   under a dark veil, so it is stored as a JPEG of modest quality (about 100 KB
+ *   where the PNG was 300 KB), with the small encoder below.
  *
  * Everything is rasterised with the repository's own sprite packer, the same way
  * `generate-brand-icons.ts` does it. The outputs are committed; the build does
@@ -28,11 +30,14 @@
 import { mkdirSync, mkdtempSync, readFileSync, renameSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
+import { inflateSync } from "node:zlib";
 import spritesheetc from "spritesheetc";
 import { Brand } from "../../../common/src/brand";
 import { Modes } from "../../../common/src/definitions/modes";
 
 const PUBLIC = "public";
+/** JPEG quality of the menu picture on phones and tablets (it sits under a 62% dark veil) */
+const MENU_PICTURE_QUALITY = 70;
 const GAME = path.join(PUBLIC, "img/game");
 
 /** Rasterises one SVG document to a PNG file of its own width and height. */
@@ -216,7 +221,324 @@ function menuPicture(): string {
     return `<svg xmlns="http://www.w3.org/2000/svg" width="${width}" height="${height}" viewBox="0 0 ${width} ${height}">${layers.join("")}</svg>`;
 }
 
-renderPng(menuPicture(), path.join(PUBLIC, "img/backgrounds/menu-wide.png"));
+// ------------------------------------------------------------------ JPEG
+
+/** Reads an 8-bit, non-interlaced RGB or RGBA PNG (what the sprite packer writes) as RGB pixels on black. */
+function readPng(file: string): { width: number, height: number, rgb: Uint8Array } {
+    const data = readFileSync(file);
+    let width = 0;
+    let height = 0;
+    let channels = 0;
+    const compressed: Buffer[] = [];
+    for (let pos = 8; pos < data.length;) {
+        const length = data.readUInt32BE(pos);
+        const type = data.toString("ascii", pos + 4, pos + 8);
+        const body = data.subarray(pos + 8, pos + 8 + length);
+        if (type === "IHDR") {
+            width = body.readUInt32BE(0);
+            height = body.readUInt32BE(4);
+            const [depth, colour, , , interlace] = body.subarray(8, 13);
+            if (depth !== 8 || (colour !== 2 && colour !== 6) || interlace !== 0) {
+                throw new Error(`${file}: only 8-bit, non-interlaced RGB or RGBA PNGs are read`);
+            }
+            channels = colour === 6 ? 4 : 3;
+        } else if (type === "IDAT") {
+            compressed.push(body);
+        } else if (type === "IEND") {
+            break;
+        }
+        pos += 12 + length;
+    }
+
+    const raw = inflateSync(Buffer.concat(compressed));
+    const stride = width * channels;
+    const rgb = new Uint8Array(width * height * 3);
+    let previous = new Uint8Array(stride);
+    for (let y = 0; y < height; y++) {
+        const filter = raw[y * (stride + 1)];
+        const line = raw.subarray(y * (stride + 1) + 1, (y + 1) * (stride + 1));
+        const current = new Uint8Array(stride);
+        for (let x = 0; x < stride; x++) {
+            const a = x >= channels ? current[x - channels] : 0;
+            const b = previous[x];
+            const c = x >= channels ? previous[x - channels] : 0;
+            let predicted = 0;
+            switch (filter) {
+                case 1: predicted = a; break;
+                case 2: predicted = b; break;
+                case 3: predicted = (a + b) >> 1; break;
+                case 4: {
+                    const p = a + b - c;
+                    const pa = Math.abs(p - a);
+                    const pb = Math.abs(p - b);
+                    const pc = Math.abs(p - c);
+                    predicted = pa <= pb && pa <= pc ? a : pb <= pc ? b : c;
+                    break;
+                }
+            }
+            current[x] = (line[x] + predicted) & 0xff;
+        }
+        for (let x = 0; x < width; x++) {
+            const alpha = channels === 4 ? current[x * 4 + 3] / 255 : 1;
+            for (let k = 0; k < 3; k++) rgb[(y * width + x) * 3 + k] = Math.round(current[x * channels + k] * alpha);
+        }
+        previous = current;
+    }
+    return { width, height, rgb };
+}
+
+/** The order in which a JPEG stores the 64 coefficients of a block: diagonal by diagonal */
+const ZIGZAG: readonly number[] = (() => {
+    const order: number[] = [];
+    for (let sum = 0; sum < 15; sum++) {
+        const cells: number[] = [];
+        for (let row = Math.max(0, sum - 7); row <= Math.min(7, sum); row++) cells.push(row * 8 + sum - row);
+        // odd diagonals run from the top right down, even ones from the bottom left up
+        order.push(...(sum % 2 === 1 ? cells : cells.reverse()));
+    }
+    return order;
+})();
+
+/** The example quantisation tables of the JPEG standard (Annex K), row by row */
+const LUMA_TABLE = [
+    16, 11, 10, 16, 24, 40, 51, 61, 12, 12, 14, 19, 26, 58, 60, 55,
+    14, 13, 16, 24, 40, 57, 69, 56, 14, 17, 22, 29, 51, 87, 80, 62,
+    18, 22, 37, 56, 68, 109, 103, 77, 24, 35, 55, 64, 81, 104, 113, 92,
+    49, 64, 78, 87, 103, 121, 120, 101, 72, 92, 95, 98, 112, 100, 103, 99
+];
+const CHROMA_TABLE = Array.from({ length: 64 }, (_, i) => {
+    const corner = [17, 18, 24, 47, 18, 21, 26, 66, 24, 26, 56, 99, 47, 66, 99, 99];
+    const row = i >> 3;
+    const column = i & 7;
+    return row < 4 && column < 4 ? corner[row * 4 + column] : 99;
+});
+
+/**
+ * An optimal Huffman table for the given symbol counts, limited to 16-bit codes, as the
+ * JPEG standard describes it (Annex K.2). Returns the table as stored in the file (code
+ * counts per length, then the symbols) and each symbol's code.
+ */
+function huffmanTable(counts: readonly number[]): { stored: number[], codes: Map<number, { code: number, length: number }> } {
+    const frequency = [...counts, 1]; // symbol 256 reserves the all-ones code
+    const size = new Array<number>(257).fill(0);
+    const next = new Array<number>(257).fill(-1);
+    for (;;) {
+        let v1 = -1;
+        let v2 = -1;
+        for (let i = 0; i < 257; i++) {
+            if (frequency[i] === 0) continue;
+            if (v1 === -1 || frequency[i] <= frequency[v1]) v1 = i;
+        }
+        for (let i = 0; i < 257; i++) {
+            if (frequency[i] === 0 || i === v1) continue;
+            if (v2 === -1 || frequency[i] <= frequency[v2]) v2 = i;
+        }
+        if (v2 === -1) break;
+        frequency[v1] += frequency[v2];
+        frequency[v2] = 0;
+        for (let i = v1; ; i = next[i]) {
+            size[i]++;
+            if (next[i] === -1) {
+                next[i] = v2;
+                break;
+            }
+        }
+        for (let i = v2; i !== -1; i = next[i]) size[i]++;
+    }
+
+    const bits = new Array<number>(33).fill(0);
+    for (const length of size) {
+        if (length > 32) throw new Error("JPEG: a Huffman code longer than 32 bits");
+        if (length > 0) bits[length]++;
+    }
+    for (let i = 32; i > 16; i--) {
+        while (bits[i] > 0) {
+            let j = i - 2;
+            while (bits[j] === 0) j--;
+            bits[i] -= 2;
+            bits[i - 1]++;
+            bits[j + 1] += 2;
+            bits[j]--;
+        }
+    }
+    let longest = 16;
+    while (bits[longest] === 0) longest--;
+    bits[longest]--; // the reserved code
+
+    const symbols = Array.from({ length: 256 }, (_, i) => i)
+        .filter(i => size[i] > 0)
+        .sort((a, b) => size[a] - size[b] || a - b);
+    const codes = new Map<number, { code: number, length: number }>();
+    let code = 0;
+    let index = 0;
+    for (let length = 1; length <= 16; length++) {
+        for (let n = 0; n < bits[length]; n++) codes.set(symbols[index++], { code: code++, length });
+        code <<= 1;
+    }
+    return { stored: [...bits.slice(1, 17), ...symbols], codes };
+}
+
+/**
+ * Encodes RGB pixels as a baseline JPEG with 4:2:0 colour and optimal Huffman tables.
+ * `quality` follows the usual 1 to 100 scale of the standard's example tables.
+ */
+function encodeJpeg({ width, height, rgb }: { width: number, height: number, rgb: Uint8Array }, quality: number): Buffer {
+    const scale = quality < 50 ? 5000 / quality : 200 - 2 * quality;
+    const quantise = (table: readonly number[]): number[] => table.map(q => Math.min(255, Math.max(1, Math.floor((q * scale + 50) / 100))));
+    const tables = [quantise(LUMA_TABLE), quantise(CHROMA_TABLE)];
+
+    // Colour planes, the size of whole 16 x 16 blocks, the edge pixels repeated
+    const columns = Math.ceil(width / 16);
+    const rows = Math.ceil(height / 16);
+    const planeWidth = columns * 16;
+    const planeHeight = rows * 16;
+    const luma = new Float32Array(planeWidth * planeHeight);
+    const blue = new Float32Array(planeWidth * planeHeight);
+    const red = new Float32Array(planeWidth * planeHeight);
+    for (let y = 0; y < planeHeight; y++) {
+        for (let x = 0; x < planeWidth; x++) {
+            const source = (Math.min(y, height - 1) * width + Math.min(x, width - 1)) * 3;
+            const [r, g, b] = [rgb[source], rgb[source + 1], rgb[source + 2]];
+            const i = y * planeWidth + x;
+            luma[i] = 0.299 * r + 0.587 * g + 0.114 * b;
+            blue[i] = 128 - 0.168736 * r - 0.331264 * g + 0.5 * b;
+            red[i] = 128 + 0.5 * r - 0.418688 * g - 0.081312 * b;
+        }
+    }
+
+    const cosines = Array.from({ length: 64 }, (_, i) => {
+        const [x, u] = [i >> 3, i & 7];
+        return Math.cos((2 * x + 1) * u * Math.PI / 16) * (u === 0 ? Math.SQRT1_2 : 1) / 2;
+    });
+    /** One 8 x 8 block: level shift, DCT, quantisation, in the stored order */
+    const block = (sample: (x: number, y: number) => number, table: readonly number[]): Int16Array => {
+        const rowsDone = new Float32Array(64);
+        for (let y = 0; y < 8; y++) {
+            for (let u = 0; u < 8; u++) {
+                let sum = 0;
+                for (let x = 0; x < 8; x++) sum += (sample(x, y) - 128) * cosines[x * 8 + u];
+                rowsDone[y * 8 + u] = sum;
+            }
+        }
+        const out = new Int16Array(64);
+        for (let u = 0; u < 8; u++) {
+            for (let v = 0; v < 8; v++) {
+                let sum = 0;
+                for (let y = 0; y < 8; y++) sum += rowsDone[y * 8 + u] * cosines[y * 8 + v];
+                out[v * 8 + u] = Math.round(sum / table[v * 8 + u]);
+            }
+        }
+        return Int16Array.from(ZIGZAG, i => out[i]);
+    };
+
+    // Every block in file order: per 16 x 16 unit, four of light, then one each of colour
+    const blocks: Array<{ data: Int16Array, component: 0 | 1 | 2 }> = [];
+    for (let row = 0; row < rows; row++) {
+        for (let column = 0; column < columns; column++) {
+            const left = column * 16;
+            const top = row * 16;
+            for (const [dx, dy] of [[0, 0], [8, 0], [0, 8], [8, 8]]) {
+                blocks.push({ component: 0, data: block((x, y) => luma[(top + dy + y) * planeWidth + left + dx + x], tables[0]) });
+            }
+            for (const [component, plane] of [[1, blue], [2, red]] as const) {
+                blocks.push({
+                    component,
+                    data: block((x, y) => {
+                        const i = (top + 2 * y) * planeWidth + left + 2 * x;
+                        return (plane[i] + plane[i + 1] + plane[i + planeWidth] + plane[i + planeWidth + 1]) / 4;
+                    }, tables[1])
+                });
+            }
+        }
+    }
+
+    const category = (value: number): number => (value === 0 ? 0 : Math.floor(Math.log2(Math.abs(value))) + 1);
+    /** The symbols of every block, each with the extra bits that follow it */
+    const symbols = (visit: (table: number, symbol: number, extra: number, extraLength: number) => void): void => {
+        const previous = [0, 0, 0];
+        for (const { data, component } of blocks) {
+            const table = component === 0 ? 0 : 1;
+            const difference = data[0] - previous[component];
+            previous[component] = data[0];
+            const size = category(difference);
+            visit(table * 2, size, difference < 0 ? difference + (1 << size) - 1 : difference, size);
+            let run = 0;
+            for (let k = 1; k < 64; k++) {
+                const value = data[k];
+                if (value === 0) {
+                    run++;
+                    continue;
+                }
+                while (run > 15) {
+                    visit(table * 2 + 1, 0xf0, 0, 0);
+                    run -= 16;
+                }
+                const bits = category(value);
+                visit(table * 2 + 1, (run << 4) | bits, value < 0 ? value + (1 << bits) - 1 : value, bits);
+                run = 0;
+            }
+            if (run > 0) visit(table * 2 + 1, 0x00, 0, 0);
+        }
+    };
+
+    // First pass: count the symbols of each of the four tables (light DC, light AC, colour DC, colour AC)
+    const counts = Array.from({ length: 4 }, () => new Array<number>(256).fill(0));
+    symbols((table, symbol) => { counts[table][symbol]++; });
+    const huffman = counts.map(huffmanTable);
+
+    const bytes: number[] = [];
+    const u16 = (n: number): void => { bytes.push(n >> 8, n & 0xff); };
+    const segment = (marker: number, body: readonly number[]): void => {
+        bytes.push(0xff, marker);
+        u16(body.length + 2);
+        bytes.push(...body);
+    };
+    bytes.push(0xff, 0xd8); // start of image
+    segment(0xe0, [0x4a, 0x46, 0x49, 0x46, 0, 1, 1, 0, 0, 1, 0, 1, 0, 0]); // JFIF, no thumbnail
+    tables.forEach((table, id) => segment(0xdb, [id, ...ZIGZAG.map(i => table[i])]));
+    segment(0xc0, [8, height >> 8, height & 0xff, width >> 8, width & 0xff, 3, 1, 0x22, 0, 2, 0x11, 1, 3, 0x11, 1]);
+    huffman.forEach(({ stored }, i) => segment(0xc4, [((i & 1) << 4) | (i >> 1), ...stored]));
+    segment(0xda, [3, 1, 0x00, 2, 0x11, 3, 0x11, 0, 63, 0]);
+
+    // Second pass: the entropy-coded data
+    let buffer = 0;
+    let count = 0;
+    const put = (value: number, length: number): void => {
+        for (let bit = length - 1; bit >= 0; bit--) {
+            buffer = (buffer << 1) | ((value >> bit) & 1);
+            if (++count === 8) {
+                bytes.push(buffer);
+                if (buffer === 0xff) bytes.push(0);
+                buffer = 0;
+                count = 0;
+            }
+        }
+    };
+    symbols((table, symbol, extra, extraLength) => {
+        const entry = huffman[table].codes.get(symbol);
+        if (entry === undefined) throw new Error(`JPEG: symbol ${symbol} has no code`);
+        put(entry.code, entry.length);
+        put(extra, extraLength);
+    });
+    if (count > 0) put(0x7f, 8 - count); // pad the last byte with ones
+
+    bytes.push(0xff, 0xd9); // end of image
+    return Buffer.from(bytes);
+}
+
+/**
+ * The menu picture as a JPEG: flat art under a dark veil loses nothing a player can see at
+ * this quality, and the file is a third of the PNG's size.
+ */
+function writeJpeg(svg: string, output: string, quality: number): void {
+    const work = mkdtempSync(path.join(tmpdir(), "page-jpeg-"));
+    const png = path.join(work, `${path.basename(output, ".jpg")}.png`);
+    renderPng(svg, png);
+    writeFileSync(output, encodeJpeg(readPng(png), quality));
+    rmSync(work, { recursive: true, force: true });
+}
+
+writeJpeg(menuPicture(), path.join(PUBLIC, "img/backgrounds/menu-wide.jpg"), MENU_PICTURE_QUALITY);
 
 // ------------------------------------------------------------------ favicon
 
