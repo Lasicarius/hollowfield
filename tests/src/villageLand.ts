@@ -8,27 +8,33 @@
  * `--root` measures another checkout of the game (for a before-and-after comparison); the limits
  * are still checked, so an older map is expected to fail them. `--json` writes every figure.
  *
- * What is measured, per seed (each limit must hold in every seed, except the loot, which is
- * rolled again every match and is held to its limits on the mean over the seeds):
+ * What is measured, per seed (each limit must hold in every seed, except the floor finds, which
+ * are rolled again every match and are held to their limits on the mean over the seeds):
  * - empty views: of all phone-sized views (140 x 65 units, the closer scope on a phone) centred
  *   on land outside the core, the share that shows nothing made by people (no building, no
- *   man-made obstacle; trees, rocks, bushes, stumps and fallen logs do not count);
+ *   man-made obstacle; trees, rocks, bushes, stumps and fallen logs do not count, nor does a
+ *   man-made thing standing alone, with nothing else made by people within 15 units of it);
  * - far from everything: the land point farthest from any building or man-made object;
  * - the starting band: every point along the middle of the band where players start has
  *   something made by people within 100 units;
  * - cover: the share of land more than 20 units from anything that stops a bullet (a wall, a
  *   roof, a tree trunk, a rock, a wreck);
  * - open lines: the longest straight line between the tree line inside the starting band and
- *   the core, outside the fields and the ground kept open on purpose (`VillageLayout.land.open`), with nothing that stops a bullet within 8 units of it (an open lane 16 units wide), in eight directions; along
- *   the band itself, where any line beside the beach runs on for ever, every point of its middle
- *   has cover within reach instead;
- * - loot per participant: the finds in loot containers (wrecks left out) and the finds lying on
- *   the floor, divided by the number of participants a match is filled up to; the number of
- *   containers is reported too;
+ *   the core, outside the fields and the ground kept open on purpose (`VillageLayout.land.open`),
+ *   with nothing that stops a bullet within 8 units of it (an open lane 16 units wide), in 32
+ *   directions; along the band itself, where any line beside the beach runs on for ever, every
+ *   point of its middle has cover within reach instead;
+ * - the dirt tracks: the longest stretch of a track's middle line with nothing that stops a
+ *   bullet within 2.5 units of it (a lane as wide as a player), so that no track is one long
+ *   firing lane;
+ * - loot per participant: the loot containers (the wrecks counted) and the finds lying on the
+ *   floor, divided by the number of participants a match is filled up to; the finds inside the
+ *   containers are reported too;
  * - cost: objects in the map packet, and the most objects in any one server-side view
  *   (the 2x scope's square, the largest a player starts with);
- * - fixed objects: no two of the layout's own obstacles overlap or leave a gap between 4.6 and
- *   8 units (wide enough for a player, too narrow for a bot to count on).
+ * - fixed objects: no two of the layout's own obstacles (the fences along the fields included)
+ *   overlap or leave a gap between 4.6 and 8 units (wide enough for a player, too narrow for a
+ *   bot to count on).
  */
 import { mkdtempSync, writeFileSync } from "fs";
 import { tmpdir } from "os";
@@ -57,17 +63,14 @@ const LIMITS = {
     bandToMade: 100,
     /** Land more than 20 units from cover. */
     farFromCoverShare: 0.25,
-    /** Longest straight open line between the tree line and the core, outside the fields, in units ("about 150"). */
-    openLine: 170,
+    /** Longest straight open line between the tree line and the core, outside the fields, in units. */
+    openLine: 150,
+    /** Longest stretch of a dirt track with no cover on it or right beside it, in units. */
+    trackRun: 120,
     /** Units from any point of the middle of the starting band to the nearest cover. */
     bandToCover: 35,
-    /**
-     * Finds in loot containers per participant, wrecks left out (they give theirs only when
-     * broken). Before the places were added: 16.3. Up to a fifth more is allowed, for the loot
-     * the places bring; the number of containers itself is only reported (the places' own
-     * buildings bring their furniture, so it rises more than the loot in it).
-     */
-    containerFindsPerParticipant: [14, 19.6],
+    /** Loot containers per participant, the breakable wrecks counted (they give loot when broken). */
+    containersPerParticipant: [11, 12.5],
     /** Floor finds (items lying on the floor, a gun and its ammunition counting as two) per participant. */
     floorFindsPerParticipant: [2, 3],
     /** Objects in the map packet. */
@@ -77,8 +80,17 @@ const LIMITS = {
 } as const;
 
 const PHONE_VIEW = { w: 140, h: 65 };
+/** Each short spur of the dirt tracks and the place it leads to. */
+const SPURS: Record<string, string> = { spurNorth: "cabin", spurSouth: "trailers", spurSouthEast: "yard" };
+/** A man-made thing with nothing else made by people within this many units of it stands alone. */
+const LONE_RADIUS = 15;
 const COVER_FAR = 20;
+/** An open line has nothing that stops a bullet within this many units of it: an open lane 16 units wide. */
 const LINE_CLEARANCE = 8;
+/** Directions the open lines are walked in, spread evenly over half a turn. */
+const LINE_DIRECTIONS = 32;
+/** A dirt track must not be a firing lane as wide as a player: cover this close to its middle line breaks it. */
+const TRACK_CLEARANCE = 2.5;
 
 let failures = 0;
 const fail = (message: string): void => {
@@ -215,6 +227,8 @@ interface Figures {
     openLine: number
     openLineAt: string
     openLineWithCore: number
+    trackRun: number
+    trackRunAt: string
     bandCoverWorst: number
     bandCoverWorstAt: [number, number]
     containers: number
@@ -235,6 +249,7 @@ interface Figures {
     buildings: number
     trees: number
     badGaps: string[]
+    lone: string[]
 }
 
 async function main(): Promise<void> {
@@ -243,7 +258,7 @@ async function main(): Promise<void> {
     const { VillageLayout } = await import(path.join(SERVER, "data/villageMap.ts")) as AnyObject;
     const { Tuning } = await import(path.join(SERVER, "data/tuning.ts")) as AnyObject;
     const { ObjectCategory, Layer } = await import(path.join(ROOT, "common/src/constants.ts")) as AnyObject;
-    const { RectangleHitbox } = await import(path.join(ROOT, "common/src/utils/hitbox.ts")) as AnyObject;
+    const { CircleHitbox, RectangleHitbox } = await import(path.join(ROOT, "common/src/utils/hitbox.ts")) as AnyObject;
     const { Vec } = await import(path.join(ROOT, "common/src/utils/vector.ts")) as AnyObject;
 
     const core: Box = boxOf(VillageLayout.core);
@@ -286,11 +301,29 @@ async function main(): Promise<void> {
             if (b.hitbox) cover.mark(b.hitbox);
         }
         let trees = 0;
+        const madeByPeople = (o: AnyObject): boolean => o.layer === Layer.Ground && !o.dead && !o.definition.invisible && !isNatural(o.definition);
+        // A man-made thing on its own in the grass (one tyre, one piece of fence) is not a scene:
+        // it counts only if it belongs to a building or stands with other made things.
+        const inCompany = (o: AnyObject): boolean => {
+            if (o.parentBuilding !== undefined || o.definition.idString.startsWith("wreck_")) return true;
+            const near = new CircleHitbox(LONE_RADIUS, o.position);
+            for (const other of game.grid.intersectsHitbox(near)) {
+                if (other === o) continue;
+                if (other.type === ObjectCategory.Obstacle && madeByPeople(other) && other.hitbox.collidesWith(near)) return true;
+                if (other.type === ObjectCategory.Building && other.layer === Layer.Ground && !WHOLE_MAP.has(other.definition.idString)
+                    && (other.scopeHitbox ?? other.hitbox ?? other.spawnHitbox)?.collidesWith(near)) return true;
+            }
+            return false;
+        };
+        const lone: string[] = [];
         for (const o of obstacles) {
             const d = o.definition;
             if (o.layer !== Layer.Ground || d.invisible || o.dead) continue;
             if (d.isTree) trees++;
-            if (!isNatural(d) && !d.isWall && !d.isDoor && !d.isWindow) made.mark(o.hitbox);
+            if (madeByPeople(o) && !d.isWall && !d.isDoor && !d.isWindow) {
+                if (inCompany(o)) made.mark(o.hitbox);
+                else lone.push(`${d.idString} at ${o.position.x.toFixed(0)},${o.position.y.toFixed(0)}`);
+            }
             if (!d.noCollisions && !d.noBulletCollision) cover.mark(o.hitbox);
         }
 
@@ -367,37 +400,86 @@ async function main(): Promise<void> {
             let at = "";
             // The tree line stands 14 units inside the band
             const inside = pad + outer + 14;
-            const breaks = (x: number, y: number): boolean => {
-                if (x < inside || y < inside || x > size - inside || y > size - inside) return true;
-                if (fields.some(f => inBox(f, x, y))) return true;
-                if (skipCore && inBox(core, x, y)) return true;
-                return dCover[Math.floor(y / 2) * cover.n + Math.floor(x / 2)] <= LINE_CLEARANCE;
-            };
-            for (let a = 0; a < 8; a++) {
-                const angle = a * Math.PI / 8;
+            // Where a line stops: outside the tree line, on the fields or the ground kept open,
+            // in the core if asked, or where cover is within reach
+            const n = cover.n;
+            const stop = new Uint8Array(n * n);
+            for (let j = 0; j < n; j++) {
+                for (let i = 0; i < n; i++) {
+                    const x = cover.centre(i);
+                    const y = cover.centre(j);
+                    stop[j * n + i] = x < inside || y < inside || x > size - inside || y > size - inside
+                        || fields.some(f => inBox(f, x, y))
+                        || (skipCore && inBox(core, x, y))
+                        || dCover[j * n + i] <= LINE_CLEARANCE
+                        ? 1
+                        : 0;
+                }
+            }
+            for (let a = 0; a < LINE_DIRECTIONS; a++) {
+                const angle = a * Math.PI / LINE_DIRECTIONS;
                 const dx = Math.cos(angle);
                 const dy = Math.sin(angle);
-                // Lines 4 units apart, each walked in steps of 2 units across the whole map
+                // Parallel lines 2 units apart, each walked in steps of 1 unit across the whole map
                 const nx = -dy;
                 const ny = dx;
-                for (let off = -size; off <= size; off += 4) {
+                for (let off = -size * 0.75; off <= size * 0.75; off += 2) {
                     const ox = size / 2 + nx * off;
                     const oy = size / 2 + ny * off;
                     let run = 0;
                     let runStart: [number, number] = [0, 0];
-                    for (let s = -size; s <= size; s += 2) {
-                        const x = ox + dx * s;
-                        const y = oy + dy * s;
-                        if (x < 0 || y < 0 || x >= size || y >= size || breaks(x, y)) {
+                    for (let t = -size * 0.75; t <= size * 0.75; t += 1) {
+                        const x = ox + dx * t;
+                        const y = oy + dy * t;
+                        if (x < 0 || y < 0 || x >= size || y >= size || stop[Math.floor(y / 2) * n + Math.floor(x / 2)]) {
                             run = 0;
                             continue;
                         }
                         if (run === 0) runStart = [x, y];
-                        run += 2;
-                        if (run > best) {
+                        else if (run > best) {
                             best = run;
                             at = `${runStart[0].toFixed(0)},${runStart[1].toFixed(0)} to ${x.toFixed(0)},${y.toFixed(0)}`;
                         }
+                        run += 1;
+                    }
+                }
+            }
+            return { length: best, at };
+        };
+
+        // ---- the dirt tracks: cover on or right beside them now and then, so none is one long open lane
+        const trackRun = (): { length: number, at: string } => {
+            let best = 0;
+            let at = "";
+            const blocks = (p: AnyObject): boolean => {
+                const probe = new CircleHitbox(TRACK_CLEARANCE, p);
+                for (const o of game.grid.intersectsHitbox(probe)) {
+                    if (o.layer !== Layer.Ground || o.dead) continue;
+                    if (o.type === ObjectCategory.Obstacle) {
+                        const d = o.definition;
+                        if (d.invisible || d.noCollisions || d.noBulletCollision) continue;
+                        if (o.hitbox.collidesWith(probe)) return true;
+                    } else if (o.type === ObjectCategory.Building && o.hitbox !== undefined && o.hitbox.collidesWith(probe)) {
+                        return true;
+                    }
+                }
+                return false;
+            };
+            for (const [name, track] of Object.entries(VillageLayout.tracks) as [string, AnyObject][]) {
+                const { min, max } = track;
+                const along = max.x - min.x >= max.y - min.y;
+                const length = along ? max.x - min.x : max.y - min.y;
+                let run = 0;
+                for (let t = 0; t <= length; t += 1) {
+                    const p = along ? Vec(min.x + t, (min.y + max.y) / 2) : Vec((min.x + max.x) / 2, min.y + t);
+                    if (blocks(p)) {
+                        run = 0;
+                        continue;
+                    }
+                    run += 1;
+                    if (run > best) {
+                        best = run;
+                        at = `${name} track, ending at ${p.x.toFixed(0)},${p.y.toFixed(0)}`;
                     }
                 }
             }
@@ -417,6 +499,7 @@ async function main(): Promise<void> {
         }
         const line = longestLine(true);
         const lineWithCore = longestLine(false);
+        const tracks = trackRun();
 
         // ---- loot per participant
         const participants = Tuning.match.targetParticipants as number;
@@ -442,7 +525,12 @@ async function main(): Promise<void> {
         }
 
         // ---- the layout's own obstacles: no overlap, no squeeze
-        const fixed = obstacles.filter(o => o.parentBuilding === undefined && fixedIds.has(`${o.definition.idString}@${o.position.x},${o.position.y}`)
+        // The fences along the fields' outer sides are placed by the generator, one row per field
+        const fieldFence = (o: AnyObject): boolean => o.definition.idString === "fence"
+            && VillageLayout.fields.some((field: AnyObject) => Math.abs(o.position.x - (field.min.x - 4)) < 0.5
+                && o.position.y > field.min.y && o.position.y < field.max.y);
+        const fixed = obstacles.filter(o => o.parentBuilding === undefined
+            && (fixedIds.has(`${o.definition.idString}@${o.position.x},${o.position.y}`) || fieldFence(o))
             && !o.definition.noCollisions && o.layer === Layer.Ground);
         const walls = buildings.filter(b => b.layer === Layer.Ground && b.hitbox !== undefined && !WHOLE_MAP.has(b.definition.idString));
         const badGaps: string[] = [];
@@ -501,6 +589,8 @@ async function main(): Promise<void> {
             openLine: line.length,
             openLineAt: line.at,
             openLineWithCore: lineWithCore.length,
+            trackRun: tracks.length,
+            trackRunAt: tracks.at,
             bandCoverWorst,
             bandCoverWorstAt,
             containers: containers.length,
@@ -520,21 +610,25 @@ async function main(): Promise<void> {
             obstacles: obstacles.length,
             buildings: buildings.length,
             trees,
-            badGaps
+            badGaps,
+            lone
         };
         all.push(f);
 
         const pct = (v: number): string => `${(v * 100).toFixed(1)}%`;
         console.log(`\n-- seed ${seed}`);
         const limit = (ok: boolean, text: string): void => (ok ? pass(text) : fail(text));
+        pass(`${lone.length} man-made things stand alone and do not count as made by people${lone.length ? `: ${lone.slice(0, 12).join(", ")}${lone.length > 12 ? ", ..." : ""}` : ""}`);
         limit(f.emptyViewShare <= LIMITS.emptyViewShare, `${pct(f.emptyViewShare)} of ${views} phone views outside the core show nothing made by people (limit ${pct(LIMITS.emptyViewShare)})`);
         limit(f.farthestFromMade <= LIMITS.farthestFromMade, `the land point farthest from anything made by people is ${f.farthestFromMade.toFixed(0)} units away, at ${f.farthestAt.map(v => v.toFixed(0)).join(",")} (limit ${LIMITS.farthestFromMade})`);
         limit(f.bandWorst <= LIMITS.bandToMade, `every point of the starting band has something made by people within ${f.bandWorst.toFixed(0)} units; worst at ${f.bandWorstAt.map(v => v.toFixed(0)).join(",")} (limit ${LIMITS.bandToMade})`);
         limit(f.farFromCoverShare <= LIMITS.farFromCoverShare, `${pct(f.farFromCoverShare)} of the land is more than ${COVER_FAR} units from cover (limit ${pct(LIMITS.farFromCoverShare)})`);
         limit(f.openLine <= LIMITS.openLine, `longest straight open line between the tree line and the core, outside the fields: ${f.openLine} units, ${f.openLineAt} (limit ${LIMITS.openLine}; ${f.openLineWithCore} through the core)`);
+        limit(f.trackRun <= LIMITS.trackRun, `longest stretch of a dirt track with nothing that stops a bullet within ${TRACK_CLEARANCE} units of its middle: ${f.trackRun} units, ${f.trackRunAt} (limit ${LIMITS.trackRun})`);
         limit(f.bandCoverWorst <= LIMITS.bandToCover, `every point along the middle of the starting band has cover within ${f.bandCoverWorst.toFixed(0)} units; worst at ${f.bandCoverWorstAt.map(v => v.toFixed(0)).join(",")} (limit ${LIMITS.bandToCover})`);
         const perHead = f.containerItemsNoWrecks / participants;
-        pass(`${f.containers} loot containers (${f.containersPerParticipant.toFixed(2)} per participant), ${f.containersOutsideCore} outside the core; they hold ${f.containerItems} finds, ${f.containerItemsOutsideCore} outside the core; without the wrecks ${perHead.toFixed(1)} per participant`);
+        const [fewest, most] = LIMITS.containersPerParticipant;
+        limit(f.containersPerParticipant >= fewest && f.containersPerParticipant <= most, `${f.containers} loot containers, ${f.containersPerParticipant.toFixed(2)} per participant (limit ${fewest} to ${most}), ${f.containersOutsideCore} outside the core; they hold ${f.containerItems} finds, ${f.containerItemsOutsideCore} outside the core; without the wrecks ${perHead.toFixed(1)} per participant`);
         pass(`${f.floorItems} floor finds at ${f.floorFinds} spots, ${f.floorFindsOutsideCore} spots outside the core: ${f.floorFindsPerParticipant.toFixed(2)} per participant`);
         limit(f.mapObjects < LIMITS.mapObjects, `${f.mapObjects} objects in the map packet (limit ${LIMITS.mapObjects}); ${f.obstacles} obstacles, ${f.buildings} buildings, ${f.trees} trees in all`);
         limit(f.viewObjects <= LIMITS.viewObjects, `at most ${f.viewObjects} objects in one view, at ${f.viewObjectsAt.join(",")} (limit ${LIMITS.viewObjects})`);
@@ -543,13 +637,28 @@ async function main(): Promise<void> {
 
     // Loot is rolled again every match: its limits hold for the mean over the seeds
     const mean = (f: (x: Figures) => number): number => all.reduce((sum, x) => sum + f(x), 0) / all.length;
-    const inside = mean(x => x.containerItemsNoWrecks / x.participants);
     const floor = mean(x => x.floorFindsPerParticipant);
     console.log(`\n-- loot, mean of ${all.length} seeds`);
     const within = (v: number, [lo, hi]: readonly number[]): boolean => v >= lo && v <= hi;
-    (within(inside, LIMITS.containerFindsPerParticipant) ? pass : fail)(`${inside.toFixed(2)} finds in loot containers per participant, wrecks left out (limit ${LIMITS.containerFindsPerParticipant.join(" to ")})`);
     (within(floor, LIMITS.floorFindsPerParticipant) ? pass : fail)(`${floor.toFixed(2)} floor finds per participant (limit ${LIMITS.floorFindsPerParticipant.join(" to ")})`);
-    console.log(`  (${mean(x => x.containersPerParticipant).toFixed(2)} loot containers per participant, wrecks included)`);
+    console.log(`  (${mean(x => x.containersPerParticipant).toFixed(2)} loot containers per participant, wrecks included; ${mean(x => x.containerItemsNoWrecks / x.participants).toFixed(2)} finds in them, wrecks left out)`);
+
+    // The short spurs leave a track and end at their place, wherever the place or the track is moved to
+    console.log("\n-- the tracks' spurs");
+    const tracks = VillageLayout.tracks as Record<string, AnyObject>;
+    for (const [spur, placeName] of Object.entries(SPURS)) {
+        const hitbox = tracks[spur];
+        const place = VillageLayout.outskirts.find((p: AnyObject) => p.name === placeName);
+        if (hitbox === undefined || place === undefined) {
+            fail(`the ${spur} spur or the ${placeName} place is missing`);
+            continue;
+        }
+        const joins = Object.entries(tracks).some(([name, track]) => name !== spur && !(name in SPURS) && track.collidesWith(hitbox));
+        const { min, max } = hitbox;
+        const { x, y } = place.center;
+        const toPlace = Math.hypot(Math.max(min.x - x, 0, x - max.x), Math.max(min.y - y, 0, y - max.y));
+        (joins && toPlace <= place.radius ? pass : fail)(`the ${spur} spur ${joins ? "leaves a track" : "does not touch a track"} and ends ${toPlace.toFixed(0)} units from the middle of the ${placeName} (within ${place.radius})`);
+    }
 
     if (JSON_OUT !== undefined) writeFileSync(JSON_OUT, JSON.stringify(all, null, 1));
     console.log(failures ? `\n${failures} limit(s) not met.` : "\nAll land limits met.");

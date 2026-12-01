@@ -1,5 +1,5 @@
 import { Layer, ObjectCategory } from "@common/constants";
-import { VillageFields, VillageStreetLayout, VillageTrackLayout } from "@common/definitions/buildings";
+import { Buildings, VillageFields, VillageStreetLayout, VillageTrackLayout } from "@common/definitions/buildings";
 import { Obstacles } from "@common/definitions/obstacles";
 import { type Orientation } from "@common/typings";
 import { CircleHitbox, RectangleHitbox, type Hitbox } from "@common/utils/hitbox";
@@ -75,6 +75,8 @@ export interface VillageObstaclePlacement {
     readonly rotation: number
     /** The place outside the core this obstacle belongs to, if any. */
     readonly place?: string
+    /** For a loot container: the table it always rolls, instead of its place's role. */
+    readonly table?: string
 }
 
 /**
@@ -95,8 +97,14 @@ export interface VillagePlaceSpec {
     readonly buildings?: ReadonlyArray<readonly [idString: string, x: number, y: number, orientation: Orientation, role?: VillageRole]>
     readonly wrecks?: ReadonlyArray<readonly [idString: string, x: number, y: number, rotation: number]>
     readonly dressing?: ReadonlyArray<readonly [idString: string, x: number, y: number, rotation: number]>
+    /** More props, given in map coordinates rather than relative to the centre (rows of fence, graves). */
+    readonly mapDressing?: ReadonlyArray<readonly [idString: string, x: number, y: number, rotation: number]>
     /** Spots on the ground where one find is rolled from the role's table every match. */
     readonly floorLoot?: ReadonlyArray<readonly [x: number, y: number]>
+    /** Loot containers in the open that always roll a table of their own: the place's rare find. */
+    readonly stashes?: ReadonlyArray<readonly [idString: string, x: number, y: number, rotation: number, table: string]>
+    /** Spots on the ground that always roll a table of their own, for a rare find lying in the open. */
+    readonly rareFloor?: ReadonlyArray<readonly [x: number, y: number, table: string]>
 }
 
 export interface VillagePlace {
@@ -108,7 +116,9 @@ export interface VillagePlace {
     readonly buildings: readonly VillageBuildingPlacement[]
     readonly wrecks: readonly VillageObstaclePlacement[]
     readonly dressing: readonly VillageObstaclePlacement[]
+    readonly stashes: readonly VillageObstaclePlacement[]
     readonly floorLoot: readonly Vector[]
+    readonly rareFloor: ReadonlyArray<{ readonly position: Vector, readonly table: string }>
 }
 
 /**
@@ -133,16 +143,17 @@ function makePlace(spec: VillagePlaceSpec): VillagePlace {
             idString, role: role ?? spec.role, position: at(x, y), orientation, place: name
         })),
         wrecks: (spec.wrecks ?? []).map(([idString, x, y, rotation]) => ({ idString, position: at(x, y), rotation, place: name })),
-        dressing: (spec.dressing ?? []).map(([idString, x, y, rotation]) => ({ idString, position: at(x, y), rotation, place: name })),
-        floorLoot: (spec.floorLoot ?? []).map(([x, y]) => at(x, y))
+        dressing: [
+            ...(spec.dressing ?? []).map(([idString, x, y, rotation]) => ({ idString, position: at(x, y), rotation, place: name })),
+            ...(spec.mapDressing ?? []).map(([idString, x, y, rotation]) => ({ idString, position: Vec(x, y), rotation, place: name }))
+        ],
+        stashes: (spec.stashes ?? []).map(([idString, x, y, rotation, table]) => ({ idString, position: at(x, y), rotation, place: name, table })),
+        floorLoot: (spec.floorLoot ?? []).map(([x, y]) => at(x, y)),
+        rareFloor: (spec.rareFloor ?? []).map(([x, y, table]) => ({ position: at(x, y), table }))
     };
 }
 
 type Prop = readonly [idString: string, x: number, y: number, rotation: number];
-
-/** Props given in map coordinates, made relative to a place's centre. */
-const relativeTo = (center: Vector, props: readonly Prop[]): Prop[] =>
-    props.map(([idString, x, y, rotation]) => [idString, x - center.x, y - center.y, rotation]);
 
 /**
  * A straight row of fence pieces from one point to another (map coordinates, along x or y), with
@@ -184,6 +195,17 @@ export const VillageFloorTables: Partial<Record<VillageRole, string>> = {
     bunker: "village_bunker_cache"
 };
 
+/**
+ * The rare finds outside the core: a few fixed containers and floor spots always roll one of
+ * these (a hunting rifle at the lookout and in the cabin's stash, a good gun at the checkpoint
+ * and in one crate of the yard), on top of the helicopter's gun.
+ */
+export const VillageRareTables = {
+    rifle: "village_rare_rifle",
+    military: "village_wreck_helicopter_guns",
+    yard: "village_rare_yard"
+} as const;
+
 /** Small containers (bins, sinks, plants) roll this table whatever the building. */
 export const VillageScrapsTable = "village_scraps";
 const smallContainers = new Set([
@@ -200,6 +222,26 @@ const smallContainers = new Set([
 ]);
 
 const streetOffset = (hitbox: RectangleHitbox): RectangleHitbox => hitbox.transform(CENTER) as RectangleHitbox;
+
+/** Ploughed fields north and south of the farm, in map coordinates. */
+const FIELDS = VillageFields.map(({ center, width, height }) => RectangleHitbox.fromRect(width, height, Vec.add(CENTER, center)));
+
+/** The farm's silo. */
+const SILO = Vec(150, 210);
+
+/** The farm's barn, on the western edge: its doors open onto the farm track. */
+const BARN = { position: Vec(160, 442), orientation: 3 as Orientation };
+
+/** Where the creek's middle is at a given distance down the map. */
+function creekX(y: number): number {
+    const { points } = CREEK;
+    for (let i = 1; i < points.length; i++) {
+        const a = points[i - 1];
+        const b = points[i];
+        if (y <= b.y) return a.x + (b.x - a.x) * Math.max(0, (y - a.y) / (b.y - a.y));
+    }
+    return points[points.length - 1].x;
+}
 
 /**
  * The places around the core, clockwise from the north-west, then the farm's additions. Every
@@ -221,8 +263,7 @@ export const VillageOutskirts: readonly VillagePlace[] = [
             ["lily_pad", -32, 36, 0],
             ["lily_pad", -35, 49, 2],
             ["river_rock", -33, 68, 0],
-            ["small_logs_pile", 26, 30, 0],
-            ["regular_crate", 25, -30, 0]
+            ["small_logs_pile", 26, 30, 0]
         ],
         floorLoot: [[-36, -14]]
     }),
@@ -245,7 +286,8 @@ export const VillageOutskirts: readonly VillagePlace[] = [
             ["bush", -22, -26, 0],
             ["bush", 26, 4, 0]
         ],
-        floorLoot: [[-14, 24]]
+        // A hunting rifle left on the platform's ladder side
+        rareFloor: [[-14, 24, VillageRareTables.rifle]]
     }),
     // A log cabin with its porch and outhouse in a clearing of the north wood
     makePlace({
@@ -268,9 +310,10 @@ export const VillageOutskirts: readonly VillagePlace[] = [
             ["stump", -59.6, 44, 0],
             ["stump", -70, 62, 0],
             ["large_logs_pile", 70, 32, 1],
-            ["small_logs_pile", -92, 72, 0],
-            ["regular_crate", -88, 26, 0]
+            ["small_logs_pile", -92, 72, 0]
         ],
+        // The hunter's stash by the fire
+        stashes: [["regular_crate", -88, 26, 0, VillageRareTables.rifle]],
         floorLoot: [[-70, 30]]
     }),
     // A small graveyard behind the church: rows of stones and crosses, fenced on three sides
@@ -279,7 +322,7 @@ export const VillageOutskirts: readonly VillagePlace[] = [
         center: Vec(558, 326),
         radius: 35,
         role: "shack",
-        dressing: relativeTo(Vec(558, 326), [
+        mapDressing: [
             // The north side, open in the middle towards the track
             ...fenceRow(528, 304, 553, 304),
             ...fenceRow(563, 304, 588, 304),
@@ -296,7 +339,7 @@ export const VillageOutskirts: readonly VillagePlace[] = [
             ["dormant_oak_tree", 512, 318, 0],
             ["dead_pine_tree", 604, 332, 0],
             ["regular_crate", 612, 352, 0]
-        ]),
+        ],
         floorLoot: [[0, 28]]
     }),
     // The helicopter, come down across the east lane in a scorched clearing, with a guard post
@@ -340,10 +383,10 @@ export const VillageOutskirts: readonly VillagePlace[] = [
         ],
         dressing: [
             ["water_tower", 50, -48, 0],
-            // The yard between the house and the shed, closed to the south but for a gap
-            ...relativeTo(Vec(795, 232), fenceRow(832, 270, 866, 270, [1])),
             ["barrel", 40, 30, 0]
         ],
+        // The yard between the house and the shed, closed to the south but for a gap
+        mapDressing: fenceRow(832, 270, 866, 270, [1]),
         floorLoot: [[42, 18]]
     }),
     // A roadblock at the east end of the main street, and the queue of cars that never got through
@@ -368,9 +411,10 @@ export const VillageOutskirts: readonly VillagePlace[] = [
             ["barrier", 12, 0, 0],
             ["sandbags", 3, -24, 0],
             ["sandbags", 3, 24, 0],
-            ["m1117", -12, -42, 1],
-            ["ammo_crate", -26, -24, 0]
+            ["m1117", -12, -42, 1]
         ],
+        // The guard post's own crate: a good gun, every match
+        stashes: [["ammo_crate", -26, -24, 0, VillageRareTables.military]],
         floorLoot: [[-30, -14], [-60, 30]]
     }),
     // A storage yard south of the garage: containers, a lorry, a forklift and an oil tank
@@ -396,10 +440,11 @@ export const VillageOutskirts: readonly VillagePlace[] = [
             ["forklift", 14, -20, 0],
             ["pallet", -14, -16, 0],
             ["oil_tank", -60, 48, 1],
-            ...relativeTo(Vec(800, 790), fenceRow(820, 866, 862, 866)),
-            ["regular_crate", 10, 14, 0],
             ["barrel", -12, 16, 0]
         ],
+        mapDressing: fenceRow(820, 866, 862, 866),
+        // One crate in the yard holds something worth the trip
+        stashes: [["regular_crate", 10, 14, 0, VillageRareTables.yard]],
         floorLoot: [[0, 30], [-60, -12]]
     }),
     // Two mobile homes at an angle to each other around a fire pit
@@ -421,8 +466,7 @@ export const VillageOutskirts: readonly VillagePlace[] = [
             ["fire_pit", -2, 32, 0],
             ["log", -2, 44, 0],
             ["log", -18, 30, 1],
-            ["trash_can", -4, 2, 0],
-            ["trash_can", 2, 2, 0]
+            ["barrel", -2, 2, 0]
         ],
         floorLoot: [[-16, 18], [40, -8]]
     }),
@@ -440,10 +484,11 @@ export const VillageOutskirts: readonly VillagePlace[] = [
             ["wreck_van", 48, -36, 0]
         ],
         dressing: [
-            ...relativeTo(Vec(470, 805), [...fenceRow(404, 780, 404, 830), ...fenceRow(406, 834, 430, 834)]),
             ["bush", -52, -4, 0],
             ["bush", -54, 12, 0]
         ],
+        // The vegetable patch's fence, on two sides
+        mapDressing: [...fenceRow(404, 780, 404, 830), ...fenceRow(406, 834, 430, 834)],
         floorLoot: [[-50, 24]]
     }),
     // A second fishing hut on the creek in the south, with a footbridge over to the camp
@@ -459,8 +504,7 @@ export const VillageOutskirts: readonly VillagePlace[] = [
         ],
         dressing: [
             ["river_rock", -34, 46, 0],
-            ["lily_pad", -30, 34, 0],
-            ["regular_crate", 24, 34, 0]
+            ["lily_pad", -30, 34, 0]
         ],
         floorLoot: [[-36, 14]]
     }),
@@ -512,26 +556,66 @@ export const VillageOutskirts: readonly VillagePlace[] = [
 ];
 
 /**
- * Cover along the band where players start, so that no start is on bare grass: something every
- * 50 units or so, a natural thing and a thing washed up or left behind in turn. The pieces are in
- * fixed places; where the creek, a lane or a street reaches the band the spot is skipped.
+ * Two scenes in the starting band, in corners that are far from every place: a shipping container
+ * washed up in the north-east, with barrels; a burnt-out car run off the road in the south-east.
  */
-function bandCover(): Prop[] {
-    const kinds: ReadonlyArray<readonly [string, number]> = [
-        ["rock", 0], ["fence", 0], ["bush", 0], ["tire", 0], ["log", 0], ["barrel", 0], ["rock", 0], ["fence", 0]
+const BAND_SCENES = {
+    northEast: Vec(896, 134),
+    southEast: Vec(892, 890)
+};
+
+/**
+ * Cover along the band where players start, so that no start is on bare grass. Every 50 units
+ * or so there is something to hide behind: in turn a natural thing (a rock, driftwood, a rock in
+ * a bush) and a small group of things washed up or left behind (a broken run of fence, a barrel
+ * with tyres, two barrels and a tyre, fence and a barrel). The pieces are in fixed places; where
+ * the creek, a lane, the main street, a field, the silo or a corner scene reaches the band the
+ * spot is skipped, as is a spot too close to one already taken or to another fixed prop.
+ */
+function bandCover(otherProps: readonly Prop[]): Prop[] {
+    // Each group is a list of [idString, along, across, turned]: offsets along the band's side and
+    // in from it, and whether the piece is turned a quarter from lying along the side.
+    type Group = ReadonlyArray<readonly [string, number, number, boolean]>;
+    const natural: readonly Group[] = [
+        [["rock", 0, 0, false]],
+        [["log", 0, 0, false]],
+        [["rock", 0, 0, false], ["bush", 6, 4, false]],
+        [["log", 0, 0, false], ["rock", 18, 1, false]]
+    ];
+    const made: readonly Group[] = [
+        // A run of fence, one piece fallen out of it
+        [["fence", -12.75, 0, false], ["fence", -4.25, 0, false], ["fence", 12.75, 1, false]],
+        // A barrel and two tyres
+        [["barrel", 0, 0, false], ["tire", 6, 0, false], ["tire", 9.8, 0, false]],
+        // Two barrels and a tyre
+        [["tire", -6, 0, false], ["barrel", 0, 0, false], ["barrel", 7.8, 1, false]],
+        // Two pieces of fence with a barrel against them
+        [["fence", -6, 0, false], ["fence", 6, 0, false], ["barrel", 0, 7, false]]
     ];
     const inset = OCEAN + BEACH + 8;
-    const near = inset + 8;
-    const far = inset + 38;
+    const near = inset + 10;
+    const far = inset + 34;
     const step = 50;
     const out: Prop[] = [];
+    const westLane = streetOffset(VillageStreetLayout.westLane).getCenter().x;
+    const eastLane = streetOffset(VillageStreetLayout.eastLane).getCenter().x;
+    const mainStreet = streetOffset(VillageStreetLayout.main).getCenter().y;
+    const { min, max } = Buildings.fromString("barn").spawnHitbox.transform(BARN.position, 1, BARN.orientation).toRectangle();
+    const barn = new RectangleHitbox(Vec(min.x - 16, min.y - 16), Vec(max.x + 16, max.y + 16));
     const blocked = (x: number, y: number): boolean =>
-        // the creek near the north and south edges
-        (Math.abs(x - 266) < 22 && y < 200) || (Math.abs(x - 248) < 22 && y > 824)
+        // the creek where it crosses the band
+        Math.abs(x - creekX(y)) < 18
         // the lanes and the main street running into the band
-        || Math.abs(x - 360) < 18 || Math.abs(x - 680) < 18 || Math.abs(y - 512) < 20
-        // the silo
-        || Math.hypot(x - 150, y - 210) < 34;
+        || Math.abs(x - westLane) < 26 || Math.abs(x - eastLane) < 26 || Math.abs(y - mainStreet) < 24
+        // the fields and the fences along them, the silo and the scenes in the corners
+        || FIELDS.some(({ min, max }) => x > min.x - 18 && x < max.x + 18 && y > min.y - 18 && y < max.y + 18)
+        || Math.hypot(x - SILO.x, y - SILO.y) < 34
+        || barn.isPointInside(Vec(x, y))
+        || Object.values(BAND_SCENES).some(scene => Math.hypot(x - scene.x, y - scene.y) < 33);
+    const others = otherProps.map(([, x, y]) => Vec(x, y));
+    const taken: Vector[] = [];
+    const crowded = (x: number, y: number): boolean =>
+        taken.some(p => Math.hypot(p.x - x, p.y - y) < 32) || others.some(p => Math.hypot(p.x - x, p.y - y) < 22);
     let i = 0;
     for (let t = inset + 25; t < SIZE - inset - 10; t += step) {
         for (let side = 0; side < 4; side++) {
@@ -540,13 +624,159 @@ function bandCover(): Prop[] {
             const [x, y] = [
                 [along, depth], [SIZE - depth, along], [SIZE - along, SIZE - depth], [depth, SIZE - along]
             ][side];
-            const [idString] = kinds[(i + side * 3) % kinds.length];
-            if (!blocked(x, y)) out.push([idString, Math.round(x), Math.round(y), (i + side) % 2]);
+            if (blocked(x, y) || crowded(x, y)) continue;
+            taken.push(Vec(x, y));
+            const group = i % 2 === 0
+                ? natural[(i / 2 + side) % natural.length]
+                : made[((i - 1) / 2 + side * 3) % made.length];
+            // Along the side and in towards the land, for each side
+            const [ax, ay, cx, cy] = [[1, 0, 0, 1], [0, 1, -1, 0], [-1, 0, 0, -1], [0, -1, 1, 0]][side];
+            const lying = side % 2;
+            for (const [idString, a, c, turned] of group) {
+                out.push([idString, Math.round((x + ax * a + cx * c) * 4) / 4, Math.round((y + ay * a + cy * c) * 4) / 4, (lying + (turned ? 1 : 0)) % 2]);
+            }
         }
         i++;
     }
     return out;
 }
+
+/** The dirt tracks in map coordinates. */
+const TRACKS = Object.fromEntries(
+    Object.entries(VillageTrackLayout).map(([name, hitbox]) => [name, streetOffset(hitbox)])
+) as Record<keyof typeof VillageTrackLayout, RectangleHitbox>;
+
+/**
+ * A hedge beside a track running east to west, from `from` to `to`: bushes at uneven spacing, a
+ * little off a straight line, with a birch and a stump in it and one gap.
+ */
+function hedge(track: RectangleHitbox, from: number, to: number, side: 1 | -1): Prop[] {
+    const spacing = [9, 12, 7, 13, 10, 8, 14, 11];
+    const across = [0, 2, -1, 3, 1, -2, 2, 0];
+    const line = side > 0 ? track.max.y + 7 : track.min.y - 7;
+    const out: Prop[] = [];
+    for (let x = from, k = 0; x <= to; x += spacing[k % spacing.length], k++) {
+        if (k === 3) continue; // the gap
+        const kind = k === 2 ? "birch_tree" : k === 5 ? "stump" : "bush";
+        out.push([kind, x, line + side * across[k % across.length], 0]);
+    }
+    return out;
+}
+
+/** Half the length of a fallen log. */
+const HALF_LOG = 11.6;
+
+/** Where a track's middle line is, across it. */
+const trackMiddle = (track: RectangleHitbox): number => (track.min.y + track.max.y) / 2;
+
+/**
+ * The land's fixed props. Cover stands on or right beside the tracks every hundred units or so
+ * (a log fallen half across, a rock at the edge), so no track is one long firing lane, and
+ * rocks and logs break the long open lines between the woods.
+ */
+const LAND_PROPS: readonly Prop[] = [
+    // Hedges along the north and south tracks
+    ...hedge(TRACKS.north, 380, 440, 1),
+    ...hedge(TRACKS.south, 380, 432, -1),
+    ...hedge(TRACKS.south, 692, 742, -1),
+    // On the north track: the cabin's wreck stands on it, and rocks lie at its edge, reaching
+    // into it, at the graveyard, the east lane, the crash site and the hill house
+    ["rock", 378, trackMiddle(TRACKS.north) - 6, 0],
+    ["rock", 580, trackMiddle(TRACKS.north) - 6, 0],
+    ["rock", 664, trackMiddle(TRACKS.north) - 5, 0],
+    ["rock", 735, trackMiddle(TRACKS.north) + 4, 0],
+    ["rock", 790, trackMiddle(TRACKS.north) - 6, 0],
+    // On the south track: logs fallen half across it (a log is 23 units long, so one end lies on
+    // the middle of the track) and rocks at its edge
+    ["log", 392, trackMiddle(TRACKS.south) + HALF_LOG, 1],
+    ["rock", 494, trackMiddle(TRACKS.south) - 6, 0],
+    ["log", 590, trackMiddle(TRACKS.south) - HALF_LOG, 1],
+    ["log", 658, trackMiddle(TRACKS.south) - HALF_LOG, 1],
+    ["rock", 722, trackMiddle(TRACKS.south) - 6, 0],
+    ["rock", 738, trackMiddle(TRACKS.south) + 3, 0],
+    // Fallen logs
+    ["log", 380, 258, 1],
+    ["log", 712, 852, 0],
+    ["log", 428, 860, 0],
+    // Crates and barrels by the tracks and lanes
+    ["barrel", 326, 284, 0],
+    ["barrel", 612, 302, 0],
+    ["barrel", 344, 748, 0],
+    ["barrel", 657, 775, 0],
+    ["barrel", 698, 300, 0],
+    ["log", 646, 280, 0],
+    ["rock", 300, 713, 0],
+    ["rock", 345, 270, 0],
+    ["barrel", 420, 767, 0],
+    ["rock", 376, 748, 0],
+    ["rock", 320, 306, 0],
+    ["rock", 345, 317, 0],
+    ["rock", 446, 307, 0],
+    ["rock", 276, 328, 0],
+    ["rock", 238, 478, 0],
+    ["rock", 330, 186, 0],
+    ["log", 297, 360, 1],
+    ["barrel", 695, 790, 0],
+    ["barrel", 673, 806, 0],
+    ["barrel", 366, 800, 0],
+    ["rock", 664, 735, 0],
+    ["rock", 226, 694, 0],
+    ["rock", 270, 722, 0],
+    ["rock", 327, 392, 0],
+    ["rock", 372, 320, 0],
+    ["log", 510, 849, 0],
+    ["rock", 588, 853, 0],
+    ["rock", 330, 769, 0],
+    ["log", 482, 320, 0],
+    // Between the core and the south track, where the land runs open to the east
+    ["barrel", 598, 745, 0],
+    ["barrel", 748, 743, 0],
+    ["log", 818, 742, 0],
+    // Breaking the long open lines: by the west lane north of the core, on the creek's banks,
+    // between the fields and the creek, and south-west of the core
+    ["rock", 340, 206, 0],
+    ["rock", 333, 228, 0],
+    ["rock", 372, 266, 0],
+    ["rock", 302, 335, 0],
+    ["rock", 283, 345, 0],
+    ["rock", 243, 272, 0],
+    ["rock", 271, 566, 0],
+    ["log", 245, 640, 1],
+    ["rock", 244, 722, 0],
+    ["rock", 276, 704, 0],
+    ["hay_bale", 200, 692, 0],
+    ["rock", 390, 717, 0],
+    ["rock", 430, 738, 0],
+    // South of the garage, along the edge of the core
+    ["rock", 748, 708, 0],
+    // In the yard's alley, between the containers and the lorry
+    ["barrel", 762, 816.5, 0],
+    // Beside the lanes where they run into the starting band
+    ["rock", 336, 124, 0],
+    ["rock", 386, 128, 0],
+    ["rock", 654, 126, 0],
+    ["rock", 702, 128, 0],
+    ["rock", 612, 118, 0],
+    ["rock", 334, 900, 0],
+    ["rock", 386, 896, 0],
+    ["rock", 656, 898, 0],
+    ["rock", 704, 902, 0],
+    // Beside the creek where it crosses the starting band
+    ["rock", 236, 122, 0],
+    ["log", 298, 128, 1],
+    ["rock", 222, 902, 0],
+    ["log", 278, 898, 1],
+    // Cover along the creek between the north field and the bridge
+    ["log", 236, 545, 1],
+    // Rocks in the creek between the farm and the village
+    ["river_rock", 257, 362, 0],
+    ["river_rock", 258, 436, 0],
+    ["river_rock", 256, 626, 0],
+    // Between the west houses and the south-west wood
+    ["log", 290, 688, 1],
+    ["rock", 322, 738, 0],
+    ["log", 338, 792, 0]
+];
 
 /**
  * The land between the places: woods, rock outcrops, hedges along the tracks, fallen logs, and
@@ -571,7 +801,6 @@ export const VillageLand = {
     /** Outcrops: a few rocks within `radius` of each centre. */
     outcrops: [
         { center: Vec(412, 318), radius: 14 },
-        { center: Vec(648, 326), radius: 12 },
         { center: Vec(300, 410), radius: 12 },
         { center: Vec(330, 702), radius: 12 },
         { center: Vec(400, 690), radius: 12 },
@@ -584,83 +813,16 @@ export const VillageLand = {
     open: [
         new RectangleHitbox(Vec(598, 200), Vec(658, 286))
     ],
-    /** Fixed props: hedges along the tracks, fallen logs, crates and barrels on the way, cover in the starting band. */
-    props: [
-        // Hedges along the north and south tracks
-        ...[0, 1, 2, 3, 4].map((i): Prop => ["bush", 382 + i * 10, 304, 0]),
-        ...[0, 1, 2, 3].map((i): Prop => ["bush", 384 + i * 10, 746, 0]),
-        ...[0, 1, 2, 3].map((i): Prop => ["bush", 700 + i * 10, 746, 0]),
-        // Fallen logs
-        ["log", 380, 258, 1],
-        ["log", 712, 852, 0],
-        ["log", 428, 860, 0],
-        // Crates and barrels by the tracks and lanes
-        ["barrel", 326, 284, 0],
-        ["barrel", 612, 302, 0],
-        ["barrel", 344, 748, 0],
-        ["barrel", 655, 772, 0],
-        ["barrel", 698, 300, 0],
-        ["barrel", 588, 281, 0],
-        ["log", 646, 280, 0],
-        ["rock", 300, 713, 0],
-        ["rock", 345, 270, 0],
-        ["barrel", 420, 767, 0],
-        ["rock", 722, 752, 0],
-        ["rock", 500, 748, 0],
-        ["rock", 376, 748, 0],
-        ["rock", 320, 306, 0],
-        ["rock", 345, 317, 0],
-        ["rock", 446, 307, 0],
-        ["rock", 378, 286, 0],
-        ["rock", 276, 328, 0],
-        ["rock", 238, 478, 0],
-        ["rock", 330, 186, 0],
-        ["rock", 790, 284, 0],
-        ["log", 297, 360, 1],
-        ["barrel", 695, 790, 0],
-        ["barrel", 673, 806, 0],
-        ["barrel", 366, 800, 0],
-        ["rock", 664, 735, 0],
-        ["rock", 226, 694, 0],
-        ["rock", 270, 722, 0],
-        ["rock", 327, 392, 0],
-        ["rock", 372, 320, 0],
-        ["log", 510, 849, 0],
-        ["rock", 588, 853, 0],
-        ["rock", 330, 769, 0],
-        ["log", 482, 320, 0],
-        // Between the core and the south track, where the land runs open to the east
-        ["log", 646, 743, 0],
-        ["barrel", 598, 745, 0],
-        ["barrel", 748, 743, 0],
-        ["log", 818, 742, 0],
-        // Beside the lanes where they run into the starting band
-        ["rock", 336, 124, 0],
-        ["rock", 386, 128, 0],
-        ["rock", 654, 126, 0],
-        ["rock", 702, 128, 0],
-        ["rock", 612, 118, 0],
-        ["rock", 334, 900, 0],
-        ["rock", 386, 896, 0],
-        ["rock", 656, 898, 0],
-        ["rock", 704, 902, 0],
-        // Beside the creek where it crosses the starting band
-        ["rock", 236, 122, 0],
-        ["log", 298, 128, 1],
-        ["rock", 222, 902, 0],
-        ["log", 278, 898, 1],
-        // Cover along the creek between the north field and the bridge
-        ["log", 236, 545, 1],
-        // Rocks in the creek between the farm and the village
-        ["river_rock", 257, 362, 0],
-        ["river_rock", 258, 436, 0],
-        ["river_rock", 256, 626, 0],
-        // Between the west houses and the south-west wood
-        ["log", 290, 688, 1],
-        ["rock", 322, 738, 0],
-        ["log", 338, 792, 0],
-        ...bandCover()
-    ] as readonly Prop[]
+    /**
+     * Kept thin: the random trees, rocks and bushes of the open land are not scattered here. North
+     * of the school, any view also holds the school and the police station, so filler there would
+     * crowd it past what a client should draw; fixed rocks along the north track give the cover.
+     */
+    thin: [
+        new RectangleHitbox(Vec(636, 220), Vec(844, 340))
+    ],
+    /** Fixed props: hedges along the tracks, fallen logs, rocks, crates and barrels on the way, cover in the starting band. */
+    props: [...LAND_PROPS, ...bandCover(LAND_PROPS)] as readonly Prop[]
 };
 
 /**
@@ -694,12 +856,10 @@ export const VillageLayout = {
      * the streets but kept apart from them here, so what reads `streets` (filler margins, where
      * the first zombies stand) is unchanged.
      */
-    tracks: Object.fromEntries(
-        Object.entries(VillageTrackLayout).map(([name, hitbox]) => [name, streetOffset(hitbox)])
-    ) as Record<keyof typeof VillageTrackLayout, RectangleHitbox>,
+    tracks: TRACKS,
 
     /** Ploughed fields north and south of the farm, in map coordinates. */
-    fields: VillageFields.map(({ center, width, height }) => RectangleHitbox.fromRect(width, height, Vec.add(CENTER, center))),
+    fields: FIELDS,
 
     outskirts: VillageOutskirts,
     land: VillageLand,
@@ -723,14 +883,16 @@ export const VillageLayout = {
         { idString: "blue_house", role: "house", position: Vec(600, 690), orientation: 3 },
         // The farm, across the creek on the western edge: the barn's doors open onto the farm track,
         // with fields to the north and south of it.
-        { idString: "barn", role: "farm", label: "Farm", position: Vec(160, 442), orientation: 3 },
+        { idString: "barn", role: "farm", label: "Farm", ...BARN },
         // The only bridge over the creek, carrying the main street
         { idString: "small_bridge", position: CREEK_BRIDGE, orientation: 1 },
         // Streets and fields: ground colour only.
         { idString: "village_streets", position: CENTER, orientation: 0 },
         { idString: "village_fields", position: CENTER, orientation: 0 },
         // The places around the core
-        ...VillageOutskirts.flatMap(place => place.buildings)
+        ...VillageOutskirts.flatMap(place => place.buildings),
+        // A shipping container washed up in the north-east corner of the starting band
+        { idString: "container_white_closed", position: BAND_SCENES.northEast, orientation: 1 }
     ] satisfies readonly VillageBuildingPlacement[] as readonly VillageBuildingPlacement[],
 
     /**
@@ -740,19 +902,25 @@ export const VillageLayout = {
     wrecks: [
         { idString: "wreck_car_burnt", position: Vec(548, 480), rotation: 1 },
         { idString: "wreck_car_2", position: Vec(360, 650), rotation: 1 },
-        ...VillageOutskirts.flatMap(place => place.wrecks)
+        ...VillageOutskirts.flatMap(place => place.wrecks),
+        // Run off the road into the south-east corner of the starting band
+        { idString: "wreck_car_burnt", position: BAND_SCENES.southEast, rotation: 1 }
     ] satisfies readonly VillageObstaclePlacement[] as readonly VillageObstaclePlacement[],
 
     /** Fixed props: the farm's silo and hay, a police barricade, and the props of the places around the core. */
     dressing: [
-        { idString: "silo", position: Vec(150, 210), rotation: 0 },
+        { idString: "silo", position: SILO, rotation: 0 },
         { idString: "hay_bale", position: Vec(215, 238), rotation: 0 },
         { idString: "hay_bale", position: Vec(128, 358), rotation: 1 },
         { idString: "hay_bale", position: Vec(150, 610), rotation: 0 },
         { idString: "hay_bale", position: Vec(210, 650), rotation: 1 },
         { idString: "sandbags", position: Vec(600, 372), rotation: 0 },
         { idString: "sandbags", position: Vec(645, 372), rotation: 0 },
-        ...VillageOutskirts.flatMap(place => place.dressing),
+        ...VillageOutskirts.flatMap(place => [...place.dressing, ...place.stashes]),
+        // Beside the scenes in the corners of the starting band
+        { idString: "barrel", position: Vec.add(BAND_SCENES.northEast, Vec(-20, 6)), rotation: 0 },
+        { idString: "barrel", position: Vec.add(BAND_SCENES.northEast, Vec(-19, -3)), rotation: 0 },
+        { idString: "tire", position: Vec.add(BAND_SCENES.southEast, Vec(-9, 6)), rotation: 0 },
         ...VillageLand.props.map(([idString, x, y, rotation]) => ({ idString, position: Vec(x, y), rotation }))
     ] satisfies readonly VillageObstaclePlacement[] as readonly VillageObstaclePlacement[]
 };
@@ -798,6 +966,7 @@ function placeBuilding(map: GameMap, placement: VillageBuildingPlacement): Villa
     for (const object of pool.getCategory(ObjectCategory.Obstacle)) {
         if (!before.has(object)) placed.obstacles.push(object);
     }
+    if (placement.place !== undefined) trimContainers(map, placed);
     const { role } = placement;
     if (role === undefined) return placed;
 
@@ -828,6 +997,38 @@ function placeBuilding(map: GameMap, placement: VillageBuildingPlacement): Villa
     }
 
     return placed;
+}
+
+/**
+ * Which loot containers a building outside the core gives up first when it has more than it may
+ * keep: bins, bags and plants, then boxes, then toilets, sinks, kitchen units and the like, then
+ * drawers, then shelves; fridges, lockers and crates last.
+ */
+const giveUpOrder = (idString: string): number => {
+    if (/^(potted_plant|trash_can|trash_bag|dumpster)$/.test(idString)) return 0;
+    if (idString === "box") return 1;
+    if (/^(toilet|used_toilet|sink|sink2|washing_machine|vending_machine|kitchen_unit_\d)$/.test(idString)) return 2;
+    if (idString.includes("drawer")) return 3;
+    if (idString.includes("bookshelf")) return 4;
+    return 5;
+};
+
+/**
+ * Takes the furniture of a building outside the core down to the number of loot containers it
+ * may keep (`Tuning.village.outskirtsContainers`): the places are small and quick to clear, and
+ * the loot on the map is balanced per participant. The same pieces go every match.
+ */
+function trimContainers(map: GameMap, placed: VillagePlaced): void {
+    const { outskirtsContainers } = Tuning.village;
+    const { idString } = placed.placement;
+    const keep = isSmallVillageStructure(idString) ? outskirtsContainers.smallStructure : outskirtsContainers.building;
+    const containers = placed.obstacles
+        .filter(o => o.definition.hasLoot && !o.definition.idString.startsWith("gun_mount"))
+        .sort((a, b) => giveUpOrder(a.definition.idString) - giveUpOrder(b.definition.idString)
+            || a.position.x - b.position.x || a.position.y - b.position.y);
+    const remove = new Set(containers.slice(0, Math.max(0, containers.length - keep)));
+    for (const obstacle of remove) map.removeGeneratedObstacle(obstacle);
+    placed.obstacles.splice(0, placed.obstacles.length, ...placed.obstacles.filter(o => !remove.has(o)));
 }
 
 /** Radius of a circle around a hitbox's bounding box, plus a margin. */
@@ -896,16 +1097,20 @@ function generateVillage(map: GameMap): void {
 
     // Wrecks and fixed dressing. Loot crates of a place roll its role.
     const places = new Map<string, VillagePlaceLoot>(VillageOutskirts.map(place => [place.name, { place, containers: [], groundLoot: [] }]));
-    for (const { idString, position, rotation, place } of [...VillageLayout.wrecks, ...VillageLayout.dressing]) {
+    for (const { idString, position, rotation, place, table } of [...VillageLayout.wrecks, ...VillageLayout.dressing]) {
         const obstacle = map.generateObstacle(idString, position, { rotation, layer: Layer.Ground, scale: 1 });
         const record = place === undefined ? undefined : places.get(place);
         if (obstacle === undefined || record === undefined || !placeContainers.has(idString)) continue;
-        obstacle.loot = getLootFromTable(game.modeName, VillageRoleTables[record.place.role]);
+        obstacle.loot = getLootFromTable(game.modeName, table ?? VillageRoleTables[record.place.role]);
         record.containers.push(obstacle);
     }
     for (const record of places.values()) {
-        for (const position of record.place.floorLoot) {
-            for (const item of getLootFromTable(game.modeName, VillageRoleTables[record.place.role])) {
+        const spots = [
+            ...record.place.floorLoot.map(position => ({ position, table: VillageRoleTables[record.place.role] })),
+            ...record.place.rareFloor
+        ];
+        for (const { position, table } of spots) {
+            for (const item of getLootFromTable(game.modeName, table)) {
                 const loot = game.addLoot(item.idString, position, Layer.Ground, { count: item.count, jitterSpawn: false });
                 if (loot) record.groundLoot.push(loot);
             }
@@ -947,7 +1152,7 @@ function generateVillage(map: GameMap): void {
         // Not on the open ground kept open on purpose; after a few tries, anywhere
         for (let i = 0; i < 8; i++) {
             const p = randomVector(lineInset, SIZE - lineInset, lineInset, SIZE - lineInset);
-            if (!VillageLand.open.some(area => area.isPointInside(p))) return p;
+            if (![...VillageLand.open, ...VillageLand.thin].some(area => area.isPointInside(p))) return p;
         }
         return randomVector(lineInset, SIZE - lineInset, lineInset, SIZE - lineInset);
     };
@@ -955,9 +1160,15 @@ function generateVillage(map: GameMap): void {
     const { filler } = Tuning.village;
     for (const wood of VillageLand.woods) {
         const inWood = (): Vector => {
-            const angle = randomFloat(0, 2 * Math.PI);
-            const r = Math.sqrt(Math.random());
-            return Vec(wood.center.x + Math.cos(angle) * wood.rx * r, wood.center.y + Math.sin(angle) * wood.ry * r);
+            // A wood stops at the ground kept open on purpose
+            const point = (): Vector => {
+                const angle = randomFloat(0, 2 * Math.PI);
+                const r = Math.sqrt(Math.random());
+                return Vec(wood.center.x + Math.cos(angle) * wood.rx * r, wood.center.y + Math.sin(angle) * wood.ry * r);
+            };
+            let p = point();
+            for (let i = 0; i < 7 && VillageLand.open.some(area => area.isPointInside(p)); i++) p = point();
+            return p;
         };
         scatter(map, trees, Math.round(filler.woodTrees * wood.share), inWood, 1.5, 4, 0.35);
     }

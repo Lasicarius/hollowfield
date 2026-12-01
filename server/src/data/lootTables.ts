@@ -1450,6 +1450,17 @@ export const LootTables: Record<ModeName, Record<string, LootTable>> = {
             { item: "g19", weight: 0.2 },
             { item: NullString, weight: 3.5 }
         ],
+        // The rare finds outside the core, one per fixed spot (see VillageRareTables in data/villageMap.ts)
+        village_rare_rifle: [
+            { item: "model_89", weight: 1 },
+            { item: "blr", weight: 0.8 },
+            { item: "cz600", weight: 0.5 }
+        ],
+        village_rare_yard: [
+            { item: "ak47", weight: 1 },
+            { item: "mini14", weight: 0.8 },
+            { item: "vepr12", weight: 0.6 }
+        ],
         // A fishing hut or a shack: little, a find or two in the whole hut
         village_shack: [
             { table: "ammo", weight: 0.5 },

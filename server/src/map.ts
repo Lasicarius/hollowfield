@@ -845,6 +845,16 @@ export class GameMap {
         }
     }
 
+    /**
+     * Takes away an obstacle placed while the map is being generated, before the map has been
+     * sent to anyone: out of the game and out of the map packet.
+     */
+    removeGeneratedObstacle(obstacle: Obstacle): void {
+        const index = this._packet.objects.indexOf(obstacle);
+        if (index !== -1) this._packet.objects.splice(index, 1);
+        this.game.removeObject(obstacle);
+    }
+
     generateObstacle(
         definition: ReferenceTo<ObstacleDefinition> | ObstacleDefinition,
         position: Vector,
