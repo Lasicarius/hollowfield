@@ -2,6 +2,8 @@
 // refused lobby: the client's helpers behind "Play with friends".
 // Run with `bun test src/partyLink.test.ts` from tests/.
 import { describe, expect, test } from "@jest/globals";
+import { readFileSync } from "node:fs";
+import { join } from "node:path";
 import {
     addressParty,
     addressWithParty,
@@ -158,6 +160,17 @@ describe("matchmaking retries when every match is full", () => {
         expect(matchmakingRetryDelay(MATCHMAKING_RETRY_DELAYS.length)).toBeUndefined();
         expect(matchmakingRetryDelay(-1)).toBeUndefined();
         expect(matchmakingRetryDelay(0.5)).toBeUndefined();
+    });
+
+    test("the waiting line for too many tries is no longer than the one for full matches", () => {
+        // The line sits under the spinner above Play with friends; the full-matches
+        // line fits on one line on a phone held sideways (844 px wide), so this one must too
+        const english = readFileSync(join(__dirname, "../../client/src/translations/en.hjson"), "utf8");
+        const line = (key: string): string => (new RegExp(`^"${key}": "([^"]+)"$`, "m").exec(english)?.[1] ?? "")
+            .replace("<attempt>", "3").replace("<total>", "3");
+        expect(line("servers_busy_retry").length).toBeGreaterThan(0);
+        expect(line("network_busy_retry").length).toBeGreaterThan(0);
+        expect(line("network_busy_retry").length).toBeLessThanOrEqual(line("servers_busy_retry").length);
     });
 });
 

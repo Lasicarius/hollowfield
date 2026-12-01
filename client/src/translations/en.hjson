@@ -379,7 +379,7 @@
 "msg_match_full": "That match just filled up. Press Play to join another."
 "servers_busy_retry": "All matches are full. Trying again (<attempt> of <total>)..."
 "servers_busy": "All matches are full. Try again in a moment."
-"network_busy_retry": "Too many tries from this network. Trying again (<attempt> of <total>)..."
+"network_busy_retry": "Too many tries. Trying again (<attempt> of <total>)..."
 "network_busy": "Too many tries from this network. Try again in a moment."
 "report_reporting": "Reporting"
 "report_id": "Report ID:"
