@@ -322,7 +322,7 @@ From then on the server requires the new build or a newer one. A player who stil
 
 If the server is updated before the static files are reachable (a slow CDN, a rolling deploy), players see "Update on its way" and a retry button instead of a reload loop. Deploying the static files first avoids that.
 
-A protocol change (`GameConstants.protocolVersion`) needs both sides: deploy the client and restart the server together.
+A protocol change (`GameConstants.protocolVersion`) needs both sides: deploy the client and restart the server together. With several regions, every region at once (see "One client build everywhere, and the order of a rollout"). The versions and what changed in each are in the table at the top of `docs/PROTOCOL.md`; 1004, which appended the village's new obstacles and buildings, is such a change, so a 1003 server and a 1004 client do not play together.
 
 ## Checks after a deploy
 
