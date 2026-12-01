@@ -348,8 +348,8 @@ async function settings(): Promise<void> {
     check("JOIN_WINDOW_MS alone keeps the file's join count",
         JSON.stringify(window.config.maxJoinAttempts) === JSON.stringify({ count: 30, duration: 5000 }), JSON.stringify(window.config.maxJoinAttempts));
     const lone = await readConfig({ MAX_JOINS_PER_ADDRESS: "50" });
-    check("MAX_JOINS_PER_ADDRESS alone, with no join limit in the file, is ignored with a warning",
-        lone.config.maxJoinAttempts === undefined && lone.problems.length === 1, JSON.stringify(lone));
+    check("MAX_JOINS_PER_ADDRESS alone, with no join limit in the file, is ignored with a warning and not listed as applied",
+        lone.config.maxJoinAttempts === undefined && lone.problems.length === 1 && lone.overrides.length === 0, JSON.stringify(lone));
 
     // The plain Play limit per address follows the same pattern as the join limit
     const playFile = { maxGameRequests: { count: 5, duration: 10000 } };
@@ -361,8 +361,8 @@ async function settings(): Promise<void> {
     check("MAX_PLAY_REQUESTS_PER_ADDRESS alone keeps the file's window",
         JSON.stringify(playCount.config.maxGameRequests) === JSON.stringify({ count: 20, duration: 10000 }), JSON.stringify(playCount.config.maxGameRequests));
     const playLone = await readConfig({ PLAY_REQUEST_WINDOW_MS: "5000" });
-    check("PLAY_REQUEST_WINDOW_MS alone, with no plain Play limit in the file, is ignored with a warning",
-        playLone.config.maxGameRequests === undefined && playLone.problems.length === 1, JSON.stringify(playLone));
+    check("PLAY_REQUEST_WINDOW_MS alone, with no plain Play limit in the file, is ignored with a warning and not listed as applied",
+        playLone.config.maxGameRequests === undefined && playLone.problems.length === 1 && playLone.overrides.length === 0, JSON.stringify(playLone));
     const playZero = await readConfig({ MAX_PLAY_REQUESTS_PER_ADDRESS: "0" }, playFile);
     check("MAX_PLAY_REQUESTS_PER_ADDRESS=0 is ignored with a warning, and the file's limit stands",
         JSON.stringify(playZero.config.maxGameRequests) === JSON.stringify(playFile.maxGameRequests) && playZero.problems.length === 1, JSON.stringify(playZero));

@@ -285,4 +285,13 @@ describe("plain Play when its region gave no game", () => {
         expect(plainPlayRefusal(undefined, false)).toEqual({ moveOn: true, message: "msg_err_finding" });
         expect(plainPlayRefusal("origin_not_allowed", false)).toEqual({ moveOn: true, message: "msg_err_finding" });
     });
+
+    test("a region that said it is full and then did not answer, or refused for another reason, is left as full", () => {
+        expect(plainPlayRefusal(undefined, true)).toEqual({ moveOn: true, message: "servers_busy" });
+        expect(plainPlayRefusal("update_required", true)).toEqual({ moveOn: true, message: "servers_busy" });
+    });
+
+    test("a last answer of no free match counts as full by itself", () => {
+        expect(plainPlayRefusal("no_game_available", false)).toEqual({ moveOn: true, message: "servers_busy" });
+    });
 });

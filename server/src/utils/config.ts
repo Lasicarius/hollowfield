@@ -55,6 +55,14 @@ function envInteger(name: string, min: number, max: number): number | undefined 
     return value;
 }
 
+/** Takes variables back off the list of applied ones: they were read, but the setting they belong to was not applied. */
+function withdraw(...names: string[]): void {
+    for (const name of names) {
+        const index = ConfigOverrides.findIndex(entry => entry.startsWith(`${name} = `));
+        if (index !== -1) ConfigOverrides.splice(index, 1);
+    }
+}
+
 /**
  * Capacity and per-address limits from the environment, each replacing one
  * value of the config file:
@@ -91,6 +99,7 @@ const CapacityOverrides = (() => {
         if (count !== undefined && duration !== undefined) {
             overrides.maxJoinAttempts = { count, duration };
         } else {
+            withdraw("MAX_JOINS_PER_ADDRESS", "JOIN_WINDOW_MS");
             ConfigProblems.push(
                 "MAX_JOINS_PER_ADDRESS and JOIN_WINDOW_MS: the config file has no maxJoinAttempts, so both must be set together"
             );
@@ -102,6 +111,7 @@ const CapacityOverrides = (() => {
         if (count !== undefined && duration !== undefined) {
             overrides.maxGameRequests = { count, duration };
         } else {
+            withdraw("MAX_PLAY_REQUESTS_PER_ADDRESS", "PLAY_REQUEST_WINDOW_MS");
             ConfigProblems.push(
                 "MAX_PLAY_REQUESTS_PER_ADDRESS and PLAY_REQUEST_WINDOW_MS: the config file has no maxGameRequests, so both must be set together"
             );

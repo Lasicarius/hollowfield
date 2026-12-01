@@ -198,10 +198,11 @@ export interface PlainPlayRefusal {
  * too often is not left: that is about the address, not the region.
  */
 export function plainPlayRefusal(reason: string | undefined, full: boolean): PlainPlayRefusal {
+    const isFull = full || reason === "no_game_available";
     const limited = reason === "rate_limited";
     return {
-        moveOn: full || !limited,
-        message: full ? "servers_busy" : limited ? "network_busy" : "msg_err_finding"
+        moveOn: isFull || !limited,
+        message: isFull ? "servers_busy" : limited ? "network_busy" : "msg_err_finding"
     };
 }
 
