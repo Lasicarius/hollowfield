@@ -941,45 +941,6 @@ html.ios-app #btn-fullscreen {
     display: none !important;
 }
 
-// The footer row (build line, credits and legal links) lives in Settings, Mobile tab
-// (moved there by mobile.ts): plain lines in the dialog instead of corner boxes
-html.ios-app #app-about {
-    margin-top: 12px;
-
-    h4 {
-        margin: 0 0 6px;
-    }
-
-    #splash-version,
-    #splash-partners {
-        position: static;
-        display: flex;
-        flex-wrap: wrap;
-        justify-content: flex-start;
-        align-items: center;
-        gap: 0 2px;
-        width: auto;
-        max-width: none;
-        margin: 0 0 6px;
-        padding: 0;
-        background: none;
-        box-shadow: none;
-        font-size: 14px;
-        text-shadow: none;
-    }
-
-    #splash-version-text {
-        opacity: 0.8;
-    }
-
-    #splash-partners a {
-        display: inline-flex;
-        align-items: center;
-        min-height: $tap;
-        padding: 0 8px;
-    }
-}
-
 // The question asked when an invite arrives during a match or in another party
 html.ios-app #app-invite-question {
     position: fixed;

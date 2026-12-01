@@ -1477,9 +1477,11 @@ $tall: "(orientation: landscape) and (min-height: 380px)";
     }
 }
 
-// ---- Inside the iOS app ----
+// ---- Where the settings open as a sheet ----
 
-// the links are in the settings (moved there by mobile.ts), so no About button
-html.ios-app #btn-menu-about {
+// The sheet has an About section with the build line and the same links (a touch device
+// with touch controls on, the app included), so the menu needs no About button there. It
+// stays for a touch device whose touch controls are switched off, which keeps the old dialog.
+html.touch-controls #btn-menu-about {
     display: none !important;
 }
