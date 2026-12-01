@@ -6,7 +6,6 @@ import { type ObstacleDefinition } from "@common/definitions/obstacles";
 import { type InputData } from "@common/packets/inputPacket";
 import { type JoinData } from "@common/packets/joinPacket";
 import { PlayerModifiers, type Orientation } from "@common/typings";
-import { ExtendedMap } from "@common/utils/misc";
 import { Vector } from "@common/utils/vector";
 import { Config } from "./utils/config";
 import { Airdrop, Game } from "./game";
@@ -672,7 +671,11 @@ type EventHandlers = {
 };
 
 // basically file-scoped access to an emit method
-const pluginDispatchers = new ExtendedMap<
+//
+// Weak on purpose: a plugin holds its game, and a process runs one game after another. A
+// strong map here kept every plugin ever made, and through it every finished game with all
+// its objects, for as long as the process lived.
+const pluginDispatchers = new WeakMap<
     GamePlugin,
     <Ev extends EventTypes = EventTypes>(eventType: Ev, ...[data, event]: [...ArgsFor<Ev>, ...EventData<Ev>]) => void
 >();
