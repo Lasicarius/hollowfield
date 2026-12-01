@@ -177,7 +177,10 @@ export const idleSlotReuseMs = 15000;
  * count as use, in milliseconds. A second party sent to the same unstarted game
  * gets its own time to connect within it; after it, only a connected player
  * keeps the game from being idle, so pressing Start again and again cannot hold
- * an empty game for ever.
+ * an empty game for ever. A party handed the game after this time gets no hold:
+ * the slot stays free for anyone `newGame` needs it for, but the party's lobby
+ * still keeps the game for `idleSlotReuseMs` even if it is idle (see
+ * `CustomTeam.gameID`), so its members can connect.
  */
 export const partyHoldMs = 30000;
 
@@ -464,6 +467,15 @@ export class GameContainer {
             && !this.started
             && this.realPlayerCount === 0
             && Date.now() - this.lastBusy >= idleSlotReuseMs;
+    }
+
+    /**
+     * Whether a hand-out made at `at` (`Date.now()`) is recent enough for its
+     * receiver to still be connecting: within `idleSlotReuseMs`. A party lobby
+     * keeps a game it was handed this long even if the game is idle.
+     */
+    handedOutWithin(at: number): boolean {
+        return Date.now() - at < idleSlotReuseMs;
     }
 
     /** Builds a new game of the given mode in this slot, whose last game is over. */

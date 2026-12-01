@@ -4,7 +4,7 @@ import { removeFrom } from "@common/utils/misc";
 import { random } from "@common/utils/random";
 import type { GameContainer, GameManager } from "./gameManager";
 import { type Player } from "./objects/player";
-import { serverError } from "./utils/serverHelpers";
+import { serverError, serverLog } from "./utils/serverHelpers";
 import { Tuning } from "./data/tuning";
 import { randomBytes } from "node:crypto";
 
@@ -241,8 +241,11 @@ export class CustomTeam {
     /** Called when a member's page goes or comes back, so the server can tell whether anyone is here (`present`) */
     onPresence?: (team: CustomTeam) => void;
 
-    /** The party's game, remembered while it takes joins */
-    private _game?: { readonly container: GameContainer, readonly generation: number };
+    /**
+     * The party's game, remembered while it takes joins, with when this lobby was
+     * handed it (`Date.now()`)
+     */
+    private _game?: { readonly container: GameContainer, readonly generation: number, readonly at: number };
     /**
      * Keys to the party's current game: by member, and by the anonymous id of the
      * member it was given to, so a member who comes back after a reload gets a new one
@@ -259,21 +262,35 @@ export class CustomTeam {
      * Id of the party's game while that same game still takes joins, so a member
      * who is slow to follow still gets in; undefined otherwise. Asking does not
      * keep the game: an unstarted game nobody has connected to goes once it is
-     * idle (see `GameContainer.idle`), and the leader must start again.
+     * idle (see `GameContainer.idle`), and the leader must start again. For
+     * `idleSlotReuseMs` after this lobby was handed the game it stays the party's
+     * even if idle (an unstarted game an earlier party left), so the members can
+     * connect; the hand-out holds nothing, so the slot may still be rebuilt for
+     * someone else meanwhile (`GameManager.newGame`), which ends it here too.
+     * Forgetting the game writes one line to the server log with the game's slot
+     * and the reason.
      */
     get gameID(): number | undefined {
         const game = this._game;
         if (game === undefined) return undefined;
 
-        const { container, generation } = game;
+        const { container, generation, at } = game;
+        let reason: string | undefined;
         if (
             this.gameManager.games[container.id] !== container
             || container.generation !== generation
             || container.creating
-            || !container.allowJoin
             || container.teamMode !== this.teamMode
-            || container.idle
         ) {
+            reason = "its slot was rebuilt";
+        } else if (!container.allowJoin) {
+            reason = "it no longer takes joins";
+        } else if (container.idle && !container.handedOutWithin(at)) {
+            reason = "nobody connected in time";
+        }
+        if (reason !== undefined) {
+            // The lobby's code and the players' names stay out of the log
+            serverLog(`A party lobby forgot game ${container.id}: ${reason}`);
             this._forgetGame();
             return undefined;
         }
@@ -619,7 +636,7 @@ export class CustomTeam {
 
         // Keys of an earlier Start that nobody used are taken back first
         this._forgetGame();
-        this._game = { container, generation: container.generation };
+        this._game = { container, generation: container.generation, at: Date.now() };
 
         // Every member, here or away, gets a key of their own; the game lets in
         // the holders of these keys with the party's code, each once, and nobody else
