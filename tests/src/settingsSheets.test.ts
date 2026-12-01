@@ -9,7 +9,8 @@ import { describe, expect, test } from "@jest/globals";
 import { readdirSync, readFileSync, statSync } from "node:fs";
 import { join } from "node:path";
 
-const client = join(import.meta.dir, "../../client");
+// run from tests/ (as every test here is)
+const client = join(process.cwd(), "../client");
 const html = readFileSync(join(client, "index.html"), "utf8");
 const sheetStyles = readFileSync(join(client, "src/scss/pages/client/sheets-touch.scss"), "utf8");
 
