@@ -14,6 +14,9 @@ import { removeAiPlayer, spawnBot, spawnZombie } from "./participants";
 import { MapPlaces, openGround, planZombieSpots } from "./placement";
 import { ZombieAgent, ZombieState } from "./zombie";
 
+/** Bins, bags, dumpsters and potted plants: bots do not stop to break them. */
+const scrapsOnly = /^(trash_can|trash_bag|dumpster|potted_plant)$/;
+
 /*
     The controller for every zombie and bot in one game.
 
@@ -122,12 +125,15 @@ export class AiPlugin extends GamePlugin {
     }
 
     private _containers?: Obstacle[];
-    /** Obstacles worth breaking for their loot: not explosive, not too sturdy, with something inside. */
+    /**
+     * Obstacles worth breaking for their loot: not explosive, not too sturdy, with something
+     * inside, and not a bin, a bag, a dumpster or a potted plant, which hold scraps at most.
+     */
     get containers(): readonly Obstacle[] {
         return this._containers ??= [...this.game.grid.pool.getCategory(ObjectCategory.Obstacle)].filter(o => {
             const def = o.definition;
             return def.hasLoot === true && def.explosion === undefined && def.indestructible !== true && !o.isDoor
-                && o.loot.length > 0 && o.maxHealth <= Tuning.bots.containerMaxHealth;
+                && o.loot.length > 0 && o.maxHealth <= Tuning.bots.containerMaxHealth && !scrapsOnly.test(def.idString);
         });
     }
 
