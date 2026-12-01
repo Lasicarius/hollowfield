@@ -9,10 +9,18 @@
         cd tests && bun src/deployCheck.ts https://staging.example.com
 
     Exits non-zero if any check fails. It changes nothing on the server apart
-    from joining one game for a moment and requesting one player token. Its
-    last check uses up this machine's plain Play requests for 10 seconds.
+    from joining one game for a moment and requesting one player token.
+
+    The server limits plain Play requests per address (`maxGameRequests` in
+    deploy/server.config.json, 5 in 10 seconds). Someone playing from the same
+    network as this machine shares that count: if they used it up just before,
+    a matchmaking check here waits for the window to pass and asks once more.
+    The last check uses up the count on purpose, so for up to 10 seconds after
+    it, Play from this network is refused and retried by the page.
 */
 
+import { readFileSync } from "node:fs";
+import { resolve as resolvePath } from "node:path";
 import { WebSocket } from "ws";
 import { Brand, releaseHost, unfilledBrandSettings } from "../../common/src/brand";
 import { GameConstants } from "../../common/src/constants";
@@ -21,6 +29,7 @@ import { buildTime, DisconnectCode, Platform, platformTag } from "../../common/s
 import { JoinPacket } from "../../common/src/packets/joinPacket";
 import { PacketType, type PacketDataIn, type PacketDataOut } from "../../common/src/packets/packet";
 import { PacketStream } from "../../common/src/packets/packetStream";
+import { askPastLimit, probePlainPlayLimit } from "./plainPlayLimit";
 
 const base = (process.argv[2] ?? process.env.API_URL ?? "").trim().replace(/\/+$/, "");
 if (!/^https?:\/\//.test(base)) {
@@ -438,6 +447,22 @@ async function main(): Promise<void> {
     const query = (protocol: number, buildId: string, platform = Platform.WebDesktop): string =>
         `/api/getGame?protocol=${protocol}&build=${encodeURIComponent(buildId)}&platform=${platformTag(platform)}`;
 
+    // Plain Play requests that reach matchmaking count against this address's
+    // limit; a refusal because someone else here used it up is waited out once
+    const plainLimit = (JSON.parse(readFileSync(resolvePath(__dirname, "../../deploy/server.config.json"), "utf8")) as {
+        maxGameRequests?: { count: number, duration: number }
+    }).maxGameRequests;
+    const askGame = async(path: string): Promise<GetGame> => {
+        const ask = async(): Promise<{ status: number, reason?: string, body: GetGame }> => {
+            const reply = await get(path, { headers: { Origin: base } });
+            const body = reply.json<GetGame>() ?? {};
+            return { status: reply.status, reason: body.reason, body };
+        };
+        const { answer, waited } = await askPastLimit(ask, plainLimit?.duration ?? 10000, sleep);
+        if (waited) console.log("        (this address was over the plain Play limit, likely someone playing from this network; waited for the window and asked again)");
+        return answer.body;
+    };
+
     const outdated = (await get(query(GameConstants.protocolVersion, "an-older-build"), { headers: { Origin: base } })).json<GetGame>() ?? {};
     check("an outdated client build is told to update", outdated.success === false && outdated.reason === "update_required" && outdated.mismatch === "build", JSON.stringify(outdated));
 
@@ -446,7 +471,7 @@ async function main(): Promise<void> {
         const commit = build.slice(0, build.lastIndexOf("-"));
         const older = (await get(query(GameConstants.protocolVersion, `${commit}-${time - 3600}`), { headers: { Origin: base } })).json<GetGame>() ?? {};
         check("a build an hour older is told to update", older.mismatch === "build", JSON.stringify(older));
-        const newer = (await get(query(GameConstants.protocolVersion, `${commit}-${time + 3600}`), { headers: { Origin: base } })).json<GetGame>() ?? {};
+        const newer = await askGame(query(GameConstants.protocolVersion, `${commit}-${time + 3600}`));
         check("a build an hour newer is let in (a region updated before this one)",
             newer.success === true || newer.reason === "no_game_available", JSON.stringify(newer));
     }
@@ -458,7 +483,7 @@ async function main(): Promise<void> {
     const token = identity.json<{ success?: boolean, playerToken?: string }>() ?? {};
     check("an anonymous player token is issued", identity.status === 200 && token.success === true && /^v1\.[\w-]+\.[\w-]+$/.test(token.playerToken ?? ""), `status ${identity.status}: ${identity.text.slice(0, 120)}`);
 
-    const game = (await get(query(GameConstants.protocolVersion, build), { headers: { Origin: base } })).json<GetGame>() ?? {};
+    const game = await askGame(query(GameConstants.protocolVersion, build));
     const address = game.address ?? "";
     check("matchmaking returns a game", game.success === true && address !== "", JSON.stringify(game));
     check("the game socket address is wss", !secure || address.startsWith("wss://"), address);
@@ -499,22 +524,21 @@ async function main(): Promise<void> {
         check("the game route does not reach the API's port", !apiPort.opened, `opened: ${apiPort.opened}`);
     }
 
-    // --- Per-address limit on plain Play (last: it uses up this machine's count)
-    // The shipped config allows 5 plain matchmaking requests in 10 s per address
-    // (maxGameRequests). The requests above count too, so one before the sixth
-    // may already be refused. This is the last check, so nothing after it waits
-    // for the window to pass.
-    console.log("\nPlain Play limit");
-    const burst: { status: number, reason?: string }[] = [];
-    for (let i = 0; i < 6; i++) {
-        const reply = await get(query(GameConstants.protocolVersion, build), { headers: { Origin: base } });
-        burst.push({ status: reply.status, reason: reply.json<GetGame>()?.reason });
+    // --- Per-address limit on plain Play (last: it uses up this address's count)
+    // Plain requests one after another until one is refused. The window is a
+    // fixed one and may begin again once during them, so up to twice the count
+    // can be served first; the requests above only bring the refusal sooner.
+    if (plainLimit !== undefined) {
+        console.log("\nPlain Play limit");
+        const startedAt = Date.now();
+        const { ok, answers } = await probePlainPlayLimit(async() => {
+            const reply = await get(query(GameConstants.protocolVersion, build), { headers: { Origin: base } });
+            return { status: reply.status, reason: reply.json<GetGame>()?.reason };
+        }, plainLimit.count);
+        check(`plain Play requests from one address are refused with 429 rate_limited past ${plainLimit.count} in ${plainLimit.duration / 1000} s (at most ${2 * plainLimit.count + 1} asked, one after another)`,
+            ok,
+            `${answers.map(reply => `${reply.status}${reply.reason ? ` ${reply.reason}` : ""}`).join(", ")} in ${Date.now() - startedAt} ms`);
     }
-    const sixth = burst[5];
-    check("the sixth plain Play request in a row is refused with 429 rate_limited (5 in 10 s per address); this is the last check, so nothing waits for the window",
-        sixth.status === 429 && sixth.reason === "rate_limited"
-        && burst.every(reply => reply.status === 200 || (reply.status === 429 && reply.reason === "rate_limited")),
-        burst.map(reply => `${reply.status}${reply.reason ? ` ${reply.reason}` : ""}`).join(", "));
 
     await sleep(200);
     console.log(`\n${passed} passed, ${failed} failed  (${base}, build ${build || "?"}, protocol ${info.protocolVersion ?? "?"}, region ${info.region ?? "?"})`);
