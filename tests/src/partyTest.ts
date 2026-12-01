@@ -1112,6 +1112,8 @@ async function readiness(): Promise<void> {
             for (const c of [leader, a, b]) c.send({ type: CustomTeamMessages.Loaded, loaded: true });
             await sleep(200);
             const took = await timedStart(leader, 3000);
+            // The others' Started follows the leader's at once: a moment for it to arrive
+            await until(() => [a, b].every(c => c.count(CustomTeamMessages.Started) > 0), 1000);
             check(`all members ready: Start starts at once (${took} ms) and nobody is shown waiting`,
                 took < 1000 && [leader, a, b].every(c => c.count(CustomTeamMessages.Started) === 1)
                 && membersOf(leader).every(m => m.loaded === undefined), `${took} ${JSON.stringify(membersOf(leader))}`);
@@ -1137,6 +1139,10 @@ async function readiness(): Promise<void> {
                 JSON.stringify(leader.last(CustomTeamMessages.Update)));
             await until(() => leader.count(CustomTeamMessages.Started) > 0, 6000);
             const after = Date.now() - t0;
+            // The lobby sends the other members' Started, and the update that ends the wait,
+            // right after the leader's: they are given a moment to arrive before being looked at
+            await until(() => [leader, slow, quick].every(c => c.count(CustomTeamMessages.Started) > 0)
+                && leader.last(CustomTeamMessages.Update)?.waitMs === undefined, 1000);
             check(`a member who never gets ready holds the start only for the wait (${after} ms)`,
                 after >= 2800 && after < 4500 && [leader, slow, quick].every(c => c.count(CustomTeamMessages.Started) === 1),
                 `${after} ms`);
@@ -1203,6 +1209,8 @@ async function readiness(): Promise<void> {
             slow.socket.close(LOBBY_LEAVE_CODE);
             await until(() => leader.count(CustomTeamMessages.Started) > 0, 3000);
             const took = Date.now() - t0;
+            // The other member's Started and the update without the one who left follow at once
+            await until(() => stay.count(CustomTeamMessages.Started) > 0 && membersOf(leader).length === 2, 1000);
             check(`the member still loading leaves during the wait: the match starts at once for the rest (${took} ms)`,
                 took < 1000 && stay.count(CustomTeamMessages.Started) === 1 && membersOf(leader).length === 2, `${took} ms ${JSON.stringify(membersOf(leader))}`);
             for (const c of [leader, stay]) c.socket.close();
