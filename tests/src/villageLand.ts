@@ -465,7 +465,7 @@ async function main(): Promise<void> {
                 }
                 return false;
             };
-            for (const [name, track] of Object.entries(VillageLayout.tracks) as [string, AnyObject][]) {
+            for (const [name, track] of Object.entries(VillageLayout.tracks ?? {}) as [string, AnyObject][]) {
                 const { min, max } = track;
                 const along = max.x - min.x >= max.y - min.y;
                 const length = along ? max.x - min.x : max.y - min.y;
@@ -645,10 +645,10 @@ async function main(): Promise<void> {
 
     // The short spurs leave a track and end at their place, wherever the place or the track is moved to
     console.log("\n-- the tracks' spurs");
-    const tracks = VillageLayout.tracks as Record<string, AnyObject>;
+    const tracks = (VillageLayout.tracks ?? {}) as Record<string, AnyObject>;
     for (const [spur, placeName] of Object.entries(SPURS)) {
         const hitbox = tracks[spur];
-        const place = VillageLayout.outskirts.find((p: AnyObject) => p.name === placeName);
+        const place = (VillageLayout.outskirts ?? []).find((p: AnyObject) => p.name === placeName);
         if (hitbox === undefined || place === undefined) {
             fail(`the ${spur} spur or the ${placeName} place is missing`);
             continue;
