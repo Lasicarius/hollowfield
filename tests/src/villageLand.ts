@@ -255,7 +255,7 @@ interface Figures {
 async function main(): Promise<void> {
     useTestConfig();
     const { Game } = await import(path.join(SERVER, "game.ts")) as AnyObject;
-    const { VillageLayout } = await import(path.join(SERVER, "data/villageMap.ts")) as AnyObject;
+    const { VillageLayout, VillageEmptyFurniture } = await import(path.join(SERVER, "data/villageMap.ts")) as AnyObject;
     const { Tuning } = await import(path.join(SERVER, "data/tuning.ts")) as AnyObject;
     const { ObjectCategory, Layer } = await import(path.join(ROOT, "common/src/constants.ts")) as AnyObject;
     const { CircleHitbox, RectangleHitbox } = await import(path.join(ROOT, "common/src/utils/hitbox.ts")) as AnyObject;
@@ -503,7 +503,8 @@ async function main(): Promise<void> {
 
         // ---- loot per participant
         const participants = Tuning.match.targetParticipants as number;
-        const containers = obstacles.filter(o => o.definition.hasLoot && !o.dead);
+        // Furniture left empty in the buildings outside the core is not a loot container
+        const containers = obstacles.filter(o => o.definition.hasLoot && !o.dead && VillageEmptyFurniture?.has(o) !== true);
         const itemsIn = (list: AnyObject[]): number => list.reduce((n, o) => n + (o.loot ?? []).length, 0);
         const notWrecks = containers.filter(o => !o.definition.idString.startsWith("wreck_"));
         const spots = new Map<string, AnyObject>();

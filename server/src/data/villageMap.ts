@@ -938,6 +938,12 @@ export interface VillagePlaced {
 }
 export const VillageRecords = new WeakMap<GameMap, VillagePlaced[]>();
 
+/**
+ * Loot containers of buildings outside the core that are left standing as furniture with nothing
+ * in them (see `trimContainers`). Bots do not search them, as they hold no loot.
+ */
+export const VillageEmptyFurniture = new WeakSet<Obstacle>();
+
 /** The loot of a place outside the core that does not belong to one of its buildings: crates in the open and finds on the ground. */
 export interface VillagePlaceLoot {
     readonly place: VillagePlace
@@ -966,7 +972,7 @@ function placeBuilding(map: GameMap, placement: VillageBuildingPlacement): Villa
     for (const object of pool.getCategory(ObjectCategory.Obstacle)) {
         if (!before.has(object)) placed.obstacles.push(object);
     }
-    if (placement.place !== undefined) trimContainers(map, placed);
+    if (placement.place !== undefined) trimContainers(placed);
     const { role } = placement;
     if (role === undefined) return placed;
 
@@ -976,7 +982,7 @@ function placeBuilding(map: GameMap, placement: VillageBuildingPlacement): Villa
     const floorSpots = new Map<string, { position: Vector, layer: Layer }>();
     for (const object of placed.obstacles) {
         const { definition } = object;
-        if (!definition.hasLoot || definition.idString.startsWith("gun_mount")) continue;
+        if (!definition.hasLoot || definition.idString.startsWith("gun_mount") || VillageEmptyFurniture.has(object)) continue;
 
         const small = smallContainers.has(definition.idString);
         const rolledFor = small ? "scraps" : roleAt(object.layer);
@@ -1000,9 +1006,9 @@ function placeBuilding(map: GameMap, placement: VillageBuildingPlacement): Villa
 }
 
 /**
- * Which loot containers a building outside the core gives up first when it has more than it may
- * keep: bins, bags and plants, then boxes, then toilets, sinks, kitchen units and the like, then
- * drawers, then shelves; fridges, lockers and crates last.
+ * Which loot containers of a building outside the core are emptied first when it has more than
+ * it may keep: bins, bags and plants, then boxes, then toilets, sinks, kitchen units and the like,
+ * then drawers, then shelves; fridges, lockers and crates last.
  */
 const giveUpOrder = (idString: string): number => {
     if (/^(potted_plant|trash_can|trash_bag|dumpster)$/.test(idString)) return 0;
@@ -1014,11 +1020,12 @@ const giveUpOrder = (idString: string): number => {
 };
 
 /**
- * Takes the furniture of a building outside the core down to the number of loot containers it
- * may keep (`Tuning.village.outskirtsContainers`): the places are small and quick to clear, and
- * the loot on the map is balanced per participant. The same pieces go every match.
+ * Takes a building outside the core down to the number of loot containers it may keep
+ * (`Tuning.village.outskirtsContainers`): the places are small and quick to clear, and the loot
+ * on the map is balanced per participant. The others stay where they stand, so the rooms are
+ * still furnished, but hold nothing. The same pieces are emptied every match.
  */
-function trimContainers(map: GameMap, placed: VillagePlaced): void {
+function trimContainers(placed: VillagePlaced): void {
     const { outskirtsContainers } = Tuning.village;
     const { idString } = placed.placement;
     const keep = isSmallVillageStructure(idString) ? outskirtsContainers.smallStructure : outskirtsContainers.building;
@@ -1026,9 +1033,10 @@ function trimContainers(map: GameMap, placed: VillagePlaced): void {
         .filter(o => o.definition.hasLoot && !o.definition.idString.startsWith("gun_mount"))
         .sort((a, b) => giveUpOrder(a.definition.idString) - giveUpOrder(b.definition.idString)
             || a.position.x - b.position.x || a.position.y - b.position.y);
-    const remove = new Set(containers.slice(0, Math.max(0, containers.length - keep)));
-    for (const obstacle of remove) map.removeGeneratedObstacle(obstacle);
-    placed.obstacles.splice(0, placed.obstacles.length, ...placed.obstacles.filter(o => !remove.has(o)));
+    for (const obstacle of containers.slice(0, Math.max(0, containers.length - keep))) {
+        obstacle.loot = [];
+        VillageEmptyFurniture.add(obstacle);
+    }
 }
 
 /** Radius of a circle around a hitbox's bounding box, plus a margin. */
