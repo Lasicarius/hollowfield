@@ -1176,7 +1176,7 @@ export const LootTables: Record<ModeName, Record<string, LootTable>> = {
         village_police: [
             { table: "village_police_guns", weight: 8.05 },
             { table: "special_scopes", weight: 0.4 },
-            { table: "throwables", weight: 0.1 },
+            { table: "throwables", weight: 0.05 },
             { item: "regular_vest", weight: 0.2 },
             { item: NullString, weight: 0.3 }
         ],
@@ -1250,12 +1250,12 @@ export const LootTables: Record<ModeName, Record<string, LootTable>> = {
         ],
         village_clinic: {
             min: 3,
-            max: 4,
+            max: 5,
             loot: [
                 { item: "gauze", count: 5, weight: 3 },
                 { item: "medikit", weight: 1.5 },
-                { item: "cola", weight: 1.2 },
-                { item: "tablets", weight: 1.5 }
+                { item: "cola", weight: 0.8 },
+                { item: "tablets", weight: 1.1 }
             ]
         },
         village_garage: [
@@ -1268,13 +1268,10 @@ export const LootTables: Record<ModeName, Record<string, LootTable>> = {
             { table: "ammo", weight: 0.4 },
             { item: NullString, weight: 0.4 }
         ],
-        // The garage's boxes and crates: one or two finds each
+        // The garage's boxes and crates: two rolls each
         village_garage_storage: [
             [{ table: "village_garage", weight: 1 }],
-            [
-                { table: "village_garage", weight: 0.6 },
-                { item: NullString, weight: 0.4 }
-            ]
+            [{ table: "village_garage", weight: 1 }]
         ],
         village_store: {
             min: 6,
@@ -1301,14 +1298,14 @@ export const LootTables: Record<ModeName, Record<string, LootTable>> = {
         // The farm's boxes and crates: shotguns and tools, seldom empty
         village_farm_storage: [
             { table: "village_farm_guns", weight: 4.75 },
-            { item: "hatchet", weight: 1 },
-            { item: "crowbar", weight: 0.75 },
-            { item: "pipe_wrench", weight: 0.75 },
-            { item: "sickle", weight: 1 },
-            { item: "baseball_bat", weight: 0.75 },
-            { item: "scythe", weight: 0.4 },
+            { item: "hatchet", weight: 1.2 },
+            { item: "crowbar", weight: 0.9 },
+            { item: "pipe_wrench", weight: 0.9 },
+            { item: "sickle", weight: 1.2 },
+            { item: "baseball_bat", weight: 0.9 },
+            { item: "scythe", weight: 0.5 },
             { item: "fire_hatchet", weight: 0.2 },
-            { item: NullString, weight: 0.3 }
+            { item: NullString, weight: 0.2 }
         ],
         // Shotguns, so the farm has the most of them
         village_farm_guns: [
@@ -1332,7 +1329,7 @@ export const LootTables: Record<ModeName, Record<string, LootTable>> = {
         village_school_storage: [
             { table: "village_school_guns", weight: 1.4 },
             { table: "healing_items", weight: 0.4 },
-            { table: "equipment", weight: 0.5 },
+            { table: "equipment", weight: 0.25 },
             { table: "ammo", weight: 0.3 },
             { table: "scopes", weight: 0.1 },
             { item: NullString, weight: 1.2 }
@@ -1354,7 +1351,7 @@ export const LootTables: Record<ModeName, Record<string, LootTable>> = {
         ],
         // A house's boxes and crates: seldom empty
         village_house_storage: [
-            { table: "village_house_guns", weight: 2.6 },
+            { table: "village_house_guns", weight: 3.1 },
             { table: "healing_items", weight: 0.8 },
             { table: "equipment", weight: 0.5 },
             { table: "ammo", weight: 1 },
@@ -1421,7 +1418,7 @@ export const LootTables: Record<ModeName, Record<string, LootTable>> = {
             { table: "village_ammo_small", weight: 0.4 },
             { item: "gauze", count: 2, weight: 0.25 },
             { item: "tablets", weight: 0.02 },
-            { table: "village_pistols", weight: 0.12 },
+            { table: "village_pistols", weight: 0.14 },
             { item: "4x_scope", weight: 0.015 },
             { item: NullString, weight: 0.15 }
         ],
@@ -1458,8 +1455,8 @@ export const LootTables: Record<ModeName, Record<string, LootTable>> = {
         ],
         // Bins, bags, dumpsters and potted plants
         village_scraps: [
-            { table: "village_ammo_small", weight: 0.6 },
-            { item: "gauze", count: 2, weight: 0.6 },
+            { table: "village_ammo_small", weight: 0.7 },
+            { item: "gauze", count: 2, weight: 0.5 },
             { item: "cola", weight: 0.12 },
             { item: NullString, weight: 0.9 }
         ],
@@ -1676,9 +1673,9 @@ export const LootTables: Record<ModeName, Record<string, LootTable>> = {
             { item: "gauze", count: 3, weight: 1.2 },
             { item: "cola", weight: 0.4 },
             { table: "ammo", weight: 1 },
-            { item: "kukri", weight: 0.25 },
-            { item: "seax", weight: 0.25 },
-            { item: "hatchet", weight: 0.3 },
+            { item: "kukri", weight: 0.15 },
+            { item: "seax", weight: 0.15 },
+            { item: "hatchet", weight: 0.2 },
             { item: "basic_pack", weight: 0.2 },
             { item: "g19", weight: 0.15 },
             { item: NullString, weight: 1.5 }
@@ -1703,8 +1700,8 @@ export const LootTables: Record<ModeName, Record<string, LootTable>> = {
             { item: "basic_vest", weight: 0.6 },
             { item: "regular_vest", weight: 0.4 },
             { table: "ammo", weight: 1.2 },
-            { item: "frag_grenade", weight: 0.5 },
-            { item: "smoke_grenade", weight: 0.3 },
+            { item: "frag_grenade", weight: 0.35 },
+            { item: "smoke_grenade", weight: 0.2 },
             { table: "village_wreck_helicopter_guns", weight: 0.25 },
             { item: "medikit", weight: 0.15 },
             { item: NullString, weight: 2 }

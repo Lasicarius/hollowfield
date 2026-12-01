@@ -339,8 +339,8 @@ export const VillageFurnitureTables: Record<Exclude<VillageFurniture, "clothing"
 
 /**
  * What the plain storage (boxes and crates) of each role holds: mostly the role's own table,
- * seldom empty; the stores of the police station, the bunker and the garage hold one or two finds
- * in each piece.
+ * seldom empty; the stores of the police station, the bunker and the garage roll their tables more
+ * than once in each piece.
  */
 export const VillageStorageTables: Record<VillageRole, string> = {
     police: "village_police_storage",
@@ -361,10 +361,12 @@ export const VillageStorageTables: Record<VillageRole, string> = {
 
 /**
  * Furniture that holds something else in a building of a role, because of what the building is:
- * the clinic's drawers and shelves are its medicine cabinets.
+ * the clinic's drawers and shelves are its medicine cabinets, and the shelves in the barn hold the
+ * farm's tools.
  */
 export const VillageRoleFurniture: Partial<Record<VillageRole, Partial<Record<VillageFurniture, string>>>> = {
-    clinic: { drawer: "village_clinic", bookshelf: "village_clinic" }
+    clinic: { drawer: "village_clinic", bookshelf: "village_clinic" },
+    farm: { bookshelf: "village_toolbox" }
 };
 
 /**

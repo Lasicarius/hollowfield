@@ -463,7 +463,11 @@ const RULES: Record<string, Rule> = {
     "clothing": { fits: d => d.defType === DefinitionType.Armor || d.defType === DefinitionType.Backpack, min: 1, max: 2 },
     "drawer": { fits: (d, role) => (role === "clinic" ? healing(d) : ammo(d) || gauzeOrTablets(d) || pistol(d) || d.idString === "4x_scope") },
     "bed": { fits: d => ammo(d) || gauzeOrTablets(d) || pistol(d), max: 1 },
-    "bookshelf": { fits: (d, role) => (role === "clinic" ? healing(d) : ammo(d) || gauzeOrTablets(d) || pistol(d) || d.idString === "4x_scope") },
+    "bookshelf": {
+        fits: (d, role) => (role === "clinic"
+            ? healing(d)
+            : role === "farm" ? d.defType === DefinitionType.Melee : ammo(d) || gauzeOrTablets(d) || pistol(d) || d.idString === "4x_scope")
+    },
     "office": { fits: d => ammo(d) || d.idString === "tablets" || d.defType === DefinitionType.Scope, max: 1 },
     "couch": { fits: d => ammo(d) || d.idString === "gauze" || d.idString === "cola", max: 1 },
     "rubbish": { fits: d => ammo(d) || d.idString === "gauze" || d.idString === "cola", max: 1 },
