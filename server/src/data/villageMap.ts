@@ -87,8 +87,13 @@ export interface VillageObstaclePlacement {
 export interface VillagePlaceSpec {
     /** A short name for checks and tools. */
     readonly name: string
-    /** The label drawn on the map at the centre, if any. */
+    /** The label drawn on the map, if any. */
     readonly label?: string
+    /**
+     * Where the label is drawn, relative to the centre (default: at the centre). Labels are
+     * moved off the scene they name where they would hide it or run into a neighbour.
+     */
+    readonly labelAt?: readonly [x: number, y: number]
     readonly center: Vector
     /** Roughly how far the place reaches from its centre, for tools that ask whether someone is there. */
     readonly radius: number
@@ -110,6 +115,8 @@ export interface VillagePlaceSpec {
 export interface VillagePlace {
     readonly name: string
     readonly label?: string
+    /** Where the label is drawn, in map coordinates. */
+    readonly labelPosition: Vector
     readonly center: Vector
     readonly radius: number
     readonly role: VillageRole
@@ -136,6 +143,7 @@ function makePlace(spec: VillagePlaceSpec): VillagePlace {
     return {
         name,
         label: spec.label,
+        labelPosition: spec.labelAt === undefined ? center : at(...spec.labelAt),
         center,
         radius: spec.radius,
         role: spec.role,
@@ -168,6 +176,22 @@ function fenceRow(x0: number, y0: number, x1: number, y1: number, gaps: readonly
         if (gaps.includes(i)) continue;
         const t = (i + 0.5) / pieces;
         out.push(["fence", x0 + (x1 - x0) * t, y0 + (y1 - y0) * t, x0 === x1 ? 1 : 0]);
+    }
+    return out;
+}
+
+/**
+ * A wooden rail fence (the cabin's rails between posts) from a post at (x, y), going east or
+ * south for the given number of sections. Each section is a rail and the post at its far end.
+ */
+function railFence(x: number, y: number, direction: "east" | "south", sections: number): Prop[] {
+    const step = 25; // a rail (21.92 units) between two posts (3 units), with a hair to spare
+    const dx = direction === "east" ? step : 0;
+    const dy = direction === "south" ? step : 0;
+    const out: Prop[] = [["park_column", x, y, 0]];
+    for (let i = 0; i < sections; i++) {
+        out.push(["cabin_fence", x + dx * (i + 0.5), y + dy * (i + 0.5), direction === "east" ? 0 : 1]);
+        out.push(["park_column", x + dx * (i + 1), y + dy * (i + 1), 0]);
     }
     return out;
 }
@@ -293,6 +317,8 @@ export const VillageOutskirts: readonly VillagePlace[] = [
     makePlace({
         name: "cabin",
         label: "Cabin",
+        // North-west of the cabin, clear of the crash site's label
+        labelAt: [-18, -20],
         center: Vec(488, 210),
         radius: 65,
         role: "cabin",
@@ -312,28 +338,37 @@ export const VillageOutskirts: readonly VillagePlace[] = [
             ["large_logs_pile", 70, 32, 1],
             ["small_logs_pile", -92, 72, 0]
         ],
-        // The hunter's stash by the fire
-        stashes: [["regular_crate", -88, 26, 0, VillageRareTables.rifle]],
+        // The hunter's stash, in the cabin's own yard by the back wall
+        stashes: [["regular_crate", -20, 48, 0, VillageRareTables.rifle]],
         floorLoot: [[-70, 30]]
     }),
-    // A small graveyard behind the church: rows of stones and crosses, fenced on three sides
+    // A small graveyard behind the church: two plots of stones and crosses either side of a path
+    // from the gate, set by hand rather than in a grid, in a rail fence open to the south
     makePlace({
         name: "graveyard",
         center: Vec(558, 326),
         radius: 35,
         role: "shack",
         mapDressing: [
-            // The north side, open in the middle towards the track
-            ...fenceRow(528, 304, 553, 304),
-            ...fenceRow(563, 304, 588, 304),
-            ...fenceRow(524, 307, 524, 348),
-            ...fenceRow(592, 307, 592, 348),
-            ...[0, 1, 2].flatMap(row => [0, 1, 2, 3].map((col): Prop => [
-                (row + col) % 2 === 0 ? "grave_cross" : "gravestone",
-                536 + col * 14,
-                312 + row * 12,
-                0
-            ])),
+            // The north side, with the gate in the middle towards the track
+            ...railFence(524, 304, "east", 1),
+            ...railFence(567, 304, "east", 1),
+            // The sides, their last rails short of the church with no post at the end
+            ...railFence(524, 304, "south", 2).slice(1, -1),
+            ...railFence(592, 304, "south", 2).slice(1, -1),
+            // West plot
+            ["grave_cross", 535.5, 311, 0],
+            ["grave_cross", 548, 312.5, 0],
+            ["gravestone", 534.5, 325, 0],
+            ["gravestone", 549, 324, 0],
+            ["gravestone", 536, 338.5, 0],
+            ["grave_cross", 547.5, 337.5, 0],
+            // East plot, its last row one short
+            ["gravestone", 567, 312, 0],
+            ["grave_cross", 581.5, 311.5, 0],
+            ["grave_cross", 568.5, 325.5, 0],
+            ["gravestone", 580, 326, 0],
+            ["gravestone", 567.5, 338, 0],
             ["urn", 536, 349, 0],
             ["urn", 578, 349, 0],
             ["dormant_oak_tree", 512, 318, 0],
@@ -346,6 +381,8 @@ export const VillageOutskirts: readonly VillagePlace[] = [
     makePlace({
         name: "crash site",
         label: "Crash Site",
+        // Below the helicopter, so the map still shows it
+        labelAt: [0, 35],
         center: Vec(680, 235),
         radius: 55,
         role: "military",
@@ -385,14 +422,16 @@ export const VillageOutskirts: readonly VillagePlace[] = [
             ["water_tower", 50, -48, 0],
             ["barrel", 40, 30, 0]
         ],
-        // The yard between the house and the shed, closed to the south but for a gap
-        mapDressing: fenceRow(832, 270, 866, 270, [1]),
+        // The yard between the house and the shed, a rail fence on its south side, open by the shed
+        mapDressing: railFence(834, 270, "east", 1),
         floorLoot: [[42, 18]]
     }),
     // A roadblock at the east end of the main street, and the queue of cars that never got through
     makePlace({
         name: "checkpoint",
         label: "Checkpoint",
+        // Above the queue of cars, and on land: at the centre it ran out over the beach
+        labelAt: [-65, -26],
         center: Vec(862, 512),
         radius: 70,
         role: "military",
@@ -487,8 +526,8 @@ export const VillageOutskirts: readonly VillagePlace[] = [
             ["bush", -52, -4, 0],
             ["bush", -54, 12, 0]
         ],
-        // The vegetable patch's fence, on two sides
-        mapDressing: [...fenceRow(404, 780, 404, 830), ...fenceRow(406, 834, 430, 834)],
+        // The vegetable patch's rail fence, on two sides
+        mapDressing: [...railFence(404, 784, "south", 2), ...railFence(404, 834, "east", 1).slice(1, 2)],
         floorLoot: [[-50, 24]]
     }),
     // A second fishing hut on the creek in the south, with a footbridge over to the camp
@@ -1196,7 +1235,7 @@ function generateVillage(map: GameMap): void {
 /** Positions of the place labels, as fractions of the map size: labelled buildings, then labelled places around the core. */
 const places = [
     ...VillageLayout.buildings.filter(({ label }) => label !== undefined),
-    ...VillageOutskirts.filter(({ label }) => label !== undefined).map(({ label, center }) => ({ label, position: center }))
+    ...VillageOutskirts.filter(({ label }) => label !== undefined).map(({ label, labelPosition }) => ({ label, position: labelPosition }))
 ].map(({ label, position }) => ({
     name: label as string,
     position: Vec(position.x / SIZE, position.y / SIZE)

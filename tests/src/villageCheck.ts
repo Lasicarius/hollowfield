@@ -2,7 +2,7 @@
  * Headless checks for the `village` map. Builds the map in-process (no server, no sockets) and
  * checks what a person would otherwise have to look for in the game.
  *
- *     cd tests && bun src/villageCheck.ts [generation] [loot] [gas] [reach] [art] [spawns] [picture] [--out <dir>] [--loot-seeds <n>]
+ *     cd tests && bun src/villageCheck.ts [generation] [loot] [gas] [reach] [art] [spawns] [places] [picture] [--out <dir>] [--loot-seeds <n>]
  *
  * With no check named, all of them run. `--out` is where the loot table and the debug picture are
  * written (default: a new temporary folder). Exits with 1 if any check fails.
@@ -16,6 +16,10 @@
  * - reach: five seeds; a flood fill of the ground floor reaches both sides of every door.
  * - art: every frame the village's buildings and obstacles can ask for is in the normal sheets.
  * - spawns: 210 edge spawns land in the band, on land, clear of every object, spaced apart.
+ * - places: the places around the core; their houses keep all their furniture (emptied, not
+ *   taken away, past the containers they may keep), their labels do not run into each other or
+ *   off the land on a phone's big map, their rare finds lie inside them, the graveyard is fenced
+ *   with rails and its graves are not set out on a grid.
  * - picture: a top-down SVG of the generated map (hitboxes, floors, streets, rivers, labels,
  *   doors, spawn band), converted to PNG when `qlmanage` is available.
  */
@@ -93,6 +97,9 @@ interface Server {
     Game: AnyObject
     VillageLayout: AnyObject
     VillageRecords: WeakMap<object, AnyObject[]>
+    VillageOutskirts: AnyObject[]
+    VillageEmptyFurniture: WeakSet<object> | undefined
+    Village: AnyObject
     Tuning: AnyObject
     PacketType: AnyObject
 }
@@ -100,10 +107,10 @@ interface Server {
 async function loadServer(): Promise<Server> {
     useTestConfig();
     const { Game } = await import(path.join(SERVER, "game.ts")) as AnyObject;
-    const { VillageLayout, VillageRecords } = await import(path.join(SERVER, "data/villageMap.ts")) as AnyObject;
+    const { VillageLayout, VillageRecords, VillageOutskirts, VillageEmptyFurniture, Village } = await import(path.join(SERVER, "data/villageMap.ts")) as AnyObject;
     const { Tuning } = await import(path.join(SERVER, "data/tuning.ts")) as AnyObject;
     const { PacketType } = await import("../../common/src/packets/packet");
-    return { Game, VillageLayout, VillageRecords, Tuning, PacketType };
+    return { Game, VillageLayout, VillageRecords, VillageOutskirts, VillageEmptyFurniture, Village, Tuning, PacketType };
 }
 
 /** Builds one village match with a seed, quietly, and stops its tick loop. */
@@ -858,6 +865,105 @@ function picture(server: Server): void {
     pass(`wrote ${svgFile}${png}`);
 }
 
+// ---------------------------------------------------------------------------------------------
+// Places around the core
+// ---------------------------------------------------------------------------------------------
+
+/**
+ * How much of the map a place label covers on a phone's big map (844 x 390, the whole map in the
+ * screen's height): the label is 18 pixels high whatever the map's size, so about 26.5 units a
+ * letter and 40 units high, measured from screenshots.
+ */
+const LABEL_UNITS_PER_LETTER = 26.5;
+const LABEL_UNITS_HIGH = 40;
+
+function checkPlaces(server: Server): void {
+    console.log("\n== places around the core");
+    const before = failures;
+    const game = buildGame(server, SEEDS[0]);
+    const records: AnyObject[] = server.VillageRecords.get(game.map) ?? [];
+    const empty = (o: AnyObject): boolean => server.VillageEmptyFurniture?.has(o) === true;
+    const isContainer = (o: AnyObject): boolean => o.definition.hasLoot === true && !o.definition.idString.startsWith("gun_mount");
+
+    // Houses outside the core keep every piece of furniture of the same house in the core
+    for (const [outskirts, core] of [["village_house_slate", "red_house"], ["village_house_ochre", "red_house_v2"]]) {
+        const a = records.find(r => r.placement.idString === outskirts);
+        const b = records.find(r => r.placement.idString === core);
+        if (a === undefined || b === undefined) {
+            fail(`${outskirts} or ${core} is not on the map`);
+            continue;
+        }
+        const pieces = (r: AnyObject): number => r.obstacles.filter((o: AnyObject) => !o.dead).length;
+        const containers = (r: AnyObject): number => r.obstacles.filter(isContainer).length;
+        if (pieces(a) !== pieces(b) || containers(a) !== containers(b)) {
+            fail(`${outskirts} has ${pieces(a)} pieces (${containers(a)} loot furniture), the same house in the core ${pieces(b)} (${containers(b)})`);
+        } else pass(`${outskirts} is as furnished as ${core}: ${pieces(a)} pieces, ${containers(a)} of them loot furniture`);
+    }
+    // ...but no more of them hold loot than a building outside the core may keep
+    const { building: keepBuilding, smallStructure: keepSmall } = server.Tuning.village.outskirtsContainers;
+    for (const r of records.filter(r => r.placement.place !== undefined)) {
+        const holding = r.obstacles.filter((o: AnyObject) => isContainer(o) && !empty(o));
+        const keep = /^(tent_|tent_big_|porta_potty$|outhouse$|container_|truck_container_|shed_|hay_shed_|hunting_stand$|river_hut_)/.test(r.placement.idString) ? keepSmall : keepBuilding;
+        if (holding.length > keep) fail(`${r.placement.idString} at ${r.building.position.x},${r.building.position.y} has ${holding.length} containers with loot, more than ${keep}`);
+        if (r.obstacles.some((o: AnyObject) => empty(o) && o.loot.length > 0)) fail(`${r.placement.idString}: emptied furniture holds loot`);
+    }
+
+    // Labels on a phone's big map: clear of each other and on the grass
+    const size = server.Village.width as number;
+    const grass = (server.Village.oceanSize as number) + (server.Village.beachSize as number);
+    const labels = (server.Village.places as AnyObject[]).map(p => {
+        const x = p.position.x * size;
+        const y = p.position.y * size;
+        const half = p.name.length * LABEL_UNITS_PER_LETTER / 2;
+        return { name: p.name as string, x0: x - half, x1: x + half, y0: y - LABEL_UNITS_HIGH / 2, y1: y + LABEL_UNITS_HIGH / 2 };
+    });
+    const outskirtsLabels = new Set(server.VillageOutskirts.map(p => p.label).filter(l => l !== undefined));
+    const beforeLabels = failures;
+    for (const a of labels) {
+        if (!outskirtsLabels.has(a.name)) continue;
+        if (a.x0 < grass || a.x1 > size - grass || a.y0 < grass || a.y1 > size - grass) {
+            fail(`the label "${a.name}" runs off the land on a phone's big map (${a.x0.toFixed(0)}..${a.x1.toFixed(0)}, ${a.y0.toFixed(0)}..${a.y1.toFixed(0)})`);
+        }
+        for (const b of labels) {
+            if (b === a || (outskirtsLabels.has(b.name) && b.name < a.name)) continue;
+            if (a.x0 < b.x1 && b.x0 < a.x1 && a.y0 < b.y1 && b.y0 < a.y1) fail(`the labels "${a.name}" and "${b.name}" run into each other on a phone's big map`);
+        }
+    }
+    if (failures === beforeLabels) pass(`${outskirtsLabels.size} labels of places around the core: on the land and clear of every other label on a phone's big map`);
+
+    // A place's rare finds lie inside it, nearer to it than to any other place
+    const finds = server.VillageOutskirts.flatMap(p => [
+        ...p.stashes.map((s: AnyObject) => ({ place: p, position: s.position })),
+        ...p.rareFloor.map((s: AnyObject) => ({ place: p, position: s.position }))
+    ]);
+    const beforeFinds = failures;
+    for (const { place, position } of finds) {
+        const own = Math.hypot(position.x - place.center.x, position.y - place.center.y);
+        const nearest = server.VillageOutskirts.filter(p => p !== place)
+            .map(p => ({ p, d: Math.hypot(position.x - p.center.x, position.y - p.center.y) }))
+            .sort((m, n) => m.d - n.d)[0];
+        if (own > place.radius) fail(`the ${place.name}'s rare find at ${position.x},${position.y} is ${own.toFixed(0)} units from it, outside its radius ${place.radius}`);
+        else if (nearest !== undefined && nearest.d < own) fail(`the ${place.name}'s rare find at ${position.x},${position.y} is nearer the ${nearest.p.name}`);
+    }
+    if (failures === beforeFinds) pass(`${finds.length} rare finds, each inside its own place and nearer to it than to any other`);
+
+    // The graveyard: a rail fence, graves set by hand
+    const graveyard = server.VillageOutskirts.find(p => p.name === "graveyard");
+    if (graveyard === undefined) fail("there is no graveyard");
+    else {
+        const ids = graveyard.dressing.map((d: AnyObject) => d.idString as string);
+        const graves = graveyard.dressing.filter((d: AnyObject) => d.idString === "grave_cross" || d.idString === "gravestone");
+        const columns = new Set(graves.map((g: AnyObject) => g.position.x.toFixed(1))).size;
+        const rows = new Set(graves.map((g: AnyObject) => g.position.y.toFixed(1))).size;
+        if (ids.includes("fence")) fail("the graveyard is fenced with wire");
+        else if (!ids.includes("cabin_fence")) fail("the graveyard has no rail fence");
+        else if (columns < graves.length / 2 || rows < graves.length / 2) fail(`the graveyard's ${graves.length} graves stand on a grid of ${columns} columns and ${rows} rows`);
+        else pass(`the graveyard: a rail fence, ${graves.length} graves in ${columns} different columns and ${rows} rows`);
+    }
+
+    if (failures === before) pass("places around the core: all checks passed");
+}
+
 async function main(): Promise<void> {
     const server = await loadServer();
     if (runs("generation")) checkGeneration(server);
@@ -866,6 +972,7 @@ async function main(): Promise<void> {
     if (runs("reach")) checkReach(server);
     if (runs("art")) checkArt(server);
     if (runs("spawns")) checkSpawns(server);
+    if (runs("places")) checkPlaces(server);
     if (runs("picture")) picture(server);
     console.log(failures ? `\n${failures} check(s) failed. Output in ${OUT}` : `\nAll village checks passed. Output in ${OUT}`);
     process.exit(failures ? 1 : 0);
