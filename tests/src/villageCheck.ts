@@ -2,7 +2,7 @@
  * Headless checks for the `village` map. Builds the map in-process (no server, no sockets) and
  * checks what a person would otherwise have to look for in the game.
  *
- *     cd tests && bun src/villageCheck.ts [generation] [loot] [gas] [reach] [art] [spawns] [places] [picture] [--out <dir>] [--loot-seeds <n>]
+ *     cd tests && bun src/villageCheck.ts [generation] [loot] [furniture] [gas] [reach] [art] [spawns] [places] [picture] [--out <dir>] [--loot-seeds <n>]
  *
  * With no check named, all of them run. `--out` is where the loot table and the debug picture are
  * written (default: a new temporary folder). Exits with 1 if any check fails.
@@ -12,14 +12,17 @@
  *   nothing sits in a doorway, and the fixed layout is the same every time.
  * - loot: ten matches (`--loot-seeds <n>` for more); loot totalled by building and category;
  *   each building's role holds in every single match, not only in the sum.
+ * - furniture: twenty matches (or `--loot-seeds`, if more); what each kind of furniture gives fits
+ *   what it is (a fridge only drinks, a gun case always one gun of its building's list, and so
+ *   on), how often each kind gives something, the share of the pieces able to hold loot that do
+ *   in every house, mobile home, cabin and hut, and no building with furniture gives nothing.
  * - gas: 100 seeds stepped through every stage; nested circles, a final point in the core on open ground.
  * - reach: five seeds; a flood fill of the ground floor reaches both sides of every door.
  * - art: every frame the village's buildings and obstacles can ask for is in the normal sheets.
  * - spawns: 210 edge spawns land in the band, on land, clear of every object, spaced apart.
- * - places: the places around the core; their houses keep all their furniture (emptied, not
- *   taken away, past the containers they may keep), their labels do not run into each other or
- *   off the land on a phone's big map, their rare finds lie inside them, the graveyard is fenced
- *   with rails and its graves are not set out on a grid.
+ * - places: the places around the core; their houses keep all their furniture, their labels do
+ *   not run into each other or off the land on a phone's big map, their rare finds lie inside
+ *   them, the graveyard is fenced with rails and its graves are not set out on a grid.
  * - picture: a top-down SVG of the generated map (hitboxes, floors, streets, rivers, labels,
  *   doors, spawn band), converted to PNG when `qlmanage` is available.
  */
@@ -98,7 +101,6 @@ interface Server {
     VillageLayout: AnyObject
     VillageRecords: WeakMap<object, AnyObject[]>
     VillageOutskirts: AnyObject[]
-    VillageEmptyFurniture: WeakSet<object> | undefined
     Village: AnyObject
     Tuning: AnyObject
     PacketType: AnyObject
@@ -107,10 +109,10 @@ interface Server {
 async function loadServer(): Promise<Server> {
     useTestConfig();
     const { Game } = await import(path.join(SERVER, "game.ts")) as AnyObject;
-    const { VillageLayout, VillageRecords, VillageOutskirts, VillageEmptyFurniture, Village } = await import(path.join(SERVER, "data/villageMap.ts")) as AnyObject;
+    const { VillageLayout, VillageRecords, VillageOutskirts, Village } = await import(path.join(SERVER, "data/villageMap.ts")) as AnyObject;
     const { Tuning } = await import(path.join(SERVER, "data/tuning.ts")) as AnyObject;
     const { PacketType } = await import("../../common/src/packets/packet");
-    return { Game, VillageLayout, VillageRecords, VillageOutskirts, VillageEmptyFurniture, Village, Tuning, PacketType };
+    return { Game, VillageLayout, VillageRecords, VillageOutskirts, Village, Tuning, PacketType };
 }
 
 /** Builds one village match with a seed, quietly, and stops its tick loop. */
@@ -297,9 +299,9 @@ const goodGuns = (t: Tally): number => t["gun S"] + t["gun A"] + t["gun B"];
 const bestGuns = (t: Tally): number => t["gun S"] + t["gun A"];
 
 /**
- * Loot of one generated match by building: everything inside every loot-bearing obstacle a
- * building brought (re-rolled or not, gun mounts included) and everything on its floor. The
- * church's basement is counted as the bunker.
+ * Loot of one generated match by building: everything inside every obstacle a building brought
+ * (beds and couches included, which hold loot without being loot containers by their definitions,
+ * and gun mounts) and everything on its floor. The church's basement is counted as the bunker.
  */
 function matchLoot(server: Server, seed: number): { tallies: Map<string, Tally>, roles: Map<string, string> } {
     const game = buildGame(server, seed);
@@ -323,7 +325,6 @@ function matchLoot(server: Server, seed: number): { tallies: Map<string, Tally>,
             tallyItem(tallies.get(key) as Tally, idString, count);
         };
         for (const obstacle of r.obstacles) {
-            if (!obstacle.definition.hasLoot) continue;
             for (const item of obstacle.loot ?? []) add(obstacle.layer, item.idString, item.count);
         }
         for (const { loot } of r.groundLoot) add(loot.layer, loot.definition.idString, loot.count);
@@ -398,6 +399,214 @@ function checkLoot(server: Server): void {
         if (high === 0) pass(`${n}: low-tier guns only (${(totals.get(n) as Tally)["gun C"] + (totals.get(n) as Tally)["gun D"]} C/D)`);
         else fail(`${n}: ${high} S/A/B guns in a house`);
     }
+}
+
+// ---------------------------------------------------------------------------------------------
+// Furniture
+// ---------------------------------------------------------------------------------------------
+
+/** What a piece of furniture is, by obstacle id, as the players see it. Pieces matching none give nothing. */
+const FURNITURE: ReadonlyArray<readonly [string, RegExp]> = [
+    ["fridge", /^fridge$/],
+    ["kitchen", /^(kitchen_unit_\d|sink2?|small_pan_stove|pan_stove)$/],
+    ["toilet", /^(toilet|used_toilet|porta_potty_toilet_open|porta_potty_toilet_closed)$/],
+    ["clothing", /^(washing_machine|cabinet)$/],
+    ["drawer", /^(small_drawer|large_drawer)$/],
+    ["bed", /^(bed|small_bed)$/],
+    ["bookshelf", /^bookshelf$/],
+    ["office", /^(desk_left|desk_right|small_desk|filing_cabinet)$/],
+    ["couch", /^(couch|couch_part|couch_end_left|couch_end_right|couch_corner|white_small_couch|red_small_couch)$/],
+    ["rubbish", /^(trash_can|trash_bag|dumpster|potted_plant)$/],
+    ["gun storage", /^(gun_case|gun_locker)$/],
+    ["ammo crate", /^ammo_crate$/],
+    ["grenades", /^(grenade_box|grenade_crate)$/],
+    ["toolbox", /^toolbox$/],
+    ["vending", /^vending_machine$/],
+    ["gun mount", /^gun_mount_/],
+    ["named case", /^(falchion_case|aegis_golden_case|lighthouse_crate)$/],
+    ["nothing", /^(stove|small_stove|large_table|small_table|chair|office_chair|grey_office_chair|tv|piano|water_cooler)$/]
+];
+const furnitureOf = (id: string, hasLoot: boolean): string | undefined =>
+    FURNITURE.find(([, ids]) => ids.test(id))?.[0] ?? (hasLoot ? "storage" : undefined);
+
+const PISTOLS = new Set(["g19", "cz75a", "m1895"]);
+/** The gun list each role's gun cases and lockers draw from, as the tables say it. */
+const GUNS_OF: Record<string, (gun: AnyObject) => boolean> = {
+    police: g => g.tier <= Tier.B,
+    bunker: g => g.tier <= Tier.B,
+    school: g => ["ak47", "mpx", "aug", "sks", "g19"].includes(g.idString),
+    farm: g => g.ammoType === "12g",
+    cabin: g => ["model_37", "stevens_555", "badlander", "blr", "cz600"].includes(g.idString),
+    military: g => g.tier <= Tier.B
+};
+/** Everywhere else: pistols and small submachine guns. */
+const houseGun = (g: AnyObject): boolean => ["g19", "cz75a", "m1895", "mp5k", "saf200", "micro_uzi"].includes(g.idString);
+
+/**
+ * What each kind of furniture may give, item by item (a gun's own ammunition always comes with it),
+ * and how many finds it must give at least and may give at most (not counting a gun's ammunition).
+ */
+interface Rule {
+    readonly fits: (item: AnyObject, role: string) => boolean
+    readonly min?: number
+    readonly max?: number
+}
+const is = (type: DefinitionType) => (d: AnyObject): boolean => d.defType === type;
+const ammo = is(DefinitionType.Ammo);
+const healing = is(DefinitionType.HealingItem);
+const pistol = (d: AnyObject): boolean => PISTOLS.has(d.idString);
+const gauzeOrTablets = (d: AnyObject): boolean => d.idString === "gauze" || d.idString === "tablets";
+const RULES: Record<string, Rule> = {
+    "fridge": { fits: d => d.idString === "cola", min: 1, max: 2 },
+    "kitchen": { fits: d => ["cola", "gauze", "tablets", "pan"].includes(d.idString), max: 1 },
+    "toilet": { fits: d => ammo(d) || d.idString === "gauze" || pistol(d), max: 1 },
+    "clothing": { fits: d => d.defType === DefinitionType.Armor || d.defType === DefinitionType.Backpack, min: 1, max: 2 },
+    "drawer": { fits: (d, role) => (role === "clinic" ? healing(d) : ammo(d) || gauzeOrTablets(d) || pistol(d) || d.idString === "4x_scope") },
+    "bed": { fits: d => ammo(d) || gauzeOrTablets(d) || pistol(d), max: 1 },
+    "bookshelf": { fits: (d, role) => (role === "clinic" ? healing(d) : ammo(d) || gauzeOrTablets(d) || pistol(d) || d.idString === "4x_scope") },
+    "office": { fits: d => ammo(d) || d.idString === "tablets" || d.defType === DefinitionType.Scope, max: 1 },
+    "couch": { fits: d => ammo(d) || d.idString === "gauze" || d.idString === "cola", max: 1 },
+    "rubbish": { fits: d => ammo(d) || d.idString === "gauze" || d.idString === "cola", max: 1 },
+    "gun storage": { fits: (d, role) => d.defType === DefinitionType.Gun && (GUNS_OF[role] ?? houseGun)(d), min: 1, max: 1 },
+    "ammo crate": { fits: ammo, min: 1 },
+    "grenades": { fits: is(DefinitionType.Throwable), min: 1, max: 1 },
+    "toolbox": { fits: is(DefinitionType.Melee), min: 1, max: 1 },
+    "vending": { fits: d => d.idString === "cola", min: 2, max: 3 },
+    "nothing": { fits: () => false, max: 0 }
+};
+/** How often a kind gives something, over all its pieces in the matches checked. */
+const GIVES: Record<string, readonly [number, number]> = {
+    "fridge": [1, 1],
+    "clothing": [1, 1],
+    "gun storage": [1, 1],
+    "ammo crate": [1, 1],
+    "grenades": [1, 1],
+    "toolbox": [1, 1],
+    "vending": [1, 1],
+    "kitchen": [0.5, 1],
+    "toilet": [0.6, 1],
+    "drawer": [0.7, 1],
+    "bed": [0.25, 0.55],
+    "bookshelf": [0.7, 1],
+    "office": [0.55, 1],
+    "couch": [0.05, 0.35],
+    "rubbish": [0.45, 1],
+    "storage": [0.7, 1],
+    "nothing": [0, 0]
+};
+/** Every house, mobile home, cabin and hut: this share of its pieces able to hold loot give something. */
+const LEAST_SHARE = 0.6;
+
+/**
+ * Furniture gives what it is: checked piece by piece in every match, then how often each kind gives
+ * something and the share of giving pieces in each house, mobile home, cabin and hut. A piece is
+ * able to hold loot when its definition says so, or when it is a bed or a couch.
+ */
+function checkFurniture(server: Server): void {
+    const seeds = Array.from({ length: Math.max(20, LOOT_SEEDS.length) }, (_, i) => i + 1);
+    console.log(`\n== furniture (${seeds.length} matches)`);
+    const before = failures;
+    const wrong = new Map<string, string[]>();
+    const counts = new Map<string, { n: number, giving: number }>();
+    const shares = new Map<string, { able: number, giving: number }>();
+    const emptyBuildings: string[] = [];
+    for (const seed of seeds) {
+        const game = buildGame(server, seed);
+        for (const r of server.VillageRecords.get(game.map) ?? []) {
+            if (r.placement.role === undefined) continue;
+            const where = `${r.placement.idString}${r.placement.place !== undefined ? ` (${r.placement.place})` : ""}`;
+            let able = 0;
+            let giving = 0;
+            for (const o of r.obstacles) {
+                const d = o.definition;
+                const kind = furnitureOf(d.idString, d.hasLoot === true);
+                if (kind === undefined) continue;
+                const role = r.placement.role === "church" && o.layer <= Layer.Basement ? "bunker" : r.placement.role;
+                const loot: AnyObject[] = o.loot ?? [];
+                const gives = loot.length > 0;
+                if (d.hasLoot === true || kind === "bed" || kind === "couch") {
+                    able++;
+                    if (gives) giving++;
+                }
+                const c = counts.get(kind) ?? counts.set(kind, { n: 0, giving: 0 }).get(kind) as { n: number, giving: number };
+                c.n++;
+                if (gives) c.giving++;
+                const bad = (text: string): void => {
+                    const list = wrong.get(kind) ?? wrong.set(kind, []).get(kind) as string[];
+                    if (list.length < 3) list.push(`seed ${seed}, ${d.idString} in ${where}: ${text}`);
+                    else list.push("");
+                };
+                if (kind === "gun mount") {
+                    const gun = d.idString.replace("gun_mount_", "");
+                    if (loot.length === 0 || loot[0].idString !== gun) bad(`holds ${loot.map(i => i.idString).join(", ") || "nothing"}, not its ${gun}`);
+                    continue;
+                }
+                if (kind === "named case") {
+                    if (loot.length === 0) bad("holds nothing");
+                    continue;
+                }
+                const rule = kind === "storage" ? undefined : RULES[kind];
+                if (rule === undefined) continue;
+                const guns = loot.filter(i => Loots.fromStringSafe(i.idString)?.defType === DefinitionType.Gun);
+                const gunAmmo = new Set(guns.map(i => (Loots.fromStringSafe(i.idString) as AnyObject).ammoType));
+                // A gun brings two stacks of its own ammunition (one, if it spawns with little), and some a scope
+                let ammoToSkip = guns.length * 2;
+                const scopesToSkip = guns.map(i => (Loots.fromStringSafe(i.idString) as AnyObject).spawnScope).filter(x => x !== undefined);
+                let finds = 0;
+                for (const item of loot) {
+                    const def = Loots.fromStringSafe(item.idString) as AnyObject;
+                    if (def === undefined) {
+                        bad(`unknown item ${item.idString}`);
+                        continue;
+                    }
+                    if (def.defType === DefinitionType.Ammo && gunAmmo.has(def.idString) && ammoToSkip > 0 && kind !== "ammo crate") {
+                        ammoToSkip--;
+                        continue;
+                    }
+                    const scope = scopesToSkip.indexOf(def.idString);
+                    if (scope >= 0) {
+                        scopesToSkip.splice(scope, 1);
+                        continue;
+                    }
+                    if (def.idString === "cola" || (def.defType !== DefinitionType.HealingItem && def.defType !== DefinitionType.Throwable)) finds++;
+                    else finds += kind === "vending" || kind === "fridge" ? item.count : 1;
+                    if (!rule.fits(def, role)) bad(`${item.idString} does not fit a ${kind}${role === r.placement.role ? "" : ` (${role})`}`);
+                }
+                if (finds < (rule.min ?? 0) || finds > (rule.max ?? Infinity)) bad(`${finds} finds (${loot.map(i => i.idString).join(", ")}), not ${rule.min ?? 0} to ${rule.max ?? "any"}`);
+            }
+            if (["house", "cabin", "shack"].includes(r.placement.role) && able > 0) {
+                const sh = shares.get(where) ?? shares.set(where, { able: 0, giving: 0 }).get(where) as { able: number, giving: number };
+                sh.able += able;
+                sh.giving += giving;
+            }
+            if (able > 0 && giving === 0 && r.groundLoot.length === 0) emptyBuildings.push(`seed ${seed}: ${where}`);
+        }
+    }
+    for (const [kind, list] of wrong) {
+        const shown = list.filter(x => x !== "");
+        fail(`${kind}: ${list.length} pieces give what does not fit, for example ${shown.join("; ")}`);
+    }
+    for (const [kind] of FURNITURE) {
+        if (!wrong.has(kind) && counts.has(kind)) pass(`${kind}: every one of ${counts.get(kind)?.n} pieces gives only what fits it`);
+    }
+    for (const [kind, [low, high]] of Object.entries(GIVES)) {
+        const c = counts.get(kind);
+        if (c === undefined) {
+            fail(`${kind}: no piece of it in any match`);
+            continue;
+        }
+        const share = c.giving / c.n;
+        const text = `${kind}: ${(share * 100).toFixed(0)}% of ${c.n} pieces give something (limit ${(low * 100).toFixed(0)}% to ${(high * 100).toFixed(0)}%)`;
+        (share >= low && share <= high ? pass : fail)(text);
+    }
+    for (const [where, { able, giving }] of [...shares].sort()) {
+        const share = giving / able;
+        const text = `${where}: ${(share * 100).toFixed(0)}% of its ${(able / seeds.length).toFixed(0)} pieces able to hold loot give something (at least ${LEAST_SHARE * 100}%)`;
+        (share >= LEAST_SHARE ? pass : fail)(text);
+    }
+    if (emptyBuildings.length === 0) pass("every building with furniture gives something in every match");
+    else fail(`${emptyBuildings.length} buildings with furniture give nothing at all: ${emptyBuildings.slice(0, 6).join("; ")}`);
+    if (failures === before) pass("furniture: all checks passed");
 }
 
 // ---------------------------------------------------------------------------------------------
@@ -882,7 +1091,6 @@ function checkPlaces(server: Server): void {
     const before = failures;
     const game = buildGame(server, SEEDS[0]);
     const records: AnyObject[] = server.VillageRecords.get(game.map) ?? [];
-    const empty = (o: AnyObject): boolean => server.VillageEmptyFurniture?.has(o) === true;
     const isContainer = (o: AnyObject): boolean => o.definition.hasLoot === true && !o.definition.idString.startsWith("gun_mount");
 
     // Houses outside the core keep every piece of furniture of the same house in the core
@@ -898,14 +1106,6 @@ function checkPlaces(server: Server): void {
         if (pieces(a) !== pieces(b) || containers(a) !== containers(b)) {
             fail(`${outskirts} has ${pieces(a)} pieces (${containers(a)} loot furniture), the same house in the core ${pieces(b)} (${containers(b)})`);
         } else pass(`${outskirts} is as furnished as ${core}: ${pieces(a)} pieces, ${containers(a)} of them loot furniture`);
-    }
-    // ...but no more of them hold loot than a building outside the core may keep
-    const { building: keepBuilding, smallStructure: keepSmall } = server.Tuning.village.outskirtsContainers;
-    for (const r of records.filter(r => r.placement.place !== undefined)) {
-        const holding = r.obstacles.filter((o: AnyObject) => isContainer(o) && !empty(o));
-        const keep = /^(tent_|tent_big_|porta_potty$|outhouse$|container_|truck_container_|shed_|hay_shed_|hunting_stand$|river_hut_)/.test(r.placement.idString) ? keepSmall : keepBuilding;
-        if (holding.length > keep) fail(`${r.placement.idString} at ${r.building.position.x},${r.building.position.y} has ${holding.length} containers with loot, more than ${keep}`);
-        if (r.obstacles.some((o: AnyObject) => empty(o) && o.loot.length > 0)) fail(`${r.placement.idString}: emptied furniture holds loot`);
     }
 
     // Labels on a phone's big map: clear of each other and on the grass
@@ -968,6 +1168,7 @@ async function main(): Promise<void> {
     const server = await loadServer();
     if (runs("generation")) checkGeneration(server);
     if (runs("loot")) checkLoot(server);
+    if (runs("furniture")) checkFurniture(server);
     if (runs("gas")) checkGas(server);
     if (runs("reach")) checkReach(server);
     if (runs("art")) checkArt(server);

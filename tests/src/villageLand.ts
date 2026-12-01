@@ -30,6 +30,11 @@
  * - loot per participant: the loot containers (the wrecks counted) and the finds lying on the
  *   floor, divided by the number of participants a match is filled up to; the finds inside the
  *   containers are reported too;
+ * - the loot's power: over `GUARD_MATCHES` more generated matches (the map only, no land
+ *   measures), the loot of the whole map at the start of a match (inside every obstacle and on
+ *   the floor) per participant of a full lobby, by kind, held within limits of the figures
+ *   measured before furniture gave loot by what it is (`LOOT_BASELINE`); and the guns of the
+ *   police station and the bunker;
  * - cost: objects in the map packet, and the most objects in any one server-side view
  *   (the 2x scope's square, the largest a player starts with);
  * - fixed objects: no two of the layout's own obstacles (the fences along the fields included)
@@ -69,8 +74,6 @@ const LIMITS = {
     trackRun: 120,
     /** Units from any point of the middle of the starting band to the nearest cover. */
     bandToCover: 35,
-    /** Loot containers per participant, the breakable wrecks counted (they give loot when broken). */
-    containersPerParticipant: [11, 12.5],
     /** Floor finds (items lying on the floor, a gun and its ammunition counting as two) per participant. */
     floorFindsPerParticipant: [2, 3],
     /** Objects in the map packet. */
@@ -78,6 +81,39 @@ const LIMITS = {
     /** Objects in the densest server-side view. */
     viewObjects: 300
 } as const;
+
+/**
+ * The loot of the whole map at the start of a match, per participant of a full lobby of 30, before
+ * furniture gave loot by what it is: the mean of 40 generated matches (seeds 1 to 40) of the code
+ * at 9fb5dfc16. Guns of every kind; armour is helmets and vests; ammunition in rounds; grenades of
+ * every kind. The police station's and the bunker's guns are per match, all of them S, A or B tier.
+ */
+const LOOT_BASELINE = {
+    perParticipant: {
+        guns: 2.178, armour: 0.772, packs: 0.658, medikits: 0.217, gauze: 3.132, cola: 0.587,
+        tablets: 0.168, ammoRounds: 289.8, grenades: 0.328, scopes: 0.165
+    },
+    policeGuns: 11.3,
+    bunkerGuns: 3.975
+} as const;
+/** How far each figure may move from the baseline, as shares of it. */
+const LOOT_GUARDRAILS: Record<keyof typeof LOOT_BASELINE.perParticipant | "policeGuns" | "bunkerGuns", readonly [number, number]> = {
+    guns: [0.95, 1.15],
+    armour: [0.8, 1.2],
+    packs: [0.8, 1.2],
+    medikits: [0, 1.2],
+    gauze: [0, 1.8],
+    cola: [0, 1.8],
+    tablets: [0, 1.6],
+    ammoRounds: [0, 1.6],
+    grenades: [0, 1.2],
+    scopes: [0, 1.3],
+    policeGuns: [0.9, 1.1],
+    bunkerGuns: [0.9, 1.1]
+};
+/** Matches generated for the loot's power, and the lobby it is shared by. */
+const GUARD_MATCHES = 40;
+const FULL_LOBBY = 30;
 
 const PHONE_VIEW = { w: 140, h: 65 };
 /** Each short spur of the dirt tracks and the place it leads to. */
@@ -255,7 +291,9 @@ interface Figures {
 async function main(): Promise<void> {
     useTestConfig();
     const { Game } = await import(path.join(SERVER, "game.ts")) as AnyObject;
-    const { VillageLayout, VillageEmptyFurniture } = await import(path.join(SERVER, "data/villageMap.ts")) as AnyObject;
+    const { VillageLayout, VillageRecords } = await import(path.join(SERVER, "data/villageMap.ts")) as AnyObject;
+    const { Loots } = await import(path.join(ROOT, "common/src/definitions/loots.ts")) as AnyObject;
+    const { DefinitionType } = await import(path.join(ROOT, "common/src/utils/objectDefinitions.ts")) as AnyObject;
     const { Tuning } = await import(path.join(SERVER, "data/tuning.ts")) as AnyObject;
     const { ObjectCategory, Layer } = await import(path.join(ROOT, "common/src/constants.ts")) as AnyObject;
     const { CircleHitbox, RectangleHitbox } = await import(path.join(ROOT, "common/src/utils/hitbox.ts")) as AnyObject;
@@ -503,8 +541,7 @@ async function main(): Promise<void> {
 
         // ---- loot per participant
         const participants = Tuning.match.targetParticipants as number;
-        // Furniture left empty in the buildings outside the core is not a loot container
-        const containers = obstacles.filter(o => o.definition.hasLoot && !o.dead && VillageEmptyFurniture?.has(o) !== true);
+        const containers = obstacles.filter(o => o.definition.hasLoot && !o.dead);
         const itemsIn = (list: AnyObject[]): number => list.reduce((n, o) => n + (o.loot ?? []).length, 0);
         const notWrecks = containers.filter(o => !o.definition.idString.startsWith("wreck_"));
         const spots = new Map<string, AnyObject>();
@@ -628,8 +665,7 @@ async function main(): Promise<void> {
         limit(f.trackRun <= LIMITS.trackRun, `longest stretch of a dirt track with nothing that stops a bullet within ${TRACK_CLEARANCE} units of its middle: ${f.trackRun} units, ${f.trackRunAt} (limit ${LIMITS.trackRun})`);
         limit(f.bandCoverWorst <= LIMITS.bandToCover, `every point along the middle of the starting band has cover within ${f.bandCoverWorst.toFixed(0)} units; worst at ${f.bandCoverWorstAt.map(v => v.toFixed(0)).join(",")} (limit ${LIMITS.bandToCover})`);
         const perHead = f.containerItemsNoWrecks / participants;
-        const [fewest, most] = LIMITS.containersPerParticipant;
-        limit(f.containersPerParticipant >= fewest && f.containersPerParticipant <= most, `${f.containers} loot containers, ${f.containersPerParticipant.toFixed(2)} per participant (limit ${fewest} to ${most}), ${f.containersOutsideCore} outside the core; they hold ${f.containerItems} finds, ${f.containerItemsOutsideCore} outside the core; without the wrecks ${perHead.toFixed(1)} per participant`);
+        pass(`${f.containers} loot containers, ${f.containersPerParticipant.toFixed(2)} per participant, ${f.containersOutsideCore} outside the core; they hold ${f.containerItems} finds, ${f.containerItemsOutsideCore} outside the core; without the wrecks ${perHead.toFixed(1)} per participant`);
         pass(`${f.floorItems} floor finds at ${f.floorFinds} spots, ${f.floorFindsOutsideCore} spots outside the core: ${f.floorFindsPerParticipant.toFixed(2)} per participant`);
         limit(f.mapObjects < LIMITS.mapObjects, `${f.mapObjects} objects in the map packet (limit ${LIMITS.mapObjects}); ${f.obstacles} obstacles, ${f.buildings} buildings, ${f.trees} trees in all`);
         limit(f.viewObjects <= LIMITS.viewObjects, `at most ${f.viewObjects} objects in one view, at ${f.viewObjectsAt.join(",")} (limit ${LIMITS.viewObjects})`);
@@ -643,6 +679,55 @@ async function main(): Promise<void> {
     const within = (v: number, [lo, hi]: readonly number[]): boolean => v >= lo && v <= hi;
     (within(floor, LIMITS.floorFindsPerParticipant) ? pass : fail)(`${floor.toFixed(2)} floor finds per participant (limit ${LIMITS.floorFindsPerParticipant.join(" to ")})`);
     console.log(`  (${mean(x => x.containersPerParticipant).toFixed(2)} loot containers per participant, wrecks included; ${mean(x => x.containerItemsNoWrecks / x.participants).toFixed(2)} finds in them, wrecks left out)`);
+
+    // The loot's power, over more matches than the land is measured on
+    console.log(`\n-- the loot's power, ${GUARD_MATCHES} matches, per participant of ${FULL_LOBBY} (baseline: before furniture gave loot by what it is)`);
+    const power = { guns: 0, armour: 0, packs: 0, medikits: 0, gauze: 0, cola: 0, tablets: 0, ammoRounds: 0, grenades: 0, scopes: 0, policeGuns: 0, bunkerGuns: 0 };
+    const count = (id: string, n: number): void => {
+        const d = Loots.fromStringSafe(id);
+        switch (d?.defType) {
+            case DefinitionType.Gun: power.guns++; break;
+            case DefinitionType.Armor: power.armour++; break;
+            case DefinitionType.Backpack: power.packs++; break;
+            case DefinitionType.Ammo: power.ammoRounds += n; break;
+            case DefinitionType.Throwable: power.grenades += n; break;
+            case DefinitionType.Scope: power.scopes++; break;
+            case DefinitionType.HealingItem:
+                if (id === "medikit" || id === "gauze" || id === "cola" || id === "tablets") power[id === "medikit" ? "medikits" : id] += n;
+                break;
+        }
+    };
+    const isGun = (id: string): boolean => Loots.fromStringSafe(id)?.defType === DefinitionType.Gun;
+    for (let i = 0; i < GUARD_MATCHES; i++) {
+        seedRandom(1000 + i);
+        const log = console.log;
+        console.log = () => { /* the game logs every step of its creation */ };
+        let game: AnyObject;
+        try {
+            game = new Game(0, 1 /* TeamMode.Solo */, "village", {});
+            game.kill();
+        } finally {
+            console.log = log;
+        }
+        for (const o of game.grid.pool.getCategory(ObjectCategory.Obstacle)) for (const item of o.loot ?? []) count(item.idString, item.count);
+        for (const l of game.grid.pool.getCategory(ObjectCategory.Loot)) count(l.definition.idString, l.count);
+        for (const r of VillageRecords.get(game.map) ?? []) {
+            if (r.placement.role !== "police" && r.placement.role !== "church") continue;
+            const key = r.placement.role === "police" ? "policeGuns" : "bunkerGuns";
+            const mine = (layer: number): boolean => r.placement.role === "police" || layer <= Layer.Basement;
+            for (const o of r.obstacles) if (mine(o.layer)) power[key] += (o.loot ?? []).filter((item: AnyObject) => isGun(item.idString) && Loots.fromString(item.idString).tier <= 2).length;
+            for (const { loot } of r.groundLoot) if (mine(loot.layer) && isGun(loot.definition.idString) && loot.definition.tier <= 2) power[key]++;
+        }
+    }
+    for (const [key, [low, high]] of Object.entries(LOOT_GUARDRAILS) as [keyof typeof power, readonly [number, number]][]) {
+        const perMatch = key === "policeGuns" || key === "bunkerGuns";
+        const value = power[key] / GUARD_MATCHES / (perMatch ? 1 : FULL_LOBBY);
+        const base = perMatch ? LOOT_BASELINE[key] : LOOT_BASELINE.perParticipant[key as keyof typeof LOOT_BASELINE.perParticipant];
+        const ratio = value / base;
+        const digits = value >= 10 ? 1 : 3;
+        const what = perMatch ? `${key === "policeGuns" ? "the police station's" : "the bunker's"} S/A/B guns per match` : `${key} per participant`;
+        (ratio >= low && ratio <= high ? pass : fail)(`${what}: ${value.toFixed(digits)}, ${ratio.toFixed(2)} times the baseline ${base} (limit ${low} to ${high})`);
+    }
 
     // The short spurs leave a track and end at their place, wherever the place or the track is moved to
     console.log("\n-- the tracks' spurs");
