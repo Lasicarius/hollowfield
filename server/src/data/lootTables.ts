@@ -1176,16 +1176,15 @@ export const LootTables: Record<ModeName, Record<string, LootTable>> = {
         village_police: [
             { table: "village_police_guns", weight: 8.05 },
             { table: "special_scopes", weight: 0.4 },
-            { table: "throwables", weight: 0.05 },
             { item: "regular_vest", weight: 0.2 },
             { item: NullString, weight: 0.3 }
         ],
-        // The station's boxes and crates: one or two finds each
+        // The station's boxes and crates: two finds each, now and then one
         village_police_storage: [
             [{ table: "village_police", weight: 1 }],
             [
-                { table: "village_police", weight: 0.9 },
-                { item: NullString, weight: 0.1 }
+                { table: "village_police", weight: 0.95 },
+                { item: NullString, weight: 0.05 }
             ]
         ],
         village_police_guns: [
@@ -1212,14 +1211,13 @@ export const LootTables: Record<ModeName, Record<string, LootTable>> = {
             S-tier guns.
         */
         village_bunker: [
-            { table: "village_bunker_guns", weight: 0.4 },
+            { table: "village_bunker_guns", weight: 0.38 },
             { item: "tactical_helmet", weight: 0.2 },
             { item: "tactical_vest", weight: 0.2 },
             { item: "regular_pack", weight: 0.25 },
             { item: "8x_scope", weight: 0.1 },
             { item: "medikit", weight: 0.3 },
-            { item: "frag_grenade", weight: 0.1 },
-            { item: NullString, weight: 0.3 }
+            { item: NullString, weight: 0.35 }
         ],
         // The bunker's boxes and crates: one or two finds each
         village_bunker_storage: {
@@ -1268,19 +1266,23 @@ export const LootTables: Record<ModeName, Record<string, LootTable>> = {
             { table: "ammo", weight: 0.4 },
             { item: NullString, weight: 0.4 }
         ],
-        // The garage's boxes and crates: two rolls each
+        // The garage's boxes and crates: one or two finds each
         village_garage_storage: [
             [{ table: "village_garage", weight: 1 }],
-            [{ table: "village_garage", weight: 1 }]
+            [
+                { table: "village_garage", weight: 0.8 },
+                { item: NullString, weight: 0.2 }
+            ]
         ],
+        // Ammunition and packs: nine or ten finds in each of its boxes and crates, so it has the most of both
         village_store: {
-            min: 6,
-            max: 7,
+            min: 9,
+            max: 10,
             loot: [
                 { table: "ammo", weight: 4 },
-                { item: "basic_pack", weight: 0.9 },
-                { item: "regular_pack", weight: 0.5 },
-                { item: "tactical_pack", weight: 0.06 },
+                { item: "basic_pack", weight: 0.6 },
+                { item: "regular_pack", weight: 0.35 },
+                { item: "tactical_pack", weight: 0.05 },
                 { item: "cola", weight: 0.2 }
             ]
         },
@@ -1322,8 +1324,7 @@ export const LootTables: Record<ModeName, Record<string, LootTable>> = {
             { table: "equipment", weight: 0.5 },
             { table: "ammo", weight: 0.15 },
             { table: "scopes", weight: 0.2 },
-            { table: "throwables", weight: 0.3 },
-            { item: NullString, weight: 2.5 }
+            { item: NullString, weight: 2.8 }
         ],
         // The school's boxes and crates: seldom empty
         village_school_storage: [
@@ -1398,7 +1399,7 @@ export const LootTables: Record<ModeName, Record<string, LootTable>> = {
                 { item: NullString, weight: 0.9 }
             ]
         ],
-        // Kitchen units, sinks and the stove with a pan on it
+        // Kitchen units and sinks
         village_kitchen: [
             { item: "cola", weight: 0.15 },
             { item: "gauze", count: 2, weight: 0.42 },
@@ -1422,6 +1423,33 @@ export const LootTables: Record<ModeName, Record<string, LootTable>> = {
             { item: "4x_scope", weight: 0.015 },
             { item: NullString, weight: 0.15 }
         ],
+        /*
+            The drawers and the toilet of a house in the village core (see VillageCoreHouseFurniture
+            in data/villageMap.ts): a pistol about once in three drawers and once in five toilets, and
+            a piece of clothing about once in seven drawers, so a house in the core gives about one
+            gun a match and often a helmet, a vest or a pack.
+        */
+        village_core_house_drawer: [
+            { table: "village_ammo_small", weight: 0.33 },
+            { item: "gauze", count: 2, weight: 0.2 },
+            { item: "tablets", weight: 0.02 },
+            { table: "village_pistols", weight: 0.45 },
+            { table: "village_clothing_basic_piece", weight: 0.18 },
+            { item: "4x_scope", weight: 0.015 },
+            { item: NullString, weight: 0.1 }
+        ],
+        village_core_house_toilet: [
+            { table: "village_ammo_small", weight: 0.4 },
+            { item: "gauze", count: 2, weight: 0.22 },
+            { table: "village_pistols", weight: 0.2 },
+            { item: NullString, weight: 0.2 }
+        ],
+        // The drawers, shelves, beds and toilets of the bunker and the police station: supplies, no guns
+        village_supplies: [
+            { table: "village_ammo_small", weight: 0.45 },
+            { item: "gauze", count: 2, weight: 0.35 },
+            { item: NullString, weight: 0.2 }
+        ],
         // Under the mattress: something in about two beds out of five
         village_bed: [
             { table: "village_ammo_small", weight: 0.2 },
@@ -1430,13 +1458,13 @@ export const LootTables: Record<ModeName, Record<string, LootTable>> = {
             { table: "village_pistols", weight: 0.04 },
             { item: NullString, weight: 0.6 }
         ],
-        // Hidden behind the books
+        // Hidden behind the books: a pistol about once in twenty shelves
         village_bookshelf: [
-            { table: "village_ammo_small", weight: 0.45 },
+            { table: "village_ammo_small", weight: 0.49 },
             { item: "gauze", count: 2, weight: 0.12 },
             { item: "tablets", weight: 0.03 },
             { item: "4x_scope", weight: 0.03 },
-            { table: "village_pistols", weight: 0.08 },
+            { table: "village_pistols", weight: 0.04 },
             { item: NullString, weight: 0.14 }
         ],
         // Desks and filing cabinets
@@ -1464,8 +1492,8 @@ export const LootTables: Record<ModeName, Record<string, LootTable>> = {
         village_clothing_basic: [
             [{ table: "village_clothing_basic_piece", weight: 1 }],
             [
-                { table: "village_clothing_basic_piece", weight: 0.3 },
-                { item: NullString, weight: 0.7 }
+                { table: "village_clothing_basic_piece", weight: 0.2 },
+                { item: NullString, weight: 0.8 }
             ]
         ],
         village_clothing_basic_piece: [
@@ -1479,8 +1507,8 @@ export const LootTables: Record<ModeName, Record<string, LootTable>> = {
         village_clothing_regular: [
             [{ table: "village_clothing_regular_piece", weight: 1 }],
             [
-                { table: "village_clothing_regular_piece", weight: 0.3 },
-                { item: NullString, weight: 0.7 }
+                { table: "village_clothing_regular_piece", weight: 0.2 },
+                { item: NullString, weight: 0.8 }
             ]
         ],
         village_clothing_regular_piece: [
@@ -1496,8 +1524,8 @@ export const LootTables: Record<ModeName, Record<string, LootTable>> = {
         village_clothing_tactical: [
             [{ table: "village_clothing_tactical_piece", weight: 1 }],
             [
-                { table: "village_clothing_tactical_piece", weight: 0.3 },
-                { item: NullString, weight: 0.7 }
+                { table: "village_clothing_tactical_piece", weight: 0.2 },
+                { item: NullString, weight: 0.8 }
             ]
         ],
         village_clothing_tactical_piece: [
@@ -1700,11 +1728,11 @@ export const LootTables: Record<ModeName, Record<string, LootTable>> = {
             { item: "basic_vest", weight: 0.6 },
             { item: "regular_vest", weight: 0.4 },
             { table: "ammo", weight: 1.2 },
-            { item: "frag_grenade", weight: 0.35 },
-            { item: "smoke_grenade", weight: 0.2 },
+            { item: "frag_grenade", weight: 0.15 },
+            { item: "smoke_grenade", weight: 0.1 },
             { table: "village_wreck_helicopter_guns", weight: 0.25 },
             { item: "medikit", weight: 0.15 },
-            { item: NullString, weight: 2 }
+            { item: NullString, weight: 2.3 }
         ],
         // A storage yard: ordinary finds and ammunition
         village_yard: [
