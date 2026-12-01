@@ -888,6 +888,8 @@ function setUpTouchMenu(tips: readonly string[]): void {
 
     // The picture: decoded before it is shown, then faded in over the veil's colour
     const picture = new Image();
+    // asked for ahead of the match files, which wait for a tap anyway
+    picture.fetchPriority = "high";
     picture.src = "./img/backgrounds/menu-wide.png";
     picture.decode()
         .then(() => {

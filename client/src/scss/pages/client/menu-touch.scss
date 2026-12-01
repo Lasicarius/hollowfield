@@ -117,6 +117,9 @@ $tall: "(orientation: landscape) and (min-height: 380px)";
         height: auto;
         padding: 0;
         overflow: hidden;
+        // not a scroll container at all: the drifting picture reaches past the edges, and a
+        // focused field could otherwise scroll the menu by those few pixels
+        overflow: clip;
         // under the picture, and what shows before it arrives: the veil's own colour,
         // so the loading screen's black never meets the olive of the page
         background-color: #17150f !important;
@@ -241,7 +244,8 @@ $tall: "(orientation: landscape) and (min-height: 380px)";
             position: relative;
 
             txt,
-            .fa-caret-down {
+            .fa-caret-down,
+            .fa-caret-up {
                 display: none;
             }
         }
@@ -496,6 +500,10 @@ $tall: "(orientation: landscape) and (min-height: 380px)";
             font-weight: 800;
             letter-spacing: 0.06em;
             text-transform: uppercase;
+            // "Getting ready 74%" and "Slow connection · 74%" stay on one line
+            white-space: nowrap;
+            overflow: hidden;
+            text-overflow: ellipsis;
         }
 
         #btn-play-friends {
@@ -539,6 +547,25 @@ $tall: "(orientation: landscape) and (min-height: 380px)";
         }
     }
 
+    // under 380 px of height a message and the region line can both show: a little less room
+    // around Play
+    @media (orientation: landscape) and (max-height: 379px) {
+        html.touch-device #splash-modals #splash-options {
+            #splash-options-wrapper {
+                gap: 6px;
+            }
+
+            #btn-play-solo {
+                height: 56px;
+                min-height: 56px;
+            }
+        }
+
+        html.touch-device #splash-modals #splash-center {
+            gap: 6px;
+        }
+    }
+
     @media #{$short} {
         html.touch-device #splash-modals #splash-options {
             #splash-options-wrapper {
@@ -548,7 +575,7 @@ $tall: "(orientation: landscape) and (min-height: 380px)";
             #btn-play-solo {
                 height: 52px;
                 min-height: 52px;
-                font-size: 22px;
+                font-size: 21px;
             }
 
             #btn-play-friends {
