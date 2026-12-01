@@ -73,6 +73,7 @@ const serverDir = resolvePath(__dirname, "../../server");
 const deployConfig = JSON.parse(readFileSync(resolvePath(__dirname, "../../deploy/server.config.json"), "utf8")) as {
     maxSimultaneousConnections: number
     maxJoinAttempts: { count: number, duration: number }
+    maxGameRequests?: { count: number, duration: number }
 };
 
 interface TestServer {
@@ -825,6 +826,10 @@ async function limits(): Promise<void> {
     // Enough for a school, a cafe or a LAN behind one IPv4 address to fill a good part of a match
     check("deploy/server.config.json allows 32 sockets and 60 joins a minute per address",
         sockets === 32 && joins === 60 && deployConfig.maxJoinAttempts.duration === 60000, JSON.stringify(deployConfig));
+    // Five plain Play requests in 10 s: one address cannot fill a game's free
+    // places within a hand-out's hold, and the page's own retries outlast it
+    check("deploy/server.config.json allows 5 plain Play requests in 10 s per address",
+        deployConfig.maxGameRequests?.count === 5 && deployConfig.maxGameRequests.duration === 10000, JSON.stringify(deployConfig.maxGameRequests));
 
     // The deployed counts; the join window is made long so that the fixed
     // window cannot reset in the middle of the check

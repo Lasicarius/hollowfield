@@ -9,7 +9,8 @@
         cd tests && bun src/deployCheck.ts https://staging.example.com
 
     Exits non-zero if any check fails. It changes nothing on the server apart
-    from joining one game for a moment and requesting one player token.
+    from joining one game for a moment and requesting one player token. Its
+    last check uses up this machine's plain Play requests for 10 seconds.
 */
 
 import { WebSocket } from "ws";
@@ -497,6 +498,23 @@ async function main(): Promise<void> {
         const apiPort = await openSocket(playUrl.replace(/\/game\/\d+\/play$/, "/game/8000/play"), { headers: { Origin: base }, timeout: 5000 });
         check("the game route does not reach the API's port", !apiPort.opened, `opened: ${apiPort.opened}`);
     }
+
+    // --- Per-address limit on plain Play (last: it uses up this machine's count)
+    // The shipped config allows 5 plain matchmaking requests in 10 s per address
+    // (maxGameRequests). The requests above count too, so one before the sixth
+    // may already be refused. This is the last check, so nothing after it waits
+    // for the window to pass.
+    console.log("\nPlain Play limit");
+    const burst: { status: number, reason?: string }[] = [];
+    for (let i = 0; i < 6; i++) {
+        const reply = await get(query(GameConstants.protocolVersion, build), { headers: { Origin: base } });
+        burst.push({ status: reply.status, reason: reply.json<GetGame>()?.reason });
+    }
+    const sixth = burst[5];
+    check("the sixth plain Play request in a row is refused with 429 rate_limited (5 in 10 s per address); this is the last check, so nothing waits for the window",
+        sixth.status === 429 && sixth.reason === "rate_limited"
+        && burst.every(reply => reply.status === 200 || (reply.status === 429 && reply.reason === "rate_limited")),
+        burst.map(reply => `${reply.status}${reply.reason ? ` ${reply.reason}` : ""}`).join(", "));
 
     await sleep(200);
     console.log(`\n${passed} passed, ${failed} failed  (${base}, build ${build || "?"}, protocol ${info.protocolVersion ?? "?"}, region ${info.region ?? "?"})`);

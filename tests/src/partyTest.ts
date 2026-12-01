@@ -15,7 +15,9 @@
     its party keeps asking for it), an unstarted game an earlier party left (a
     later party and the same party get into it, also one handed it just before
     it turns idle, while the hand-out still holds nothing against plain Play),
-    and a game worker that dies or hangs while its game is built.
+    a game worker that dies or hangs while its game is built, and the
+    per-address limit on plain Play requests (who is counted, and a flood from
+    one address that no longer keeps parties out).
 
     Until squad games have bots, a squad game only starts with two parties, so
     the match checks here use two parties.
@@ -1873,6 +1875,190 @@ async function staleGames(): Promise<void> {
     for (const [name, ok, detail] of parts.flat()) check(name, ok, detail);
 }
 
+/**
+ * The per-address limit on plain Play requests (`maxGameRequests`, 5 in 10 s
+ * here as in the shipped config). Part one checks who is counted and who is
+ * refused; part two is a flood from one address (a burst, then one request
+ * every 2 s) on 3 slots of 4 places, during which a party presses Start.
+ */
+async function requestLimit(): Promise<void> {
+    console.log("\nPlain Play requests per address");
+    type Result = [name: string, ok: boolean, detail: string];
+    interface Asked { status: number, answer: GameAnswer }
+    const limit = { count: 5, duration: 10000 };
+    const ask = async(server: TestServer, from?: string, options: { teamID?: string, protocol?: number } = {}): Promise<Asked> => {
+        const query = new URLSearchParams({
+            protocol: String(options.protocol ?? GameConstants.protocolVersion),
+            build: "partytest",
+            platform: "web-desktop"
+        });
+        if (options.teamID !== undefined) query.set("teamID", options.teamID);
+        const res = await fetch(`${server.apiUrl}/api/getGame?${query.toString()}`, { headers: from === undefined ? {} : { "X-Real-IP": from } });
+        return { status: res.status, answer: await res.json() as GameAnswer };
+    };
+    const served = (a: Asked): boolean => a.status === 200 && a.answer.success === true && a.answer.gameID !== undefined;
+    const refused = (a: Asked): boolean => a.status === 429 && a.answer.success === false && a.answer.reason === "rate_limited" && a.answer.gameID === undefined;
+    const shown = (list: Asked[]): string => list.map(a => (a.answer.success ? `${a.status}:game${a.answer.gameID}` : `${a.status}:${a.answer.reason}`)).join(" ");
+    const times = async(n: number, server: TestServer, from?: string, options: { teamID?: string, protocol?: number } = {}): Promise<Asked[]> => {
+        const out: Asked[] = [];
+        for (let i = 0; i < n; i++) out.push(await ask(server, from, options));
+        return out;
+    };
+
+    // Who is counted and who is refused. The window is a fixed one, so the checks
+    // start right after it begins again: an address is used up, then asked until served.
+    const rules = async(): Promise<Result[]> => {
+        const out: Result[] = [];
+        const server = await startServer("requests", 18480, {
+            parties: { teamMode: "squad", maxSize: 4 },
+            maxGames: 3,
+            maxPlayersPerGame: 80,
+            ipHeader: "X-Real-IP",
+            maxGameRequests: limit
+        });
+        try {
+            const probe = "192.0.2.200";
+            await times(limit.count, server, probe);
+            const waitStart = Date.now();
+            while (!served(await ask(server, probe)) && Date.now() - waitStart < 12000) await sleep(20);
+            const windowAt = Date.now();
+
+            const a = "192.0.2.10";
+            const first = await times(5, server, a);
+            const sixth = await ask(server, a);
+            const other = await ask(server, "192.0.2.11");
+            out.push(["maxGameRequests 5 in 10 s: five plain requests from one address get a game, the sixth is answered 429 rate_limited and no game",
+                first.every(served) && refused(sixth), `${shown(first)} | ${shown([sixth])}`]);
+            out.push(["another address is served at the same moment", served(other), shown([other])]);
+
+            const sameNet = [...await times(3, server, "2001:db8:1:1::1"), ...await times(2, server, "2001:db8:1:1::2")];
+            const sameNetSixth = await ask(server, "2001:db8:1:1::3");
+            const nextNet = await ask(server, "2001:db8:1:2::1");
+            out.push(["an IPv6 address counts by its /64: two addresses of one /64 share the five, a third address of it is refused",
+                sameNet.every(served) && refused(sameNetSixth), `${shown(sameNet)} | ${shown([sameNetSixth])}`]);
+            out.push(["an address of another /64 is not counted with them", served(nextNet), shown([nextNet])]);
+
+            const c = "192.0.2.12";
+            const old = await times(3, server, c, { protocol: GameConstants.protocolVersion - 1 });
+            const afterOld = await times(5, server, c);
+            const afterOldSixth = await ask(server, c);
+            out.push(["requests the version check refuses are not counted: after three of them the address still gets five games",
+                old.every(o => o.status === 200 && o.answer.reason === "update_required") && afterOld.every(served) && refused(afterOldSixth),
+                `${shown(old)} | ${shown(afterOld)} | ${shown([afterOldSixth])}`]);
+
+            const d = "192.0.2.13";
+            const leader = openLobby(server, { name: "d0" }, { "X-Real-IP": d });
+            await leader.opened;
+            await until(() => leader.count(CustomTeamMessages.Join) > 0);
+            const code = String(leader.last(CustomTeamMessages.Join)?.teamID);
+            const member = openLobby(server, { name: "d1", teamID: code }, { "X-Real-IP": d });
+            await member.opened;
+            await until(() => member.count(CustomTeamMessages.Join) > 0);
+            const started = await startParty(leader);
+            const partyBefore = await times(3, server, d, { teamID: code });
+            const plainD = await times(5, server, d);
+            const plainDSixth = await ask(server, d);
+            const partyAfter = await times(2, server, d, { teamID: code });
+            const partyGame = partyBefore[0]?.answer.gameID;
+            out.push(["requests with a party code are not counted: after three of them the address still gets five plain games",
+                started === "started" && partyBefore.every(served) && plainD.every(served) && refused(plainDSixth),
+                `${started} ${shown(partyBefore)} | ${shown(plainD)} | ${shown([plainDSixth])}`]);
+            out.push(["and not refused: over the plain limit, the lobby's members still look their party's game up",
+                partyAfter.every(p => served(p) && p.answer.gameID === partyGame), shown(partyAfter)]);
+
+            const unknown = await times(8, server);
+            out.push(["requests with no address header are not limited (eight in a row are served)", unknown.every(served), shown(unknown)]);
+            const inWindow = Date.now() - windowAt;
+            out.push(["(the checks above ran within one window)", inWindow < limit.duration, `${inWindow} ms`]);
+
+            const lines = server.output().split("\n").filter(line => /Refused \d+ matchmaking requests over the per-address limit/.test(line));
+            const addresses = [probe, a, "2001:db8:1:1", c, d, "192.0.2.11", "2001:db8:1:2"];
+            out.push(["the server log counts the refusals in one line and names no address",
+                lines.length >= 1 && lines.every(line => !addresses.some(address => line.includes(address))), lines.join(" | ")]);
+
+            await sleep(Math.max(0, windowAt + limit.duration + 500 - Date.now()));
+            const again = await ask(server, a);
+            out.push(["after the window the address is served again", served(again), shown([again])]);
+            for (const l of [leader, member]) l.socket.close(LOBBY_LEAVE_CODE);
+        } finally {
+            await server.stop();
+        }
+        return out;
+    };
+
+    // One address sends 40 plain requests at once, then one every 2 s for 20 s.
+    // Without the limit this kept every slot looking busy and every party Start
+    // got NoGame; with it, a slot stays free and a party gets in.
+    const flood = async(): Promise<Result[]> => {
+        const out: Result[] = [];
+        const server = await startServer("requests-flood", 18490, {
+            parties: { teamMode: "squad", maxSize: 4 },
+            maxGames: 3,
+            maxPlayersPerGame: 4,
+            ipHeader: "X-Real-IP",
+            maxGameRequests: limit
+        });
+        try {
+            const flooder = "203.0.113.66";
+            const plainGames = new Map<number, number>();
+            const note = (a: Asked): void => {
+                if (a.answer.gameID !== undefined) plainGames.set(a.answer.gameID, (plainGames.get(a.answer.gameID) ?? 0) + 1);
+            };
+            const burst = await Promise.all(Array.from({ length: 40 }, () => ask(server, flooder)));
+            burst.forEach(note);
+            const burstServed = burst.filter(served).length;
+            const burstRefused = burst.filter(refused).length;
+
+            const leader = openLobby(server, { name: "f0" }, { "X-Real-IP": "198.51.100.20" });
+            await leader.opened;
+            await until(() => leader.count(CustomTeamMessages.Join) > 0);
+            const code = String(leader.last(CustomTeamMessages.Join)?.teamID);
+            const member = openLobby(server, { name: "f1", teamID: code }, { "X-Real-IP": "198.51.100.21" });
+            await member.opened;
+            await until(() => member.count(CustomTeamMessages.Join) > 0);
+
+            const trickleAt = Date.now();
+            const trickle: Asked[] = [];
+            let started: string | undefined;
+            let partyGame: GameAnswer | undefined;
+            while (Date.now() - trickleAt < 20000) {
+                const t = await ask(server, flooder);
+                note(t);
+                trickle.push(t);
+                if (started === undefined && Date.now() - trickleAt > 5000) {
+                    started = await startParty(leader);
+                    partyGame = started === "started" ? (await ask(server, "198.51.100.20", { teamID: code })).answer : undefined;
+                }
+                await sleep(2000);
+            }
+            const address = partyGame?.address ?? "";
+            const p0 = partyGame?.success === true ? await joinedMode(address, "f0", code, keyOf(leader)) : undefined;
+            const p1 = partyGame?.success === true ? await joinedMode(address, "f1", code, keyOf(member)) : undefined;
+
+            const games = [...plainGames.keys()].sort();
+            console.log(`  flood: burst ${burstServed} served, ${burstRefused} refused; trickle ${trickle.filter(served).length} served, ${trickle.filter(refused).length} refused, ${trickle.length - trickle.filter(served).length - trickle.filter(refused).length} other; plain games handed out ${JSON.stringify(Object.fromEntries(plainGames))}; party Start ${started}, ${JSON.stringify(partyGame)}`);
+            out.push(["flood, 40 plain requests at once from one address: five reach matchmaking, 35 are refused",
+                burstServed === 5 && burstRefused === 35, `${burstServed} served, ${burstRefused} refused`]);
+            out.push(["flood, then one every 2 s: the address makes plain games of at most two of the three slots",
+                games.length <= 2, `plain games ${JSON.stringify(Object.fromEntries(plainGames))}`]);
+            out.push(["a party pressing Start during the trickle gets a game of its own in the free slot",
+                started === "started" && partyGame?.success === true && partyGame.gameID !== undefined && !plainGames.has(partyGame.gameID),
+                `${started} ${JSON.stringify(partyGame)}`]);
+            out.push(["and its members join it as one squad team",
+                p0?.teamMode === TeamMode.Squad && p1?.teamMode === TeamMode.Squad && p0.teamID !== undefined && p0.teamID === p1.teamID,
+                `${JSON.stringify(p0?.player.joined)} / ${JSON.stringify(p1?.player.joined)}`]);
+            for (const p of [p0, p1]) p?.player.leave();
+            for (const l of [leader, member]) l.socket.close(LOBBY_LEAVE_CODE);
+        } finally {
+            await server.stop();
+        }
+        return out;
+    };
+
+    const parts = await Promise.all([rules(), flood()]);
+    for (const [name, ok, detail] of parts.flat()) check(name, ok, detail);
+}
+
 async function main(): Promise<void> {
     const only = process.argv.slice(2);
     const runs: [string, () => Promise<void>][] = [
@@ -1893,7 +2079,8 @@ async function main(): Promise<void> {
         ["restart", repeatedStarts],
         ["keptlimit", keptLobbyLimit],
         ["size", sizeLimit],
-        ["address", addressLimit]
+        ["address", addressLimit],
+        ["requests", requestLimit]
     ];
     for (const [name, run] of runs) {
         if (only.length && !only.includes(name)) continue;
