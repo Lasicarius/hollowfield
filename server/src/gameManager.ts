@@ -1077,11 +1077,15 @@ if (!Cluster.isPrimary) {
 
                 // A party's code only counts in a team game, and only with a key its
                 // lobby gave one of its members, once: a member removed from the party,
-                // a stranger holding the code or a key used already is refused
+                // a stranger holding the code or a key used already is refused. A solo
+                // game ignores a code alone, but refuses a party member's key: party
+                // games are never solo, so the slot was rebuilt for plain Play after the
+                // member was sent here, and the member must not play alone
                 let teamID = searchParams.get("teamID") || undefined;
                 let key: string | undefined;
                 if (teamID !== undefined && refusal === undefined) {
                     if (game.teamMode === TeamMode.Solo) {
+                        if (searchParams.has("key")) return new Response("403 Forbidden", { status: 403 });
                         teamID = undefined;
                     } else {
                         key = searchParams.get("key") ?? undefined;

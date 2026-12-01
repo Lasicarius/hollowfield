@@ -1833,10 +1833,16 @@ async function staleGames(): Promise<void> {
             await sleep(Math.max(0, firstAt + 32000 - Date.now()));
             const B = await newLobby(server, { name: "b0" });
             const startedB = await startParty(B.leader);
+            // B's leader looks the game up before plain Play takes the slot, and connects after
+            const gbFirst = await getGame(server, B.code);
             const plain = await getGame(server);
             const s3 = plain.address === undefined ? undefined : await joinedMode(plain.address, "solo3");
+            const late = await joinedMode(gbFirst.address ?? "", "b0", B.code, keyOf(B.leader));
             const gb = await getGame(server, B.code);
             const gbAgain = await getGame(server, B.code);
+            out.push(["S6: a party member who looked the game up before the slot was rebuilt as solo is refused there, not let in alone",
+                gbFirst.success === true && gbFirst.gameID === 1 && keyOf(B.leader) !== undefined && late.player.joined === undefined,
+                `${JSON.stringify(gbFirst)} ${JSON.stringify(late.player.joined)}`]);
             out.push(["S6: with every slot taken, a lobby handed the stale game holds nothing: plain Play gets that slot rebuilt as solo",
                 startedA === "started" && ga.gameID === 1 && p0.teamMode === TeamMode.Squad
                 && s1.teamMode === TeamMode.Solo && s2.teamMode === TeamMode.Solo && startedB === "started"
@@ -1847,7 +1853,7 @@ async function staleGames(): Promise<void> {
             const lines = forgot(server, "its slot was rebuilt");
             out.push(["the server log says once that the lobby forgot game 1 because its slot was rebuilt",
                 lines.length === 1 && lines[0].includes("game 1:") && !lines[0].includes(B.code), lines.join(" | ")]);
-            for (const p of [s1, s2, s3]) p?.player.leave();
+            for (const p of [s1, s2, s3, late]) p?.player.leave();
             for (const l of [A.leader, B.leader]) l.socket.close(LOBBY_LEAVE_CODE);
         } finally {
             await server.stop();
