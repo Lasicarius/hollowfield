@@ -1369,6 +1369,19 @@ $tall: "(orientation: landscape) and (min-height: 380px)";
             }
         }
 
+        // alone, a label may take two lines: some languages' labels are long ("Verursachter
+        // Schaden"); the tiles of the row keep one height
+        &:not(.party) .go-tile span {
+            display: -webkit-box;
+            -webkit-box-orient: vertical;
+            -webkit-line-clamp: 2;
+            line-clamp: 2;
+            white-space: normal;
+            overflow-wrap: anywhere;
+            line-height: 1.15;
+            text-align: center;
+        }
+
         // a party: compact cards, the figures as short lines
         &.party .go-card {
             display: flex;

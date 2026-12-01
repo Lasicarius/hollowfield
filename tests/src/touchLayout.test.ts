@@ -443,6 +443,13 @@ describe("end of a match on a phone: the tiles", () => {
         expect(manager).toMatch(/<div class="go-tiles">\s*\$\{tile\("go_kills", kills\)\}\$\{zombieTile\}/);
     });
 
+    test("a label alone may take two lines, for the languages whose labels are long", () => {
+        const label = ["html.touch-device #player-game-over-cards:not(.party) .go-tile span"];
+        const vp = { width: 874, height: 295 };
+        expect(computed(label, "-webkit-line-clamp", vp)).toBe("2");
+        expect(computed(label, "white-space", vp)).toBe("normal");
+    });
+
     test("every label of the tiles is translated in every language", () => {
         const keys = [...manager.matchAll(/\btile\("([a-z_]+)"/g)].map(m => m[1]);
         expect(keys.length).toBeGreaterThanOrEqual(5);
