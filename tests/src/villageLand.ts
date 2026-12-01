@@ -33,8 +33,10 @@
  * - the loot's power: over `GUARD_MATCHES` more generated matches (the map only, no land
  *   measures), the loot of the whole map at the start of a match (inside every obstacle and on
  *   the floor) per participant of a full lobby, by kind, held within limits of the figures
- *   measured before furniture gave loot by what it is (`LOOT_BASELINE`); and the guns of the
- *   police station and the bunker;
+ *   measured before furniture gave loot by what it is (`LOOT_BASELINE`); the guns of the police
+ *   station and the bunker, all of them and those of tier S, A or B; the general store's lead in
+ *   ammunition in every match; and the edge of a house in the core over the same house outside
+ *   it, in guns from its furniture and in helmets and vests;
  * - cost: objects in the map packet, and the most objects in any one server-side view
  *   (the 2x scope's square, the largest a player starts with);
  * - fixed objects: no two of the layout's own obstacles (the fences along the fields included)
@@ -84,20 +86,24 @@ const LIMITS = {
 
 /**
  * The loot of the whole map at the start of a match, per participant of a full lobby of 30, before
- * furniture gave loot by what it is: the mean of 40 generated matches (seeds 1 to 40) of the code
- * at 9fb5dfc16. Guns of every kind; armour is helmets and vests; ammunition in rounds; grenades of
- * every kind. The police station's and the bunker's guns are per match, all of them S, A or B tier.
+ * furniture gave loot by what it is: the mean of the `GUARD_MATCHES` generated matches this check
+ * measures (seeds 1000 to 1039) on the code at 9fb5dfc16. Guns of every kind; armour is helmets and
+ * vests; ammunition in rounds; grenades of every kind, flares included. The police station's and the
+ * bunker's guns are per match: those of tier S, A or B, and all of them.
  */
 const LOOT_BASELINE = {
     perParticipant: {
-        guns: 2.178, armour: 0.772, packs: 0.658, medikits: 0.217, gauze: 3.132, cola: 0.587,
-        tablets: 0.168, ammoRounds: 289.8, grenades: 0.328, scopes: 0.165
+        guns: 2.196, armour: 0.767, packs: 0.660, medikits: 0.228, gauze: 3.173, cola: 0.642,
+        tablets: 0.172, ammoRounds: 296.45, grenades: 0.318, scopes: 0.157
     },
-    policeGuns: 11.3,
-    bunkerGuns: 3.975
+    policeGuns: 11.53,
+    bunkerGuns: 3.98,
+    policeAllGuns: 11.53,
+    bunkerAllGuns: 3.98
 } as const;
+type PerMatch = "policeGuns" | "bunkerGuns" | "policeAllGuns" | "bunkerAllGuns";
 /** How far each figure may move from the baseline, as shares of it. */
-const LOOT_GUARDRAILS: Record<keyof typeof LOOT_BASELINE.perParticipant | "policeGuns" | "bunkerGuns", readonly [number, number]> = {
+const LOOT_GUARDRAILS: Record<keyof typeof LOOT_BASELINE.perParticipant | PerMatch, readonly [number, number]> = {
     guns: [0.95, 1.15],
     armour: [0.8, 1.2],
     packs: [0.8, 1.2],
@@ -106,11 +112,25 @@ const LOOT_GUARDRAILS: Record<keyof typeof LOOT_BASELINE.perParticipant | "polic
     cola: [0, 1.8],
     tablets: [0, 1.6],
     ammoRounds: [0, 1.6],
-    grenades: [0, 1.2],
+    // At most 1.2 times over many matches; 40 matches measure grenades to about a tenth either way
+    grenades: [0, 1.1],
     scopes: [0, 1.3],
-    policeGuns: [0.9, 1.1],
-    bunkerGuns: [0.9, 1.1]
+    policeGuns: [0.95, 1.05],
+    bunkerGuns: [0.95, 1.05],
+    policeAllGuns: [0.95, 1.05],
+    bunkerAllGuns: [0.95, 1.05]
 };
+/** The general store's ammunition, against the most of any other building, in every match. */
+const STORE_AMMO_LEAD = 1.2;
+/**
+ * Houses in the core and the same house outside it (the same rooms and furniture): the one in the
+ * core gives more guns from its furniture, at least `CORE_HOUSE_GUNS` a match.
+ */
+const SAME_HOUSE: Record<string, string> = { red_house: "village_house_slate", red_house_v2: "village_house_ochre" };
+const CORE_HOUSE_GUNS = 0.75;
+/** The small houses of the core without a wardrobe: the share of matches in which they hold a helmet or a vest. */
+const ARMOUR_HOUSES = ["red_house", "red_house_v2", "blue_house"];
+const CORE_HOUSE_ARMOUR = 0.2;
 /** Matches generated for the loot's power, and the lobby it is shared by. */
 const GUARD_MATCHES = 40;
 const FULL_LOBBY = 30;
@@ -682,7 +702,13 @@ async function main(): Promise<void> {
 
     // The loot's power, over more matches than the land is measured on
     console.log(`\n-- the loot's power, ${GUARD_MATCHES} matches, per participant of ${FULL_LOBBY} (baseline: before furniture gave loot by what it is)`);
-    const power = { guns: 0, armour: 0, packs: 0, medikits: 0, gauze: 0, cola: 0, tablets: 0, ammoRounds: 0, grenades: 0, scopes: 0, policeGuns: 0, bunkerGuns: 0 };
+    const power = {
+        guns: 0, armour: 0, packs: 0, medikits: 0, gauze: 0, cola: 0, tablets: 0, ammoRounds: 0, grenades: 0, scopes: 0,
+        policeGuns: 0, bunkerGuns: 0, policeAllGuns: 0, bunkerAllGuns: 0
+    };
+    const storeLead: Array<{ seed: number, store: number, rival: string, theirs: number }> = [];
+    /** Per house, core or outside: buildings counted, guns from their furniture, and those holding a helmet or a vest. */
+    const houses = new Map<string, { n: number, guns: number, armoured: number }>();
     const count = (id: string, n: number): void => {
         const d = Loots.fromStringSafe(id);
         switch (d?.defType) {
@@ -711,23 +737,66 @@ async function main(): Promise<void> {
         }
         for (const o of game.grid.pool.getCategory(ObjectCategory.Obstacle)) for (const item of o.loot ?? []) count(item.idString, item.count);
         for (const l of game.grid.pool.getCategory(ObjectCategory.Loot)) count(l.definition.idString, l.count);
+        const ammoBy = new Map<string, number>();
         for (const r of VillageRecords.get(game.map) ?? []) {
-            if (r.placement.role !== "police" && r.placement.role !== "church") continue;
-            const key = r.placement.role === "police" ? "policeGuns" : "bunkerGuns";
-            const mine = (layer: number): boolean => r.placement.role === "police" || layer <= Layer.Basement;
-            for (const o of r.obstacles) if (mine(o.layer)) power[key] += (o.loot ?? []).filter((item: AnyObject) => isGun(item.idString) && Loots.fromString(item.idString).tier <= 2).length;
-            for (const { loot } of r.groundLoot) if (mine(loot.layer) && isGun(loot.definition.idString) && loot.definition.tier <= 2) power[key]++;
+            const { role, idString } = r.placement;
+            const isBunker = (layer: number): boolean => role === "church" && layer <= Layer.Basement;
+            const items: Array<{ idString: string, count: number, layer: number, furniture: boolean }> = [
+                ...r.obstacles.flatMap((o: AnyObject) => (o.loot ?? []).map((item: AnyObject) => ({ idString: item.idString, count: item.count, layer: o.layer, furniture: true }))),
+                ...r.groundLoot.map(({ loot }: AnyObject) => ({ idString: loot.definition.idString, count: loot.count, layer: loot.layer, furniture: false }))
+            ];
+            const name = (layer: number): string => (isBunker(layer) ? "bunker" : `${idString}${r.placement.place !== undefined ? ` (${r.placement.place})` : ""}`);
+            for (const item of items) {
+                if (Loots.fromStringSafe(item.idString)?.defType === DefinitionType.Ammo) ammoBy.set(name(item.layer), (ammoBy.get(name(item.layer)) ?? 0) + item.count);
+            }
+            if (role === "police" || role === "church") {
+                const [good, all]: [PerMatch, PerMatch] = role === "police" ? ["policeGuns", "policeAllGuns"] : ["bunkerGuns", "bunkerAllGuns"];
+                for (const item of items) {
+                    if ((role === "church" && !isBunker(item.layer)) || !isGun(item.idString)) continue;
+                    power[all]++;
+                    if (Loots.fromString(item.idString).tier <= 2) power[good]++;
+                }
+            }
+            if (role === "house") {
+                const key = `${r.placement.place === undefined ? "core" : "out"} ${idString}`;
+                const h = houses.get(key) ?? houses.set(key, { n: 0, guns: 0, armoured: 0 }).get(key) as { n: number, guns: number, armoured: number };
+                h.n++;
+                h.guns += items.filter(item => item.furniture && isGun(item.idString)).length;
+                if (items.some(item => Loots.fromStringSafe(item.idString)?.defType === DefinitionType.Armor)) h.armoured++;
+            }
         }
+        const store = [...ammoBy].find(([n]) => n.startsWith("warehouse"));
+        const rival = [...ammoBy].filter(([n]) => n !== store?.[0]).reduce((b, x) => (x[1] > b[1] ? x : b), ["nothing", 0]);
+        storeLead.push({ seed: 1000 + i, store: store?.[1] ?? 0, rival: rival[0], theirs: rival[1] });
     }
     for (const [key, [low, high]] of Object.entries(LOOT_GUARDRAILS) as [keyof typeof power, readonly [number, number]][]) {
-        const perMatch = key === "policeGuns" || key === "bunkerGuns";
+        const perMatch = key in LOOT_BASELINE;
         const value = power[key] / GUARD_MATCHES / (perMatch ? 1 : FULL_LOBBY);
-        const base = perMatch ? LOOT_BASELINE[key] : LOOT_BASELINE.perParticipant[key as keyof typeof LOOT_BASELINE.perParticipant];
+        const base = perMatch ? LOOT_BASELINE[key as PerMatch] : LOOT_BASELINE.perParticipant[key as keyof typeof LOOT_BASELINE.perParticipant];
         const ratio = value / base;
         const digits = value >= 10 ? 1 : 3;
-        const what = perMatch ? `${key === "policeGuns" ? "the police station's" : "the bunker's"} S/A/B guns per match` : `${key} per participant`;
+        const what = perMatch
+            ? `${key.startsWith("police") ? "the police station's" : "the bunker's"} ${key.includes("All") ? "guns of every tier" : "S/A/B guns"} per match`
+            : `${key} per participant`;
         (ratio >= low && ratio <= high ? pass : fail)(`${what}: ${value.toFixed(digits)}, ${ratio.toFixed(2)} times the baseline ${base} (limit ${low} to ${high})`);
     }
+    const closest = storeLead.reduce((b, x) => (x.store / x.theirs < b.store / b.theirs ? x : b));
+    const behind = storeLead.filter(x => x.store < STORE_AMMO_LEAD * x.theirs);
+    (behind.length === 0 ? pass : fail)(`the general store holds at least ${STORE_AMMO_LEAD} times the ammunition of any other building in ${GUARD_MATCHES - behind.length} of ${GUARD_MATCHES} matches (closest: seed ${closest.seed}, ${closest.store} rounds against ${closest.rival} ${closest.theirs})`);
+    for (const [inCore, outside] of Object.entries(SAME_HOUSE)) {
+        const c = houses.get(`core ${inCore}`);
+        const o = houses.get(`out ${outside}`);
+        if (c === undefined || o === undefined) {
+            fail(`${inCore} in the core or ${outside} outside it is missing`);
+            continue;
+        }
+        const mine = c.guns / c.n;
+        const theirs = o.guns / o.n;
+        (mine >= CORE_HOUSE_GUNS && mine > theirs ? pass : fail)(`${inCore} in the core: ${mine.toFixed(2)} guns a match from its furniture (at least ${CORE_HOUSE_GUNS}), the same house outside the core (${outside}) ${theirs.toFixed(2)}`);
+    }
+    const armoured = ARMOUR_HOUSES.map(id => houses.get(`core ${id}`) ?? { n: 0, guns: 0, armoured: 0 });
+    const armourShare = armoured.reduce((a, h) => a + h.armoured, 0) / Math.max(1, armoured.reduce((a, h) => a + h.n, 0));
+    (armourShare >= CORE_HOUSE_ARMOUR ? pass : fail)(`${ARMOUR_HOUSES.join(", ")} in the core hold a helmet or a vest in ${(armourShare * 100).toFixed(0)}% of matches (${armoured.map((h, k) => `${ARMOUR_HOUSES[k]} ${(100 * h.armoured / Math.max(1, h.n)).toFixed(0)}%`).join(", ")}; at least ${CORE_HOUSE_ARMOUR * 100}%)`);
 
     // The short spurs leave a track and end at their place, wherever the place or the track is moved to
     console.log("\n-- the tracks' spurs");
