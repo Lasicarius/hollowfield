@@ -13,7 +13,7 @@
     Prints one line per check and exits non-zero if any check fails.
 */
 
-import { mkdtempSync, writeFileSync } from "node:fs";
+import { mkdtempSync, readFileSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import path, { join } from "node:path";
 
@@ -457,6 +457,20 @@ async function main(): Promise<void> {
     }
     const missing = wanted.filter(f => !sheet.has(f));
     check("every frame of the new types is in the normal sprite sheets", missing.length === 0, missing.length ? `missing: ${missing.join(", ")}` : `${wanted.length} frames`);
+
+    // ================================================================== 7. pictures beside the purchased ones
+    // The cars, the van and the helicopter are drawn with an ink outline about 15 units thick at
+    // this scale and light steel rotor blades: the new pictures that stand next to them match.
+    const svg = (id: string): string => readFileSync(path.resolve(__dirname, `../../client/public/img/game/obstacles/${id}/${id}.svg`), "utf8");
+    const heaviestInk = (text: string): number => Math.max(0, ...[...text.matchAll(/stroke="#1c1a17" stroke-width="([\d.]+)"/g)].map(m => Number(m[1])));
+    for (const id of ["wreck_tractor", "wreck_bus"]) {
+        const weight = heaviestInk(svg(id));
+        check(`${id} has an outline as heavy as the wrecked cars'`, weight >= 14, `heaviest ink outline ${weight}`);
+    }
+    const bladeFill = /^<svg[^>]*><path[^>]*fill="(#[0-9a-f]{6})"/i.exec(svg("wreck_rotor"))?.[1];
+    check("the loose rotor blade is light steel like the helicopter's own", bladeFill === "#8a9093", `blade ${bladeFill}`);
+    const skid = svg("wreck_tail");
+    check("the loose helicopter piece is a steel skid, not a second tail in the body colour", skid.includes('stroke="#8a9093"') && !skid.includes('fill="#3f3e3a" stroke="#1c1a17" stroke-width="10"'));
 
     console.log(`\n${passed} passed, ${failed} failed`);
     process.exit(failed ? 1 : 0);

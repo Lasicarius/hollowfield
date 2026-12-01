@@ -7804,7 +7804,7 @@ export const Obstacles = new ObjectDefinitions<ObstacleDefinition>(([
     // everyone's feet: nothing collides with them and they cannot be destroyed.
     ...([
         ["wreck_rotor", "Helicopter Rotor", RectangleHitbox.fromRect(22, 3.5)],
-        ["wreck_tail", "Helicopter Tail", RectangleHitbox.fromRect(18, 7.5)]
+        ["wreck_tail", "Helicopter Skid", RectangleHitbox.fromRect(18, 7.5)]
     ] as const).map(([idString, name, hitbox]) => ({
         idString,
         name,
