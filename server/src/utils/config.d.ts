@@ -266,6 +266,19 @@ export interface ConfigSchema {
     duration: number;
   };
   /**
+   * Limits the number of plain matchmaking requests (GET /api/getGame without a party code, "count") that one IP address (an IPv6 address by its /64) may make within the given duration ("duration", in milliseconds). Requests past it are answered 429 rate_limited and do not reach matchmaking. Requests whose address is unknown are not limited. Absent means no limit.
+   */
+  maxGameRequests?: {
+    /**
+     * The number of plain matchmaking requests to allow within the given "duration".
+     */
+    count: number;
+    /**
+     * The amount of time (in milliseconds) during which the given number of plain matchmaking requests ("count") should be allowed.
+     */
+    duration: number;
+  };
+  /**
    * Limits the number of party lobbies (custom teams) that one IP address (an IPv6 address by its /64) may have open at the same time. Joining someone else's lobby does not count.
    */
   maxCustomTeams?: number;

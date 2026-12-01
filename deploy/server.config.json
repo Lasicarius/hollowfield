@@ -13,6 +13,7 @@
     "parties": { "teamMode": "squad", "maxSize": 4 },
     "maxCustomTeams": 3,
     "maxLobbyRequests": { "count": 20, "duration": 60000 },
+    "maxGameRequests": { "count": 5, "duration": 10000 },
     "matchLog": "/data/matches.jsonl",
     "roles": {}
 }

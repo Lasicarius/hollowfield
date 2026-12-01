@@ -490,6 +490,26 @@ if (Cluster.isPrimary && require.main === module) {
         ? new RateLimiter(Config.maxLobbyRequests.count, Config.maxLobbyRequests.duration)
         : undefined;
 
+    // Plain Play requests (/api/getGame without a party code) one address may
+    // send in a window, when configured. Each one that reaches matchmaking holds
+    // a place in a game for a moment and keeps that game marked in use, so
+    // without a limit one address could keep every slot looking busy. A request
+    // whose address is unknown (the configured address header was missing) is
+    // not counted: all of those would share one count and throttle every
+    // player together. Refusals are logged as a count, at most once a minute.
+    const gameRequests = Config.maxGameRequests
+        ? new RateLimiter(Config.maxGameRequests.count, Config.maxGameRequests.duration)
+        : undefined;
+    const gameRequestRefusals = { count: 0, loggedAt: 0 };
+    const gameRequestRefused = (): void => {
+        gameRequestRefusals.count++;
+        const now = Date.now();
+        if (now - gameRequestRefusals.loggedAt < 60000) return;
+        serverWarn(`Refused ${gameRequestRefusals.count} matchmaking requests over the per-address limit (since the last report)`);
+        gameRequestRefusals.count = 0;
+        gameRequestRefusals.loggedAt = now;
+    };
+
     /**
      * Wraps an API handler with the origin allow-list, CORS headers and the
      * preflight reply, so no route can forget them. A handler returns either a
@@ -585,6 +605,14 @@ if (Cluster.isPrimary && require.main === module) {
                     if (team === undefined) lookupFailed(ip);
                     gameID = team?.gameID;
                 } else {
+                    const ip = gameRequests ? getIP(req, res) : "";
+                    if (ip !== "") {
+                        if (gameRequests?.isLimited(ip)) {
+                            gameRequestRefused();
+                            return Response.json({ success: false, reason: "rate_limited", ...versions }, { status: 429 });
+                        }
+                        gameRequests?.increment(ip);
+                    }
                     gameID = await gameManager.findGame(gameManager.teamMode.current);
                 }
 
