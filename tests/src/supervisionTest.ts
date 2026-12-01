@@ -312,7 +312,7 @@ async function readConfig(env: Record<string, string>, fileConfig: Record<string
     ].join("\n"));
     const clean: Record<string, string> = {};
     for (const [key, value] of Object.entries(process.env)) {
-        if (value !== undefined && !/^(MAX_|JOIN_WINDOW_MS|GAME_)/.test(key)) clean[key] = value;
+        if (value !== undefined && !/^(MAX_|JOIN_WINDOW_MS|PLAY_REQUEST_WINDOW_MS|GAME_)/.test(key)) clean[key] = value;
     }
     const child = Bun.spawn(["bun", script], { cwd: serverDir, env: { ...clean, SERVER_CONFIG: configPath, ...env }, stdout: "pipe", stderr: "pipe" });
     const out = await new Response(child.stdout).text();
@@ -350,6 +350,22 @@ async function settings(): Promise<void> {
     const lone = await readConfig({ MAX_JOINS_PER_ADDRESS: "50" });
     check("MAX_JOINS_PER_ADDRESS alone, with no join limit in the file, is ignored with a warning",
         lone.config.maxJoinAttempts === undefined && lone.problems.length === 1, JSON.stringify(lone));
+
+    // The plain Play limit per address follows the same pattern as the join limit
+    const playFile = { maxGameRequests: { count: 5, duration: 10000 } };
+    const play = await readConfig({ MAX_PLAY_REQUESTS_PER_ADDRESS: "1000", PLAY_REQUEST_WINDOW_MS: "5000" }, playFile);
+    check("MAX_PLAY_REQUESTS_PER_ADDRESS and PLAY_REQUEST_WINDOW_MS apply, and both are listed for the start-up log",
+        JSON.stringify(play.config.maxGameRequests) === JSON.stringify({ count: 1000, duration: 5000 })
+        && play.overrides.length === 2 && play.problems.length === 0, JSON.stringify(play));
+    const playCount = await readConfig({ MAX_PLAY_REQUESTS_PER_ADDRESS: "20" }, playFile);
+    check("MAX_PLAY_REQUESTS_PER_ADDRESS alone keeps the file's window",
+        JSON.stringify(playCount.config.maxGameRequests) === JSON.stringify({ count: 20, duration: 10000 }), JSON.stringify(playCount.config.maxGameRequests));
+    const playLone = await readConfig({ PLAY_REQUEST_WINDOW_MS: "5000" });
+    check("PLAY_REQUEST_WINDOW_MS alone, with no plain Play limit in the file, is ignored with a warning",
+        playLone.config.maxGameRequests === undefined && playLone.problems.length === 1, JSON.stringify(playLone));
+    const playZero = await readConfig({ MAX_PLAY_REQUESTS_PER_ADDRESS: "0" }, playFile);
+    check("MAX_PLAY_REQUESTS_PER_ADDRESS=0 is ignored with a warning, and the file's limit stands",
+        JSON.stringify(playZero.config.maxGameRequests) === JSON.stringify(playFile.maxGameRequests) && playZero.problems.length === 1, JSON.stringify(playZero));
 
     const invalid: [string, string][] = [
         ["MAX_GAMES", "0"],

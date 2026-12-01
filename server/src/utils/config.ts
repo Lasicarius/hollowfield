@@ -68,6 +68,9 @@ function envInteger(name: string, min: number, max: number): number | undefined 
  *   MAX_JOINS_PER_ADDRESS    "maxJoinAttempts.count": joins one address may try
  *                            on one game within JOIN_WINDOW_MS.
  *   JOIN_WINDOW_MS           "maxJoinAttempts.duration", in milliseconds.
+ *   MAX_PLAY_REQUESTS_PER_ADDRESS  "maxGameRequests.count": plain Play requests
+ *                            one address may send within PLAY_REQUEST_WINDOW_MS.
+ *   PLAY_REQUEST_WINDOW_MS   "maxGameRequests.duration", in milliseconds.
  */
 const CapacityOverrides = (() => {
     const maxGames = envInteger("MAX_GAMES", 1, 99);
@@ -75,6 +78,8 @@ const CapacityOverrides = (() => {
     const maxSockets = envInteger("MAX_SOCKETS_PER_ADDRESS", 1, 100000);
     const joinCount = envInteger("MAX_JOINS_PER_ADDRESS", 1, 1000000);
     const joinWindow = envInteger("JOIN_WINDOW_MS", 1000, 86400000);
+    const playCount = envInteger("MAX_PLAY_REQUESTS_PER_ADDRESS", 1, 1000000);
+    const playWindow = envInteger("PLAY_REQUEST_WINDOW_MS", 1000, 86400000);
 
     const overrides: Partial<ConfigSchema> = {};
     if (maxGames !== undefined) overrides.maxGames = maxGames;
@@ -88,6 +93,17 @@ const CapacityOverrides = (() => {
         } else {
             ConfigProblems.push(
                 "MAX_JOINS_PER_ADDRESS and JOIN_WINDOW_MS: the config file has no maxJoinAttempts, so both must be set together"
+            );
+        }
+    }
+    if (playCount !== undefined || playWindow !== undefined) {
+        const count = playCount ?? file.maxGameRequests?.count;
+        const duration = playWindow ?? file.maxGameRequests?.duration;
+        if (count !== undefined && duration !== undefined) {
+            overrides.maxGameRequests = { count, duration };
+        } else {
+            ConfigProblems.push(
+                "MAX_PLAY_REQUESTS_PER_ADDRESS and PLAY_REQUEST_WINDOW_MS: the config file has no maxGameRequests, so both must be set together"
             );
         }
     }
