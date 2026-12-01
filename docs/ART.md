@@ -161,14 +161,39 @@ The `village` map (`server/src/data/villageMap.ts`) uses upstream buildings and 
 - Decals: `vaccine_syringe_residue.svg`.
 - Obstacles: the `barn_door`, `gun_mount_dual_rsh12`, `hay_bale`, `large_medical_bed`, `pickup_truck`, `small_medical_bed`, `toolbox` and five `wreck_*` folders.
 
-For the places around the village core it then added, under comments of their own:
+For the places around the village core it then added the `village_house` folder under the older buildings comment, the `wreck_tractor`, `wreck_bus`, `wreck_rotor`, `wreck_tail`, `water_tower` and `grave_cross` folders under the older props and wrecks comment, and, under comments of their own:
 
-- Buildings: the `village_house`, `cabin`, `outhouse` and `hunting_stand` folders, and from the `tent` folder the small and big tent's ceiling, floor and residue and the three ceiling particles.
-- Obstacles: the `wreck_tractor`, `wreck_bus`, `wreck_rotor`, `wreck_tail`, `water_tower` and `grave_cross` folders, and the props of the cabin, the camps, the woods and the graveyard and an army truck: `cabin_secret_wall`, `outhouse_door`, `outhouse_toilet_paper_wall`, `fireplace`, `tent_wall`, `tent_wall_big`, `fire_pit`, `small_logs_pile`, `large_logs_pile`, `log`, `stump`, `hatchet_stump`, `clearing_boulder`, `dead_pine_tree`, `dormant_oak_tree`, `gravestone`, `urn`, `large_coffin`, `small_coffin`, `humvee` and `cobweb`. The residues of the five older wrecks are in their existing folders.
+- Buildings: the `cabin`, `outhouse` and `hunting_stand` folders, and from the `tent` folder the small and big tent's ceiling, floor and residue and the three ceiling particles.
+- Obstacles: the props of the cabin, the camps, the woods and the graveyard and an army truck: `cabin_secret_wall`, `outhouse_door`, `outhouse_toilet_paper_wall`, `fireplace`, `tent_wall`, `tent_wall_big`, `fire_pit`, `small_logs_pile`, `large_logs_pile`, `log`, `stump`, `hatchet_stump`, `clearing_boulder`, `dead_pine_tree`, `dormant_oak_tree`, `gravestone`, `urn`, `large_coffin`, `small_coffin`, `humvee` and `cobweb`. The residues of the five older wrecks are in their existing folders.
 
 The `normal` sheet now has 1,153 frames counting `shared.txt` (1,041 before the village, 1,082 before the places around it).
 
-**What the sheet costs.** Packed from the repository's art, the `normal` sheet fills 9 pages in each set, 2048 pixels square at 0.5x and 4096 at 1x, and the ninth is nearly full (about 2005 by 2004 pixels at 0.5x, 4010 by 4008 at 1x). A few more sprites therefore open a tenth page in each set: as an uncompressed texture that is 2048 × 2048 × 4 bytes, about 16.8 MB of graphics memory, in the low-resolution set phones use by default (see "Sprites" in `docs/ARCHITECTURE.md`), and about 67 MB in the high-resolution set. `small_coffin`, `large_coffin` and `cobweb` are packed but the village places none of them, so they are the first frames to take out of `manifests/normal.txt` when room is needed. No test checks the number of pages; pack the sheet again (for example as in "Previewing sprites as PNG", or with a `SPRITESHEET_MODES=normal` build) to see it.
+**What the sheet costs.** Packed from the repository's art, the `normal` sheet fills 9 pages in each set, 2048 pixels square at 0.5x and 4096 at 1x, and the ninth is nearly full (about 2005 by 2004 pixels at 0.5x, 4010 by 4008 at 1x). The packer sizes the last page to what it holds, so a few more sprites may still fit on the ninth (it grows a little), and more open a tenth page only as large as its contents: with 30 extra obstacle sprites it was under 900 pixels square at 0.5x (packed on 1 December 2026), about 3 MB of graphics memory uncompressed (width × height × 4 bytes). Only a full tenth page would cost what a full page does, 2048 × 2048 × 4 bytes, about 16.8 MB in the low-resolution set phones use by default (see "Sprites" in `docs/ARCHITECTURE.md`) and about 67 MB at 4096 in the high-resolution set. `small_coffin`, `large_coffin` and `cobweb` are packed but the village places none of them, so they are the first frames to take out of `manifests/normal.txt` when room is needed.
+
+No test checks the number of pages. To see it, pack the sheet the way the build does (`buildSpritesheets` in `client/vite/plugins/image-spritesheet-plugin.ts`: both resolutions, speed `slow`) and read each page's size; from `client/`, about 15 seconds:
+
+```ts
+// pages.ts, run with: bun pages.ts
+import { readFileSync } from "node:fs";
+import spritesheetc from "spritesheetc";
+import { resolveArt } from "./vite/plugins/art-overlay";
+
+// env: {} packs the repository's art; pass process.env to include an art overlay
+const inputs = resolveArt({ sheets: ["normal"], env: {} }).sheets.get("normal")!;
+const files = spritesheetc.buildSpritesheets({
+    inputs: [...inputs],
+    outputDir: "../.scratch/pages",
+    atlasName: "normal",
+    resolutions: [0.5, 1],
+    speed: "slow"
+});
+for (const file of files) {
+    const { w, h } = JSON.parse(readFileSync(`${file}.json`, "utf8")).meta.size;
+    console.log(file, w, "x", h);
+}
+```
+
+Delete `pages.ts` afterwards; it is not part of the repository.
 
 New frames in this repository:
 
@@ -179,7 +204,7 @@ New frames in this repository:
 
 Tents and sheds are tinted, not drawn again: the tent canvas colours (`TentTints` in `common/src/definitions/buildings.ts`) multiply the grey tent roof (`#817c73`), so each value is chosen to make the roof come out in a palette colour (faded rust, olive canvas, grey-brown, khaki, light wood), and the roofs of `shed_1` to `shed_3` are moss, rust and concrete grey.
 
-Outside the spritesheets, the menu on phones and tablets draws `client/public/img/backgrounds/menu-wide.jpg`, 1600 x 900: a village seen from above, made by `client/vite/plugins/generate-page-images.ts` from the repository's own sprites (the church, barn, hay shed and carport roofs, a pickup truck, hay bales, trees, survivors and zombies) with the middle left as ground, and stored as a JPEG of quality 70 because it sits under a dark veil. It is committed, and only a touch screen fetches it (see "The menu on a touch device" in `docs/ARCHITECTURE.md`). The HUD gained `client/public/img/misc/zombie_icon.svg`: a white silhouette drawn for this project, the icon of the zombie-kill counter (`#zombie-kill-counter` in `client/index.html`), next to the skull of the kill counter and without alt text like its neighbours. The asset map lists only frames under `img/game/`, so it has no row for it.
+Outside the spritesheets, the menu on phones and tablets draws `client/public/img/backgrounds/menu-wide.jpg`, 1600 x 900: a village seen from above, made by `client/vite/plugins/generate-page-images.ts` from the repository's own sprites (the church, barn, hay shed and carport roofs, a pickup truck, hay bales, trees, survivors and zombies) with the middle left as ground, and stored as a JPEG of quality 70 because it sits under a dark veil. It is committed; after a change to one of those sprites, write it again with `cd client && bun vite/plugins/generate-page-images.ts` (which also rewrites `share.png`, `favicon.ico` and `menu.jpg`; see "Branding" in `docs/ARCHITECTURE.md`) and commit what changed. Only a touch screen fetches it (see "The menu on a touch device" in `docs/ARCHITECTURE.md`). The HUD gained `client/public/img/misc/zombie_icon.svg`: a white silhouette drawn for this project, the icon of the zombie-kill counter (`#zombie-kill-counter` in `client/index.html`), next to the skull of the kill counter and without alt text like its neighbours. The asset map lists only frames under `img/game/`, so it has no row for it.
 
 The `zombie` skin uses its own `zombie_base` and `zombie_fist` frames. The `zombie_claws` melee weapon has no image of its own (`image: undefined`): it is drawn as the two fists, and the kill feed shows the `fists` frame (`killfeedFrame`).
 
