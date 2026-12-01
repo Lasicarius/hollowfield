@@ -1731,6 +1731,11 @@ async function staleGames(): Promise<void> {
             out.push(["S3: lobby A, whose game emptied, presses Start again and its code gives that game",
                 startedA2 === "started" && a1.count(CustomTeamMessages.Started) === 2 && ga2.success === true && ga2.gameID === ga.gameID,
                 `${startedA2} ${JSON.stringify(ga2)}`]);
+            // A's members did connect, then left: the reason in the log must not say nobody came
+            const emptied = forgot(server, "");
+            out.push(["lobby A's second Start logs once that it forgot game 1 because the game sat empty and unstarted, not that nobody connected",
+                emptied.length === 1 && emptied[0].includes(`game ${ga.gameID}: it sat empty and unstarted for 15 s`)
+                && !emptied.some(line => line.includes("nobody connected")), emptied.join(" | ")]);
 
             await sleep(Math.max(0, bAt + 10000 - Date.now()));
             const gbLater = await getGame(server, B.code);
@@ -1797,8 +1802,8 @@ async function staleGames(): Promise<void> {
             out.push(["S5: 16.5 s after the hand-out with nobody in the game, its code gives no game",
                 after.success === false && after.reason === "no_game_available" && again.success === false, JSON.stringify(after)]);
             const lines = forgot(server, "");
-            out.push(["the server log says once that the lobby forgot game 1 because nobody connected in time",
-                lines.length === 1 && lines[0].includes("game 1: nobody connected in time") && !lines[0].includes(last.code), lines.join(" | ")]);
+            out.push(["the server log says once that the lobby forgot game 1 because it sat empty and unstarted",
+                lines.length === 1 && lines[0].includes("game 1: it sat empty and unstarted for 15 s") && !lines[0].includes(last.code), lines.join(" | ")]);
             const restarted = await startParty(last.leader);
             const gAgain = await getGame(server, last.code);
             out.push(["S5: that lobby's next Start gets a game again", restarted === "started" && gAgain.success === true,

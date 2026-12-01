@@ -267,8 +267,9 @@ export class CustomTeam {
      * even if idle (an unstarted game an earlier party left), so the members can
      * connect; the hand-out holds nothing, so the slot may still be rebuilt for
      * someone else meanwhile (`GameManager.newGame`), which ends it here too.
-     * Forgetting the game writes one line to the server log with the game's slot
-     * and the reason.
+     * Forgetting the game here (a lookup by the lobby's code, or its next Start)
+     * writes one line to the server log with the game's slot and the reason;
+     * closing the lobby or a new Start that replaces the game writes nothing.
      */
     get gameID(): number | undefined {
         const game = this._game;
@@ -286,7 +287,7 @@ export class CustomTeam {
         } else if (!container.allowJoin) {
             reason = "it no longer takes joins";
         } else if (container.idle && !container.handedOutWithin(at)) {
-            reason = "nobody connected in time";
+            reason = "it sat empty and unstarted for 15 s";
         }
         if (reason !== undefined) {
             // The lobby's code and the players' names stay out of the log
