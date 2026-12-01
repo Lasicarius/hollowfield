@@ -561,7 +561,10 @@ async function main(): Promise<void> {
             typeof slowLine?.rttMs === "number" && slowLine.rttMs >= 145 && slowLine.rttMs < 260,
             JSON.stringify(slowLine));
         console.log(`        (quick ${String(quickLine?.rttMs)} ms, slow ${String(slowLine?.rttMs)} ms)`);
-        check("the result line in the server log shows it", /"slow" left.*rtt 1\d\d ms\]/.test(us.output()),
+        // The match log is a file the server writes itself; the lines it prints reach this test
+        // through a pipe, a moment later on a busy machine
+        const shown = await until(() => /"slow" left.*rtt 1\d\d ms\]/.test(us.output()), 4000);
+        check("the result line in the server log shows it", shown,
             us.output().split("\n").filter(line => line.includes("Result")).join(" | "));
         const crosserLine = logged.find(line => line.name === "crosser");
         check("a short stay still has the field: null before the first answer, else a number",
