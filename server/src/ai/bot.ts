@@ -717,10 +717,17 @@ export class BotAgent extends Agent {
         const unarmed = enemy.isZombie || !enemy.activeItem.isGun;
         if (unarmed && d < B.fistRange) {
             this._punching = enemy;
-            move.angle = toward;
             move.rotation = toward;
             move.attack = d < 5;
-            return undefined;
+            if (d < 5) {
+                move.angle = toward;
+                return undefined;
+            }
+            // Close in along a path, so a crate or a corner between them is walked round
+            this.setGoal(enemy.position.x, enemy.position.y, enemy.layer, 3);
+            const step = this.step(now);
+            move.angle = step.angle;
+            return step;
         }
         return this._backAway(enemy, now);
     }
