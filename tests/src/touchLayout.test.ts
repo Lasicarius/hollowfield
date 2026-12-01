@@ -166,47 +166,7 @@ describe("no text selection during play on a touch device", () => {
     });
 });
 
-// End screen, party lobby and menu footer on phones
-
-const landscapePhones: [string, Viewport][] = [
-    ["iPhone SE / 8", { width: 667, height: 375 }],
-    ["iPhone X / 11 Pro", { width: 812, height: 375, safe: { left: 44, right: 44, bottom: 21 } }],
-    ["iPhone 12 to 14", { width: 844, height: 390, safe: { left: 47, right: 47, bottom: 21 } }],
-    ["iPhone Plus / Max", { width: 926, height: 428, safe: { left: 47, right: 47, bottom: 21 } }],
-    ["Android 360 dp", { width: 640, height: 360 }],
-    ["Android 412 dp", { width: 915, height: 412 }],
-    ["Android, browser bar shown", { width: 740, height: 340 }],
-    ["Android 360 dp, browser bar shown", { width: 740, height: 304 }]
-];
-
-const phones = landscapePhones;
-
-describe("end screen cards on a landscape phone", () => {
-    const cards = ["#player-game-over-cards", "html.touch-controls #player-game-over-cards"];
-    const CARD = 224; // card width at full size: a 200px block plus 12px padding on both sides
-    const CARD_HEIGHT = 159; // card height at full size on screens up to 1280px wide
-    test.each(phones)("%s: four cards drawn whole and centred; the row takes only the room it is drawn in", (_name, vp) => {
-        const hudWidth = vp.width - inset(vp, "left") - inset(vp, "right");
-        const zoom = Number(computed(cards, "zoom", vp) ?? 1);
-        const transform = computed(cards, "transform", vp);
-        expect(zoom).toBeCloseTo(0.6);
-        expect(transform).toBe("none");
-        const gap = px(computed(cards, "gap", vp));
-        const row = (4 * CARD + 3 * gap) * zoom;
-        const wraps = computed(cards, "flex-wrap", vp) === "wrap";
-        expect(row <= hudWidth || wraps).toBe(true);
-        expect(computed(cards, "bottom", vp)).toBe("auto");
-    });
-
-    test("iPhone SE / 8 with Play with friends: the whole end screen fits the 351px HUD box", () => {
-        const vp = landscapePhones[0][1];
-        const hudHeight = vp.height - inset(vp, "top") - inset(vp, "bottom");
-        const zoom = Number(computed(cards, "zoom", vp) ?? 1);
-        const top = 127; // space taken above the cards by the banner, the title and the rank
-        const buttons = 98; // the buttons wrap into two 45px rows with an 8px gap below 643px wide
-        expect(top + CARD_HEIGHT * zoom + 10 + buttons).toBeLessThanOrEqual(hudHeight);
-    });
-});
+// The party lobby held upright
 
 describe("party lobby held upright", () => {
     test("the cards row is as wide as the dialog, so a lone card's half share is half the dialog", () => {
@@ -218,15 +178,162 @@ describe("party lobby held upright", () => {
     });
 });
 
-describe("menu footer on a phone", () => {
-    for (const vp of [{ width: 390, height: 844 }, { width: 360, height: 640 }, { width: 844, height: 390 }, { width: 667, height: 375 }]) {
-        test(`${vp.width}x${vp.height}: build line and links in the page's flow; links 44px tall`, () => {
-            for (const id of ["#splash-version", "#splash-partners"]) {
-                expect(computed([id, `html.touch-device ${id}`], "position", vp)).toBe("static");
-            }
-            expect(px(computed(["#splash-version a", "#splash-partners a"], "min-height", vp))).toBeGreaterThanOrEqual(44);
-        });
-    }
+// ---- The menu, the lobby and the end screen on phones and tablets (menu-touch.scss) ----
+
+/** Phone sizes the menu is designed for, with their safe-area insets */
+const menuPhones: [string, Viewport][] = [
+    ["iPhone Safari sideways, bars shown", { width: 874, height: 295 }],
+    ["shortest phone browser", { width: 640, height: 270 }],
+    ["iPhone 12 to 16 sideways", { width: 844, height: 390, safe: { left: 47, right: 47, bottom: 21 } }],
+    ["iPhone 17 in the app", { width: 874, height: 402, safe: { left: 59, right: 59, bottom: 21 } }],
+    ["iPhone Pro Max sideways", { width: 932, height: 430, safe: { left: 59, right: 59, bottom: 21 } }],
+    ["iPhone SE sideways", { width: 667, height: 375 }],
+    ["iPhone upright", { width: 390, height: 844, safe: { top: 47, bottom: 34 } }],
+    ["small Android upright", { width: 360, height: 640 }],
+    ["iPad sideways", { width: 1180, height: 820, safe: { top: 24, bottom: 20 } }]
+];
+
+const menu = (id: string): string[] => [`#splash-options ${id}`, `html.touch-device #splash-modals #splash-options ${id}`];
+const height = (selectors: readonly string[], vp: Viewport): number =>
+    Math.max(px(computed(selectors, "height", vp)), px(computed(selectors, "min-height", vp)));
+
+describe("menu on a phone: thumb-sized, nothing scrolls", () => {
+    test.each(menuPhones)("%s: Play, Play with friends, the name field and the region line", (_name, vp) => {
+        const short = vp.width > vp.height && vp.height <= 340;
+        const medium = vp.width > vp.height && vp.height < 380 && !short;
+        expect(height(menu("#btn-play-solo"), vp)).toBe(short ? 52 : medium ? 56 : 64);
+        expect(height(menu("#btn-play-friends"), vp)).toBe(short ? 44 : 48);
+        expect(height(menu("#username-input"), vp)).toBeGreaterThanOrEqual(44);
+        expect(px(computed(menu("#region-line-btn"), "min-height", vp))).toBeGreaterThanOrEqual(44);
+        // Safari zooms into a field whose text is smaller than 16px when it gets focus
+        expect(px(computed(menu("#username-input"), "font-size", vp))).toBeGreaterThanOrEqual(16);
+        // the menu never scrolls: it is the screen, clipped
+        expect(computed(["#splash-ui", "html.touch-device #splash-ui"], "position", vp)).toBe("fixed");
+        expect(computed(["#splash-ui", "html.touch-device #splash-ui"], "overflow", vp)).toBe("clip");
+    });
+
+    test.each(menuPhones)("%s: the round buttons of the top row and Loadout are 44 px", (_name, vp) => {
+        for (const sel of [["html.touch-device .menu-icon"], ["html.touch-device #language-dropdown #btn-language"]]) {
+            expect(px(computed(sel, "width", vp))).toBe(44);
+            expect(px(computed(sel, "height", vp))).toBe(44);
+        }
+        expect(px(computed(["html.touch-device #splash-modals #btn-customize"], "min-height", vp))).toBe(44);
+        expect(computed(["html.touch-device #menu-bar"], "top", vp)).toBe("var(--inset-top)");
+        // and the insets keep the row clear of the notch and the screen's edge
+        expect(inset(vp, "top")).toBeGreaterThanOrEqual(12);
+        expect(inset(vp, "right")).toBe(Math.max(vp.safe?.right ?? 0, 12));
+        expect(computed(["html.touch-device #menu-bar"], "right", vp)).toBe("var(--inset-right)");
+    });
+
+    test.each(menuPhones)("%s: the tip line shows only with room for it", (_name, vp) => {
+        const shown = computed(["#menu-tip", "html.touch-device #menu-tip"], "display", vp);
+        expect(shown).toBe(vp.width > vp.height && vp.height <= 340 ? "none" : "block");
+    });
+
+    test("upright: one column, the rotate box gone from the menu (the prompt in a match stays)", () => {
+        const vp = { width: 390, height: 844 };
+        expect(computed(["html.touch-device #splash-modals"], "flex-direction", vp)).toBe("column");
+        const rotate = decls.find(d => d.selectors.includes("html.touch-device #splash-rotate-message") && d.prop === "display");
+        expect(rotate?.value).toBe("none");
+        expect(rotate?.important).toBe(true);
+    });
+
+    test("the column keeps a long region name from widening it", () => {
+        expect(computed(["#splash-options #region-line"], "width", { width: 874, height: 295 })).toBe("0");
+        expect(computed(["#splash-options #region-line"], "min-width", { width: 874, height: 295 })).toBe("100%");
+        expect(computed(["html.touch-device #splash-modals #splash-center"], "width", { width: 874, height: 295 })).toBe("min(360px, 50%)");
+    });
+});
+
+describe("menu on a phone: the moving picture is cheap", () => {
+    const touchDecls = decls.filter(d => d.selectors.some(s => s.startsWith("html.touch-device")));
+
+    test("no blur filter in any rule for touch devices, and the desktop blurs are turned off there", () => {
+        expect(touchDecls.filter(d => /blur\(/.test(d.value))).toEqual([]);
+        const off = decls.filter(d => d.prop === "backdrop-filter" && d.value === "none" && d.selectors.some(s => s.startsWith("html.touch-device .blur")));
+        expect(off.length).toBeGreaterThan(0);
+        expect(computed(["#splash-options.loading #splash-options-wrapper", "html.touch-device #splash-modals #splash-options.loading #splash-options-wrapper"], "filter", { width: 844, height: 390 })).toBe("none");
+    });
+
+    test("one transform animation of 40 s or more, paused while the page is away, none for reduced motion", () => {
+        const animation = computed(["html.touch-device #menu-backdrop"], "animation", { width: 844, height: 390 }) ?? "";
+        const seconds = Number(/(\d+(?:\.\d+)?)s/.exec(animation)?.[1]);
+        expect(animation.startsWith("menu-drift")).toBe(true);
+        expect(seconds).toBeGreaterThanOrEqual(40);
+        const keyframes = /@keyframes menu-drift\s*{([\s\S]*?)\n}/.exec(css)?.[1] ?? "";
+        expect(keyframes).toContain("transform");
+        expect(keyframes).not.toMatch(/\b(left|top|width|height|background|filter)\s*:/);
+        expect(decls.some(d => d.selectors.includes("html.touch-device.menu-still #menu-backdrop") && d.prop === "animation-play-state" && d.value === "paused")).toBe(true);
+        expect(decls.some(d => d.selectors.includes("html.touch-device #menu-backdrop") && d.prop === "animation" && d.value === "none"
+            && d.media.some(m => /prefers-reduced-motion:\s*reduce/.test(m)))).toBe(true);
+    });
+
+    test("the lobby dims the menu with a layer, not a filter, on touch devices", () => {
+        const ui = readFileSync(path.join(clientDir, "src/scripts/ui.ts"), "utf8");
+        expect(ui).toMatch(/toggleClass\("lobby-open", on\)/);
+        expect(decls.some(d => d.selectors.includes("html.touch-device #splash-ui.lobby-open") && d.prop === "filter" && d.value === "none")).toBe(true);
+    });
+});
+
+describe("menu markup: what the scripts look up is still there", () => {
+    const html = readFileSync(path.join(clientDir, "index.html"), "utf8");
+    test.each([
+        "splash-ui", "splash-logo", "splash-modals", "splash-news", "news-posts", "splash-center", "splash-server-message",
+        "splash-server-message-text", "splash-rotate-message", "splash-options", "loader-container", "loader-text",
+        "splash-options-wrapper", "username-input", "btn-play-solo", "btn-play-friends", "region-line", "region-line-btn",
+        "region-line-text", "btn-play-duo", "btn-play-squad", "btn-join-team", "btn-create-team", "btn-rules", "rules-close-btn",
+        "splash-socials", "splash-customize", "skin-container", "skin-base", "skin-left-fist", "skin-right-fist",
+        "btn-customize", "btn-settings", "language-dropdown", "btn-language", "languages-selector", "splash-version",
+        "splash-version-text", "splash-partners", "credits-link", "privacy-policy-link", "terms-link", "source-link", "btn-quit",
+        "create-team-menu", "close-create-team", "create-team-players", "create-team-status", "create-team-url-field",
+        "btn-copy-team-url", "btn-share-team-url", "btn-start-game", "create-team-waiting",
+        "game-over-overlay", "game-over-text", "game-over-rank", "player-game-over-cards", "btn-play-again",
+        "btn-play-friends-end", "btn-spectate", "btn-menu", "game-over-notice", "chicken-dinner",
+        "menu-backdrop", "menu-bar", "btn-menu-news", "btn-menu-rules", "btn-menu-settings", "btn-menu-about",
+        "menu-bar-community", "menu-tip", "btn-news-close"
+    ])("#%s", id => {
+        expect(html.match(new RegExp(`id="${id}"`, "g"))?.length).toBe(1);
+    });
+
+    test("the lobby is still shown and hidden through its own inline display (the app watches it)", () => {
+        expect(html).toMatch(/class="modal dialog persistent-scrollbar" id="create-team-menu" style="display: none"/);
+    });
+});
+
+describe("menu on a desktop: only the two repairs", () => {
+    const desk = { width: 1366, height: 768 };
+    test("the new elements do not show and the top row's language selector keeps its corner", () => {
+        for (const id of ["#menu-backdrop", "#menu-tip", "#menu-bar-community"]) expect(computed([id], "display", desk)).toBe("none");
+        expect(computed([".menu-icon"], "display", desk)).toBe("none");
+        expect(computed(["#menu-bar"], "display", desk)).toBe("contents");
+    });
+
+    test("500 to 760 px wide: the build line sits above the links; the tips give way to the name", () => {
+        for (const width of [520, 600, 660, 700, 760]) {
+            expect(computed(["#splash-version"], "bottom", { width, height: 800 })).toBe("calc(0.5rem + 26px)");
+        }
+        expect(computed([".marquee-container"], "display", { width: 600, height: 800 })).toBe("none");
+        expect(computed([".marquee-container"], "display", { width: 1366, height: 768 })).toBeUndefined();
+    });
+});
+
+describe("end of a match on a phone", () => {
+    test.each(menuPhones)("%s: drawn at the screen's own scale; the buttons one row of 44 px (two by two upright)", (_name, vp) => {
+        const overlay = ["#game-over-overlay", "html.touch-device #game-over-overlay"];
+        expect(computed(overlay, "transform", vp)).toBe("scale(calc(1 / var(--hud-scale, 1)))");
+        expect(computed(overlay, "width", vp)).toBe("calc(100% * var(--hud-scale, 1))");
+        const button = ["#game-over-buttons-holder .btn", "html.touch-device #game-over-overlay #game-over-buttons-holder .btn"];
+        expect(px(computed(button, "height", vp))).toBe(44);
+        const holder = ["#game-over-buttons-holder", "html.touch-device #game-over-overlay #game-over-buttons-holder"];
+        expect(computed(holder, "flex-wrap", vp)).toBe(vp.height > vp.width ? "wrap" : "nowrap");
+        expect(computed(["#player-game-over-cards", "html.touch-device #player-game-over-cards"], "zoom", vp)).toBe("1");
+    });
+
+    test("the tiles are built only on touch devices; the desktop keeps its cards", () => {
+        const manager = readFileSync(path.join(clientDir, "src/scripts/managers/uiManager.ts"), "utf8");
+        expect(manager).toMatch(/const tiles = document\.documentElement\.classList\.contains\("touch-device"\);/);
+        expect(manager).toMatch(/<div class="game-over-screen">/);
+    });
 });
 
 // ---- The phone HUD table ----
