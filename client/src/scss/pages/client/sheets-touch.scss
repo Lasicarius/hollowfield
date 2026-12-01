@@ -252,7 +252,8 @@ html.touch-device #settings-menu {
 
     // the picture quality leads the graphics section; options moved in from other tabs
     // follow the section's own rows
-    #settings-tabs .modal-item:has(#render-quality-select) {
+    #settings-tabs .modal-item:has(#render-quality-select),
+    #settings-tabs .modal-item:has(#sheet-language-select) {
         order: -1;
     }
 
@@ -582,8 +583,17 @@ html.touch-device #settings-menu {
             }
         }
 
+        // a narrow screen: a slider takes the row's whole width under its title
+        #settings-tabs .modal-item > label:has(input[type="range"]) {
+            grid-template-columns: minmax(0, 1fr) auto;
+            grid-template-areas:
+                "title   value"
+                "hint    hint"
+                "control control";
+        }
+
         #settings-tabs input[type="range"] {
-            width: clamp(120px, 36vw, 220px);
+            width: 100%;
         }
     }
 }
@@ -873,10 +883,29 @@ html.touch-device #customize-menu {
         grid-auto-rows: auto;
         gap: 8px;
         justify-content: center;
-        align-content: center;
+        align-content: start;
         border-radius: 14px;
         background: palette.$grass_bg;
         overflow-y: auto;
+        overscroll-behavior: contain;
+    }
+
+    // a phone on its side in a browser: the eight slots fit without scrolling
+    @media (orientation: landscape) and (max-height: 340px) {
+        #emote-wheel-container {
+            grid-template-columns: repeat(3, 62px);
+            gap: 6px;
+        }
+
+        #emote-wheel-container .emote-display {
+            width: 62px;
+            height: 62px;
+            background-size: 42px 42px;
+        }
+
+        #loadout-sheet-slots-hint {
+            display: none;
+        }
     }
 
     #emote-customize-wheel,
@@ -894,6 +923,8 @@ html.touch-device #customize-menu {
     }
 
     .emote-display {
+        // the desktop's small-screen wheel offsets each slot; here they sit in the grid
+        inset: auto;
         background-size: 48px 48px;
 
         // the slot's sign (win, death) and its clear control
