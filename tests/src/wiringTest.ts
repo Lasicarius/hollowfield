@@ -826,8 +826,9 @@ async function limits(): Promise<void> {
     // Enough for a school, a cafe or a LAN behind one IPv4 address to fill a good part of a match
     check("deploy/server.config.json allows 32 sockets and 60 joins a minute per address",
         sockets === 32 && joins === 60 && deployConfig.maxJoinAttempts.duration === 60000, JSON.stringify(deployConfig));
-    // Five plain Play requests in 10 s: one address cannot fill a game's free
-    // places within a hand-out's hold, and the page's own retries outlast it
+    // Five plain Play requests in a fixed 10 s window: at most ten within a
+    // hand-out's hold (five each side of the window's end), fewer than a
+    // shipped game's free places, and the page's own retries outlast a window
     check("deploy/server.config.json allows 5 plain Play requests in 10 s per address",
         deployConfig.maxGameRequests?.count === 5 && deployConfig.maxGameRequests.duration === 10000, JSON.stringify(deployConfig.maxGameRequests));
 

@@ -16,8 +16,9 @@
     later party and the same party get into it, also one handed it just before
     it turns idle, while the hand-out still holds nothing against plain Play),
     a game worker that dies or hangs while its game is built, and the
-    per-address limit on plain Play requests (who is counted, and a flood from
-    one address that no longer keeps parties out).
+    per-address limit on plain Play requests (who is counted, a flood from one
+    address that no longer keeps parties out, the most one address is served
+    at the window's end, and a setting that would refuse everyone).
 
     Until squad games have bots, a squad game only starts with two parties, so
     the match checks here use two parties.
@@ -1879,7 +1880,9 @@ async function staleGames(): Promise<void> {
  * The per-address limit on plain Play requests (`maxGameRequests`, 5 in 10 s
  * here as in the shipped config). Part one checks who is counted and who is
  * refused; part two is a flood from one address (a burst, then one request
- * every 2 s) on 3 slots of 4 places, during which a party presses Start.
+ * every 2 s) on 3 slots of 4 places, during which a party presses Start; part
+ * three is one address's requests on both sides of a window's end; part four a
+ * count of 0 in the config.
  */
 async function requestLimit(): Promise<void> {
     console.log("\nPlain Play requests per address");
@@ -2055,7 +2058,67 @@ async function requestLimit(): Promise<void> {
         return out;
     };
 
-    const parts = await Promise.all([rules(), flood()]);
+    // The window is a fixed one, so one address can be served the count just
+    // before it begins again and the count again just after: up to twice the
+    // count within a moment. With games of 30 places, as shipped, those all go
+    // into one game, so they cannot make the server build a game in every slot.
+    const edge = async(): Promise<Result[]> => {
+        const out: Result[] = [];
+        const server = await startServer("requests-edge", 18484, {
+            maxGames: 3,
+            maxPlayersPerGame: 30,
+            ipHeader: "X-Real-IP",
+            maxGameRequests: limit
+        });
+        try {
+            const probe = "192.0.2.201";
+            await times(limit.count, server, probe);
+            const waitStart = Date.now();
+            while (!served(await ask(server, probe)) && Date.now() - waitStart < 12000) await sleep(20);
+            const windowAt = Date.now();
+
+            const flooder = "203.0.113.77";
+            await sleep(Math.max(0, windowAt + limit.duration - 300 - Date.now()));
+            const beforeStart = Date.now();
+            const before = await Promise.all(Array.from({ length: limit.count }, () => ask(server, flooder)));
+            await sleep(Math.max(0, windowAt + limit.duration + 200 - Date.now()));
+            const after = await Promise.all(Array.from({ length: limit.count }, () => ask(server, flooder)));
+            const extra = await ask(server, flooder);
+            const pairMs = Date.now() - beforeStart;
+            const games = new Set([...before, ...after].map(a => a.answer.gameID));
+            const health = await fetch(`${server.apiUrl}/api/health`);
+            out.push(["at the window's end one address is served the count just before and again just after (twice the count within a moment), and no more",
+                before.every(served) && after.every(served) && refused(extra) && pairMs < 2000,
+                `${shown(before)} | ${shown(after)} | ${shown([extra])} within about ${pairMs} ms`]);
+            out.push(["with games of 30 places those all go into one game: the other slots stay free and matchmaking stays healthy",
+                games.size === 1 && health.status === 200, `games ${JSON.stringify([...games])}, health ${health.status}`]);
+        } finally {
+            await server.stop();
+        }
+        return out;
+    };
+
+    // A count below 1 would refuse every plain Play: such a setting is ignored
+    // with a warning at start-up
+    const badSetting = async(): Promise<Result[]> => {
+        const out: Result[] = [];
+        const server = await startServer("requests-bad", 18494, {
+            maxGames: 1,
+            ipHeader: "X-Real-IP",
+            maxGameRequests: { count: 0, duration: 10000 }
+        });
+        try {
+            const asked = await times(limit.count + 1, server, "192.0.2.30");
+            const warning = server.output().split("\n").filter(line => line.includes("Setting ignored (maxGameRequests"));
+            out.push(["maxGameRequests with a count of 0 is ignored with a warning, and plain Play is served",
+                warning.length === 1 && asked.every(served), `${shown(asked)} | ${warning.join(" ")}`]);
+        } finally {
+            await server.stop();
+        }
+        return out;
+    };
+
+    const parts = await Promise.all([rules(), flood(), edge(), badSetting()]);
     for (const [name, ok, detail] of parts.flat()) check(name, ok, detail);
 }
 
