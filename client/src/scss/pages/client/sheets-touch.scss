@@ -566,7 +566,8 @@ html.touch-controls #settings-menu {
                 "nav header"
                 "nav tabs";
             column-gap: 12px;
-            padding: var(--inset-top) var(--inset-right) var(--inset-bottom) var(--inset-left);
+            // over the dialogs' own `padding: 0 !important`
+            padding: var(--inset-top) var(--inset-right) var(--inset-bottom) var(--inset-left) !important;
             box-sizing: border-box;
         }
 
@@ -673,6 +674,7 @@ html.touch-controls #customize-menu {
 
     #loadout-sheet-skin {
         display: flex;
+        flex: none;
         align-items: center;
         justify-content: center;
         width: 160px;
@@ -874,28 +876,47 @@ html.touch-controls #customize-menu {
         .badges-list-item-container {
             justify-content: center;
             gap: 2px;
-            padding: 2px;
+            padding: 2px 0;
+        }
+
+        // the tick goes to the top corner, clear of the name
+        .badges-list-item-container.selected::after {
+            top: 2px;
+            bottom: auto;
         }
 
         .badges-list-item {
-            width: 48px;
-            height: 48px;
-            font-size: 32px;
+            width: 30px;
+            height: 30px;
+            font-size: 22px;
 
             div {
-                width: 48px;
-                height: 48px;
+                width: 30px;
+                height: 30px;
             }
         }
 
-        // a tile has no room for a long name: the chosen badge's whole name shows beside
-        // the character; the tile without a picture keeps its word
+        // up to two lines of 12px; the chosen badge's whole name also shows beside the character
         .badge-name {
+            display: -webkit-box;
+            -webkit-box-orient: vertical;
+            -webkit-line-clamp: 2;
+            max-width: 100%;
+            overflow: hidden;
+            font-size: 12px;
+            font-weight: normal;
+            line-height: 1.1;
+            text-align: center;
+            white-space: normal;
+            overflow-wrap: anywhere;
+        }
+
+        // the tile without a picture: its word alone, in the middle
+        #badge- .badges-list-item {
             display: none;
         }
 
         #badge- .badge-name {
-            display: block;
             font-size: 14px;
             font-weight: bold;
         }
@@ -903,6 +924,7 @@ html.touch-controls #customize-menu {
 
     #loadout-sheet-badge {
         display: none;
+        flex: none;
 
         .badges-list-item,
         .badges-list-item div {
@@ -916,6 +938,21 @@ html.touch-controls #customize-menu {
 
     &[data-section="badges"] #loadout-sheet-badge {
         display: block;
+    }
+
+    // sideways the side column is too short for both: the badge takes the character's place
+    @media (orientation: landscape) {
+        &[data-section="badges"] #loadout-sheet-skin {
+            display: none;
+        }
+
+        &[data-section="badges"] #loadout-sheet-badge {
+            .badges-list-item,
+            .badges-list-item div {
+                width: 96px;
+                height: 96px;
+            }
+        }
     }
 
     // ---- Emote slots: tiles too; tap a slot, then an emote ----
