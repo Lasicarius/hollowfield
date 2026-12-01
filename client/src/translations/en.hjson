@@ -379,6 +379,8 @@
 "msg_match_full": "That match just filled up. Press Play to join another."
 "servers_busy_retry": "All matches are full. Trying again (<attempt> of <total>)..."
 "servers_busy": "All matches are full. Try again in a moment."
+"network_busy_retry": "Too many tries from this network. Trying again (<attempt> of <total>)..."
+"network_busy": "Too many tries from this network. Try again in a moment."
 "report_reporting": "Reporting"
 "report_id": "Report ID:"
 "report_instructions": "\n      <p><strong>Please follow the instructions below!</strong> If you don't, your report will be ignored.</p>\n      <h4>How to Submit a Report</h4>\n      <ol>\n        <li>Join the <a href=\"https://discord.suroi.io\">Discord server.</a></li>\n        <li>Go to the <a href=\"https://discord.com/channels/1077043833621184563/1135288369526607973\">#player-reports\n            channel.</a></li>\n        <li>Read the report guidelines in the pinned post.</li>\n        <li>Submit your report as a post.</li>\n      </ol>"

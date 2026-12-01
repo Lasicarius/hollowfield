@@ -170,8 +170,9 @@ export function inviteRegionAtStart(search: string | null | undefined, hash: str
 
 /**
  * Pauses before each new attempt when matchmaking has no game to give (every match
- * is full or every game slot is busy), in milliseconds. After the last one the
- * player is told to try again later.
+ * is full or every game slot is busy) or has refused this address for asking too
+ * often, in milliseconds. Together they outlast the server's shipped per-address
+ * window. After the last one the player is told to try again later.
  */
 export const MATCHMAKING_RETRY_DELAYS: readonly number[] = [2000, 4000, 6000];
 

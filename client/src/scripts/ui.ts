@@ -1781,12 +1781,14 @@ export async function setUpUI(): Promise<void> {
                     console.error(`Error finding game in region ${target.id}. Details:`, e);
                 }
 
-                // Every match is full or every game slot is busy: wait a little and ask again.
-                // A party's match is not retried: it either takes the party or it is gone.
+                // Every match is full or every game slot is busy, or this address has asked
+                // too often for a moment: wait a little and ask again. A party's match is not
+                // retried: it either takes the party or it is gone.
                 const noGame = answer?.success === false && answer.reason === "no_game_available";
-                const delay = noGame && partyCode === undefined ? matchmakingRetryDelay(attempt) : undefined;
+                const limited = answer?.success === false && answer.reason === "rate_limited";
+                const delay = (noGame || limited) && partyCode === undefined ? matchmakingRetryDelay(attempt) : undefined;
                 if (delay === undefined) return answer;
-                ui.loaderText.text(translate("servers_busy_retry", {
+                ui.loaderText.text(translate(limited ? "network_busy_retry" : "servers_busy_retry", {
                     attempt: String(attempt + 1),
                     total: String(MATCHMAKING_RETRY_DELAYS.length)
                 }));
@@ -1805,9 +1807,12 @@ export async function setUpUI(): Promise<void> {
         }
 
         // No free match, or the region refused: the next nearest region under the limit
-        // is tried, and the player is told in one line. A party stays in its own region.
+        // is tried, and the player is told in one line. A party stays in its own region,
+        // and so does a player refused for asking too often from this address: that is
+        // about the address, not the region.
+        const rateLimited = response?.success === false && response.reason === "rate_limited";
         let movedNotice: string | undefined;
-        if (!response?.success && partyCode === undefined) {
+        if (!response?.success && partyCode === undefined && !rateLimited) {
             const tried = new Set([region.id]);
             const from = region;
             const full = response?.success === false && response.reason === "no_game_available";
@@ -1856,7 +1861,11 @@ export async function setUpUI(): Promise<void> {
                 partyJoinFailed();
                 return;
             }
-            backToMenu(response?.success === false && response.reason === "no_game_available" ? "servers_busy" : "msg_err_finding");
+            backToMenu(
+                rateLimited
+                    ? "network_busy"
+                    : response?.success === false && response.reason === "no_game_available" ? "servers_busy" : "msg_err_finding"
+            );
             return;
         }
 
