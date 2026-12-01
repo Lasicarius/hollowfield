@@ -1161,14 +1161,34 @@ export const LootTables: Record<ModeName, Record<string, LootTable>> = {
         ],
 
         /*
-            Village map. Every container and floor spot in a village building is re-rolled
-            from its building's table when the map is generated (see data/villageMap.ts), so
-            each building has a job: the police station has the best guns, the clinic the
-            healing, and so on. Small containers (bins, sinks, plants) roll `village_scraps`.
-            Guns bring their own ammunition, as everywhere else.
+            Village map. When the map is generated every piece of furniture in a village
+            building is given its loot again (see data/villageMap.ts): what a piece gives
+            depends on what it is (a fridge drinks, a toilet the hiding place, a gun case a
+            gun), and how good the find is depends on the building it stands in. The building
+            supplies the gun list of its gun storage (`village_<role>_guns`), the quality of the
+            clothing in its wardrobes (`village_clothing_<quality>`) and the table of its plain
+            storage, its boxes and crates (`village_<role>_storage`, or the role's own table),
+            so each building keeps its job: the police station has the best guns, the clinic the
+            healing, and so on. Floor spots roll the role's own table (`village_<role>`). Guns
+            bring their own ammunition, as everywhere else.
         */
         // Mostly S- and A-tier guns, so the station has the best guns in every match
         village_police: [
+            { table: "village_police_guns", weight: 8.05 },
+            { table: "special_scopes", weight: 0.4 },
+            { table: "throwables", weight: 0.1 },
+            { item: "regular_vest", weight: 0.2 },
+            { item: NullString, weight: 0.3 }
+        ],
+        // The station's boxes and crates: one or two finds each
+        village_police_storage: [
+            [{ table: "village_police", weight: 1 }],
+            [
+                { table: "village_police", weight: 0.9 },
+                { item: NullString, weight: 0.1 }
+            ]
+        ],
+        village_police_guns: [
             { item: "mk14", weight: 0.4 },
             { item: "acr", weight: 0.35 },
             { item: "as_val", weight: 0.3 },
@@ -1183,27 +1203,30 @@ export const LootTables: Record<ModeName, Record<string, LootTable>> = {
             { item: "m16a2", weight: 0.6 },
             { item: "sr25", weight: 0.5 },
             { item: "mini14", weight: 0.5 },
-            { item: "mg36", weight: 0.4 },
-            { table: "special_scopes", weight: 0.4 },
-            { table: "throwables", weight: 0.3 },
-            { item: "regular_vest", weight: 0.2 },
-            { item: NullString, weight: 0.3 }
+            { item: "mg36", weight: 0.4 }
         ],
         /*
             The bunker under the church: strong, but second to the police station. Its floor
-            always holds a cache of two A-tier guns and one B-tier gun; its containers hold
-            armour, healing and sometimes another B-tier gun. No S-tier guns.
+            always holds a cache of two A-tier guns and one B-tier gun; its boxes and crates
+            hold one or two finds each: armour, healing and sometimes another B-tier gun. No
+            S-tier guns.
         */
         village_bunker: [
-            { table: "village_bunker_guns", weight: 0.3 },
+            { table: "village_bunker_guns", weight: 0.4 },
             { item: "tactical_helmet", weight: 0.2 },
             { item: "tactical_vest", weight: 0.2 },
             { item: "regular_pack", weight: 0.25 },
-            { item: "8x_scope", weight: 0.15 },
+            { item: "8x_scope", weight: 0.1 },
             { item: "medikit", weight: 0.3 },
-            { item: "frag_grenade", count: 2, weight: 0.25 },
+            { item: "frag_grenade", weight: 0.1 },
             { item: NullString, weight: 0.3 }
         ],
+        // The bunker's boxes and crates: one or two finds each
+        village_bunker_storage: {
+            min: 1,
+            max: 2,
+            loot: [{ table: "village_bunker", weight: 1 }]
+        },
         village_bunker_cache: [
             [{ table: "village_bunker_a_guns", weight: 1 }],
             [{ table: "village_bunker_a_guns", weight: 1 }],
@@ -1226,12 +1249,12 @@ export const LootTables: Record<ModeName, Record<string, LootTable>> = {
             { item: "cz600", weight: 0.6 }
         ],
         village_clinic: {
-            min: 2,
+            min: 3,
             max: 4,
             loot: [
                 { item: "gauze", count: 5, weight: 3 },
                 { item: "medikit", weight: 1.5 },
-                { item: "cola", weight: 2 },
+                { item: "cola", weight: 1.2 },
                 { item: "tablets", weight: 1.5 }
             ]
         },
@@ -1245,24 +1268,27 @@ export const LootTables: Record<ModeName, Record<string, LootTable>> = {
             { table: "ammo", weight: 0.4 },
             { item: NullString, weight: 0.4 }
         ],
+        // The garage's boxes and crates: one or two finds each
+        village_garage_storage: [
+            [{ table: "village_garage", weight: 1 }],
+            [
+                { table: "village_garage", weight: 0.6 },
+                { item: NullString, weight: 0.4 }
+            ]
+        ],
         village_store: {
             min: 6,
             max: 7,
             loot: [
                 { table: "ammo", weight: 4 },
-                { item: "basic_pack", weight: 0.6 },
-                { item: "regular_pack", weight: 0.35 },
-                { item: "tactical_pack", weight: 0.05 },
+                { item: "basic_pack", weight: 0.9 },
+                { item: "regular_pack", weight: 0.5 },
+                { item: "tactical_pack", weight: 0.06 },
                 { item: "cola", weight: 0.2 }
             ]
         },
         village_farm: [
-            { item: "model_37", weight: 1 },
-            { item: "m3k", weight: 1 },
-            { item: "hp18", weight: 1 },
-            { item: "stevens_555", weight: 0.8 },
-            { item: "badlander", weight: 0.8 },
-            { item: "vepr12", weight: 0.15 },
+            { table: "village_farm_guns", weight: 4.66 },
             { item: "hatchet", weight: 0.8 },
             { item: "crowbar", weight: 0.6 },
             { item: "pipe_wrench", weight: 0.6 },
@@ -1272,12 +1298,29 @@ export const LootTables: Record<ModeName, Record<string, LootTable>> = {
             { item: "fire_hatchet", weight: 0.15 },
             { item: NullString, weight: 1.5 }
         ],
+        // The farm's boxes and crates: shotguns and tools, seldom empty
+        village_farm_storage: [
+            { table: "village_farm_guns", weight: 4.75 },
+            { item: "hatchet", weight: 1 },
+            { item: "crowbar", weight: 0.75 },
+            { item: "pipe_wrench", weight: 0.75 },
+            { item: "sickle", weight: 1 },
+            { item: "baseball_bat", weight: 0.75 },
+            { item: "scythe", weight: 0.4 },
+            { item: "fire_hatchet", weight: 0.2 },
+            { item: NullString, weight: 0.3 }
+        ],
+        // Shotguns, so the farm has the most of them
+        village_farm_guns: [
+            { item: "model_37", weight: 1 },
+            { item: "m3k", weight: 1 },
+            { item: "hp18", weight: 1 },
+            { item: "stevens_555", weight: 0.8 },
+            { item: "badlander", weight: 0.8 },
+            { item: "vepr12", weight: 0.06 }
+        ],
         village_school: [
-            { item: "ak47", weight: 0.3 },
-            { item: "mpx", weight: 0.3 },
-            { item: "aug", weight: 0.25 },
-            { item: "sks", weight: 0.25 },
-            { item: "g19", weight: 0.3 },
+            { table: "village_school_guns", weight: 1.4 },
             { table: "healing_items", weight: 0.4 },
             { table: "equipment", weight: 0.5 },
             { table: "ammo", weight: 0.15 },
@@ -1285,30 +1328,214 @@ export const LootTables: Record<ModeName, Record<string, LootTable>> = {
             { table: "throwables", weight: 0.3 },
             { item: NullString, weight: 2.5 }
         ],
+        // The school's boxes and crates: seldom empty
+        village_school_storage: [
+            { table: "village_school_guns", weight: 1.4 },
+            { table: "healing_items", weight: 0.4 },
+            { table: "equipment", weight: 0.5 },
+            { table: "ammo", weight: 0.3 },
+            { table: "scopes", weight: 0.1 },
+            { item: NullString, weight: 1.2 }
+        ],
+        village_school_guns: [
+            { item: "ak47", weight: 0.3 },
+            { item: "mpx", weight: 0.3 },
+            { item: "aug", weight: 0.25 },
+            { item: "sks", weight: 0.25 },
+            { item: "g19", weight: 0.3 }
+        ],
         village_house: [
-            { item: "g19", weight: 0.4 },
-            { item: "cz75a", weight: 0.35 },
-            { item: "m1895", weight: 0.35 },
-            { item: "mp5k", weight: 0.25 },
-            { item: "saf200", weight: 0.2 },
-            { item: "micro_uzi", weight: 0.2 },
+            { table: "village_house_guns", weight: 1.75 },
             { table: "healing_items", weight: 1 },
             { table: "equipment", weight: 0.5 },
             { table: "ammo", weight: 1 },
             { table: "melee", weight: 0.2 },
             { item: NullString, weight: 1.5 }
         ],
+        // A house's boxes and crates: seldom empty
+        village_house_storage: [
+            { table: "village_house_guns", weight: 2.6 },
+            { table: "healing_items", weight: 0.8 },
+            { table: "equipment", weight: 0.5 },
+            { table: "ammo", weight: 1 },
+            { table: "melee", weight: 0.2 },
+            { item: NullString, weight: 0.9 }
+        ],
+        // Pistols and small submachine guns: the gun list of a house and of most other buildings
+        village_house_guns: [
+            { item: "g19", weight: 0.4 },
+            { item: "cz75a", weight: 0.35 },
+            { item: "m1895", weight: 0.35 },
+            { item: "mp5k", weight: 0.25 },
+            { item: "saf200", weight: 0.2 },
+            { item: "micro_uzi", weight: 0.2 }
+        ],
         village_church: [
             { table: "healing_items", weight: 1 },
             { table: "ammo", weight: 0.6 },
-            { item: NullString, weight: 1 }
+            { item: NullString, weight: 0.8 }
         ],
+
+        /*
+            What each kind of furniture gives, wherever it stands (see VillageFurnitureTables in
+            data/villageMap.ts). A pistol in a drawer, a toilet, a bed or behind the books comes
+            from `village_pistols`.
+        */
+        // A handful of rounds: what a drawer, a shelf or a bin holds, against a full box in an ammunition crate
+        village_ammo_small: [
+            { item: "12g", count: 5, weight: 0.75 },
+            { item: "556mm", count: 30, weight: 1 },
+            { item: "762mm", count: 30, weight: 1 },
+            { item: "9mm", count: 30, weight: 1 }
+        ],
+        village_pistols: [
+            { item: "g19", weight: 0.4 },
+            { item: "cz75a", weight: 0.35 },
+            { item: "m1895", weight: 0.35 }
+        ],
+        // A fridge: one or two colas, always
+        village_fridge: [
+            [{ item: "cola", weight: 1 }],
+            [
+                { item: "cola", weight: 0.1 },
+                { item: NullString, weight: 0.9 }
+            ]
+        ],
+        // Kitchen units, sinks and the stove with a pan on it
+        village_kitchen: [
+            { item: "cola", weight: 0.15 },
+            { item: "gauze", count: 2, weight: 0.42 },
+            { item: "pan", weight: 0.06 },
+            { item: "tablets", weight: 0.02 },
+            { item: NullString, weight: 0.22 }
+        ],
+        // The hiding place in the toilet's cistern
+        village_toilet: [
+            { table: "village_ammo_small", weight: 0.4 },
+            { item: "gauze", count: 2, weight: 0.25 },
+            { table: "village_pistols", weight: 0.12 },
+            { item: NullString, weight: 0.25 }
+        ],
+        // The bedside drawer
+        village_drawer: [
+            { table: "village_ammo_small", weight: 0.4 },
+            { item: "gauze", count: 2, weight: 0.25 },
+            { item: "tablets", weight: 0.02 },
+            { table: "village_pistols", weight: 0.12 },
+            { item: "4x_scope", weight: 0.015 },
+            { item: NullString, weight: 0.15 }
+        ],
+        // Under the mattress: something in about two beds out of five
+        village_bed: [
+            { table: "village_ammo_small", weight: 0.2 },
+            { item: "gauze", count: 2, weight: 0.14 },
+            { item: "tablets", weight: 0.02 },
+            { table: "village_pistols", weight: 0.04 },
+            { item: NullString, weight: 0.6 }
+        ],
+        // Hidden behind the books
+        village_bookshelf: [
+            { table: "village_ammo_small", weight: 0.45 },
+            { item: "gauze", count: 2, weight: 0.12 },
+            { item: "tablets", weight: 0.03 },
+            { item: "4x_scope", weight: 0.03 },
+            { table: "village_pistols", weight: 0.08 },
+            { item: NullString, weight: 0.14 }
+        ],
+        // Desks and filing cabinets
+        village_office: [
+            { table: "village_ammo_small", weight: 0.5 },
+            { item: "tablets", weight: 0.04 },
+            { table: "scopes", weight: 0.05 },
+            { item: NullString, weight: 0.3 }
+        ],
+        // Between the cushions, now and then
+        village_couch: [
+            { table: "village_ammo_small", weight: 0.08 },
+            { item: "gauze", count: 2, weight: 0.09 },
+            { item: "cola", weight: 0.02 },
+            { item: NullString, weight: 0.81 }
+        ],
+        // Bins, bags, dumpsters and potted plants
         village_scraps: [
-            { table: "ammo", weight: 0.6 },
+            { table: "village_ammo_small", weight: 0.6 },
             { item: "gauze", count: 2, weight: 0.6 },
-            { item: "cola", weight: 0.3 },
-            { item: NullString, weight: 2.5 }
+            { item: "cola", weight: 0.12 },
+            { item: NullString, weight: 0.9 }
         ],
+        // Wardrobes, cupboards and washing machines: one or two pieces of clothing, of the building's quality
+        village_clothing_basic: [
+            [{ table: "village_clothing_basic_piece", weight: 1 }],
+            [
+                { table: "village_clothing_basic_piece", weight: 0.3 },
+                { item: NullString, weight: 0.7 }
+            ]
+        ],
+        village_clothing_basic_piece: [
+            { item: "basic_helmet", weight: 1 },
+            { item: "basic_vest", weight: 1 },
+            { item: "basic_pack", weight: 1 },
+            { item: "regular_helmet", weight: 0.12 },
+            { item: "regular_vest", weight: 0.12 },
+            { item: "regular_pack", weight: 0.1 }
+        ],
+        village_clothing_regular: [
+            [{ table: "village_clothing_regular_piece", weight: 1 }],
+            [
+                { table: "village_clothing_regular_piece", weight: 0.3 },
+                { item: NullString, weight: 0.7 }
+            ]
+        ],
+        village_clothing_regular_piece: [
+            { item: "basic_helmet", weight: 0.6 },
+            { item: "basic_vest", weight: 0.6 },
+            { item: "regular_helmet", weight: 0.5 },
+            { item: "regular_vest", weight: 0.5 },
+            { item: "tactical_helmet", weight: 0.04 },
+            { item: "tactical_vest", weight: 0.04 },
+            { item: "basic_pack", weight: 0.5 },
+            { item: "regular_pack", weight: 0.4 }
+        ],
+        village_clothing_tactical: [
+            [{ table: "village_clothing_tactical_piece", weight: 1 }],
+            [
+                { table: "village_clothing_tactical_piece", weight: 0.3 },
+                { item: NullString, weight: 0.7 }
+            ]
+        ],
+        village_clothing_tactical_piece: [
+            { item: "regular_helmet", weight: 1 },
+            { item: "regular_vest", weight: 1 },
+            { item: "tactical_helmet", weight: 0.2 },
+            { item: "tactical_vest", weight: 0.2 },
+            { item: "regular_pack", weight: 0.6 },
+            { item: "tactical_pack", weight: 0.08 }
+        ],
+        // Storage that says what it holds: always that
+        village_ammo_crate: [
+            [{ table: "ammo", weight: 1 }],
+            [{ table: "ammo", weight: 1 }],
+            [
+                { table: "ammo", weight: 0.5 },
+                { item: NullString, weight: 0.5 }
+            ]
+        ],
+        village_grenades: [
+            { item: "frag_grenade", weight: 1 },
+            { item: "smoke_grenade", weight: 0.6 }
+        ],
+        village_toolbox: [
+            { item: "pipe_wrench", weight: 1 },
+            { item: "crowbar", weight: 1 },
+            { item: "hatchet", weight: 0.6 },
+            { item: "hand_saw", weight: 0.5 },
+            { item: "tenon_saw", weight: 0.3 }
+        ],
+        village_vending: {
+            min: 2,
+            max: 3,
+            loot: [{ item: "cola", weight: 1 }]
+        },
 
         /*
             Wrecked vehicles drop these when they are broken open. Cars and vans hold one or two
@@ -1396,7 +1623,9 @@ export const LootTables: Record<ModeName, Record<string, LootTable>> = {
 
         /*
             Roles for the places outside the village core (see VillageRoleTables in
-            data/villageMap.ts): early-match loot, so a place is quick to clear.
+            data/villageMap.ts): early-match loot. Every piece of furniture there gives what
+            it gives anywhere; these tables, for the floor spots, and their storage tables, for
+            the boxes and crates, keep a small place modest.
         */
         // A hunter's cabin or a lookout: hunting guns, their ammunition and tools
         village_cabin: [
@@ -1413,6 +1642,23 @@ export const LootTables: Record<ModeName, Record<string, LootTable>> = {
             { item: "gauze", count: 2, weight: 0.4 },
             { item: NullString, weight: 5 }
         ],
+        // The boxes and crates of a cabin or a lookout: seldom empty
+        village_cabin_storage: [
+            { table: "village_cabin_guns", weight: 1.0 },
+            { table: "ammo", weight: 1.2 },
+            { item: "hatchet", weight: 0.15 },
+            { item: "crowbar", weight: 0.1 },
+            { item: "gauze", count: 2, weight: 0.5 },
+            { item: NullString, weight: 1.2 }
+        ],
+        // Hunting guns; the lever-action rifle is left to the hunter's stash and the lookout
+        village_cabin_guns: [
+            { item: "model_37", weight: 0.6 },
+            { item: "stevens_555", weight: 0.5 },
+            { item: "badlander", weight: 0.4 },
+            { item: "blr", weight: 0.3 },
+            { item: "cz600", weight: 0.15 }
+        ],
         // A camp in the woods: bandages, ammunition and a blade
         village_camp: [
             { item: "gauze", count: 3, weight: 1.2 },
@@ -1424,6 +1670,18 @@ export const LootTables: Record<ModeName, Record<string, LootTable>> = {
             { item: "basic_pack", weight: 0.2 },
             { item: "g19", weight: 0.15 },
             { item: NullString, weight: 3 }
+        ],
+        // The boxes and crates of a camp: empty a little less often than its floor
+        village_camp_storage: [
+            { item: "gauze", count: 3, weight: 1.2 },
+            { item: "cola", weight: 0.4 },
+            { table: "ammo", weight: 1 },
+            { item: "kukri", weight: 0.25 },
+            { item: "seax", weight: 0.25 },
+            { item: "hatchet", weight: 0.3 },
+            { item: "basic_pack", weight: 0.2 },
+            { item: "g19", weight: 0.15 },
+            { item: NullString, weight: 1.5 }
         ],
         // A checkpoint or a crash site: armour, ammunition, grenades, now and then a good gun
         village_military: [
@@ -1438,6 +1696,19 @@ export const LootTables: Record<ModeName, Record<string, LootTable>> = {
             { item: "medikit", weight: 0.15 },
             { item: NullString, weight: 2.5 }
         ],
+        // The boxes and crates of a checkpoint or crash site: empty a little less often than its floor
+        village_military_storage: [
+            { item: "basic_helmet", weight: 0.6 },
+            { item: "regular_helmet", weight: 0.4 },
+            { item: "basic_vest", weight: 0.6 },
+            { item: "regular_vest", weight: 0.4 },
+            { table: "ammo", weight: 1.2 },
+            { item: "frag_grenade", weight: 0.5 },
+            { item: "smoke_grenade", weight: 0.3 },
+            { table: "village_wreck_helicopter_guns", weight: 0.25 },
+            { item: "medikit", weight: 0.15 },
+            { item: NullString, weight: 2 }
+        ],
         // A storage yard: ordinary finds and ammunition
         village_yard: [
             { table: "ammo", weight: 1.5 },
@@ -1450,6 +1721,18 @@ export const LootTables: Record<ModeName, Record<string, LootTable>> = {
             { item: "g19", weight: 0.2 },
             { item: NullString, weight: 3.5 }
         ],
+        // The boxes and crates of a yard: empty a little less often than its floor
+        village_yard_storage: [
+            { table: "ammo", weight: 1.5 },
+            { item: "gauze", count: 2, weight: 0.6 },
+            { item: "cola", weight: 0.3 },
+            { item: "pipe_wrench", weight: 0.3 },
+            { item: "crowbar", weight: 0.3 },
+            { item: "basic_vest", weight: 0.2 },
+            { item: "basic_pack", weight: 0.2 },
+            { item: "g19", weight: 0.2 },
+            { item: NullString, weight: 2 }
+        ],
         // The rare finds outside the core, one per fixed spot (see VillageRareTables in data/villageMap.ts)
         village_rare_rifle: [
             { item: "model_89", weight: 1 },
@@ -1461,13 +1744,21 @@ export const LootTables: Record<ModeName, Record<string, LootTable>> = {
             { item: "mini14", weight: 0.8 },
             { item: "vepr12", weight: 0.6 }
         ],
-        // A fishing hut or a shack: little, a find or two in the whole hut
+        // A fishing hut or a shack: little, ammunition, bandages or a drink
         village_shack: [
             { table: "ammo", weight: 0.5 },
             { item: "gauze", count: 2, weight: 0.4 },
             { item: "cola", weight: 0.2 },
             { item: "m1895", weight: 0.1 },
             { item: NullString, weight: 3 }
+        ],
+        // The boxes and crates of a hut: empty less often than its floor
+        village_shack_storage: [
+            { table: "ammo", weight: 0.5 },
+            { item: "gauze", count: 2, weight: 0.4 },
+            { item: "cola", weight: 0.2 },
+            { item: "m1895", weight: 0.1 },
+            { item: NullString, weight: 0.35 }
         ]
     },
 

@@ -380,14 +380,7 @@ export const DefaultTuning = {
          */
         filler: { woodTrees: 30, outcropRocks: 5, openTrees: 22, rocks: 14, bushes: 26, crates: 2, barrels: 5, superBarrels: 2, boxes: 0 },
         /** Game units between neighbouring trees of the tree line around the edge of the land. */
-        treeLineStep: 17,
-        /**
-         * Loot containers a building outside the core keeps; the rest of its furniture stays in
-         * place with nothing in it (bins, plants and boxes are emptied first). `smallStructure` is for
-         * tents, huts, sheds, toilets and the hunting stand. With the wrecks this holds the map
-         * to about 12 loot containers per participant.
-         */
-        outskirtsContainers: { building: 2, smallStructure: 1 }
+        treeLineStep: 17
     }
 };
 

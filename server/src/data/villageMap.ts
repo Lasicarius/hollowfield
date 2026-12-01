@@ -1,4 +1,5 @@
 import { Layer, ObjectCategory } from "@common/constants";
+import { type ModeName } from "@common/definitions/modes";
 import { Buildings, VillageFields, VillageStreetLayout, VillageTrackLayout } from "@common/definitions/buildings";
 import { Obstacles } from "@common/definitions/obstacles";
 import { type Orientation } from "@common/typings";
@@ -9,7 +10,7 @@ import { type GameMap } from "../map";
 import { type Building } from "../objects/building";
 import { type Loot } from "../objects/loot";
 import { type Obstacle } from "../objects/obstacle";
-import { getLootFromTable } from "../utils/lootHelpers";
+import { getLootFromTable, type LootItem } from "../utils/lootHelpers";
 import { gasStagesFromTable } from "./gasStages";
 import { type MapDefinition } from "./maps";
 import { Tuning } from "./tuning";
@@ -196,7 +197,7 @@ function railFence(x: number, y: number, direction: "east" | "south", sections: 
     return out;
 }
 
-/** Loot table for the big containers and floor spots of each role. */
+/** Loot table of each role, for its floor spots and those of its place. */
 export const VillageRoleTables: Record<VillageRole, string> = {
     police: "village_police",
     clinic: "village_clinic",
@@ -230,20 +231,160 @@ export const VillageRareTables = {
     yard: "village_rare_yard"
 } as const;
 
-/** Small containers (bins, sinks, plants) roll this table whatever the building. */
-export const VillageScrapsTable = "village_scraps";
-const smallContainers = new Set([
-    "trash_can",
-    "trash_bag",
-    "dumpster",
-    "potted_plant",
-    "sink",
-    "sink2",
-    "toilet",
-    "used_toilet",
-    "washing_machine",
-    "vending_machine"
-]);
+/**
+ * The gun list of each role, for its gun cases and gun lockers: the police station's best guns,
+ * the bunker's, the school's rifles, the farm's shotguns, hunting guns in the cabin and at the
+ * lookout, the helicopter's guns at the military places, and pistols and small submachine guns
+ * everywhere else.
+ */
+export const VillageGunTables: Record<VillageRole, string> = {
+    police: "village_police_guns",
+    bunker: "village_bunker_guns",
+    school: "village_school_guns",
+    farm: "village_farm_guns",
+    cabin: "village_cabin_guns",
+    military: "village_wreck_helicopter_guns",
+    clinic: "village_house_guns",
+    garage: "village_house_guns",
+    store: "village_house_guns",
+    church: "village_house_guns",
+    house: "village_house_guns",
+    camp: "village_house_guns",
+    yard: "village_house_guns",
+    shack: "village_house_guns"
+};
+
+/** How good the clothing in a role's wardrobes and washing machines is. */
+export const VillageClothingTables: Record<VillageRole, string> = {
+    police: "village_clothing_tactical",
+    bunker: "village_clothing_tactical",
+    garage: "village_clothing_regular",
+    school: "village_clothing_regular",
+    military: "village_clothing_regular",
+    clinic: "village_clothing_basic",
+    store: "village_clothing_basic",
+    church: "village_clothing_basic",
+    farm: "village_clothing_basic",
+    house: "village_clothing_basic",
+    cabin: "village_clothing_basic",
+    camp: "village_clothing_basic",
+    yard: "village_clothing_basic",
+    shack: "village_clothing_basic"
+};
+
+/**
+ * Kinds of furniture. What a piece gives depends on what it is; how good the find is depends on
+ * the building it stands in (see `villageFurnitureLoot`).
+ */
+export type VillageFurniture =
+    | "fridge" | "kitchen" | "toilet" | "clothing" | "drawer" | "bed" | "bookshelf" | "office" | "couch" | "rubbish"
+    | "gunStorage" | "ammoCrate" | "grenades" | "toolbox" | "vending" | "storage";
+
+/**
+ * Which kind each piece of furniture is, by obstacle id. Pieces that hold loot and match none of
+ * these are plain storage (boxes and crates). Tables, chairs, televisions, pianos, water coolers
+ * and stoves are none of these and give nothing. Beds and couches cannot hold loot by their
+ * definitions, but a destroyed obstacle drops whatever it was given, so they are given it here.
+ */
+const FurnitureKinds: ReadonlyArray<readonly [VillageFurniture, RegExp]> = [
+    ["fridge", /^fridge$/],
+    ["kitchen", /^(kitchen_unit_\d|sink2?|small_pan_stove|pan_stove)$/],
+    ["toilet", /^(toilet|used_toilet|porta_potty_toilet_open|porta_potty_toilet_closed)$/],
+    ["clothing", /^(washing_machine|cabinet)$/],
+    ["drawer", /^(small_drawer|large_drawer)$/],
+    ["bed", /^(bed|small_bed)$/],
+    ["bookshelf", /^bookshelf$/],
+    ["office", /^(desk_left|desk_right|small_desk|filing_cabinet)$/],
+    ["couch", /^(couch|couch_part|couch_end_left|couch_end_right|couch_corner|white_small_couch|red_small_couch)$/],
+    ["rubbish", /^(trash_can|trash_bag|dumpster|potted_plant)$/],
+    ["gunStorage", /^(gun_case|gun_locker)$/],
+    ["ammoCrate", /^ammo_crate$/],
+    ["grenades", /^(grenade_box|grenade_crate)$/],
+    ["toolbox", /^toolbox$/],
+    ["vending", /^vending_machine$/]
+];
+
+/**
+ * Pieces that keep the loot of their own definition: a gun mount always holds the gun drawn on it,
+ * and the named cases hold what their names say (a falchion, a golden pistol, a flare).
+ */
+const keepsOwnLoot = /^(gun_mount_|falchion_case$|aegis_golden_case$|lighthouse_crate$)/;
+
+/**
+ * The kind of a piece of furniture, or undefined for a piece that gives nothing or keeps its own
+ * loot.
+ */
+export function villageFurnitureKind(idString: string, hasLoot: boolean): VillageFurniture | undefined {
+    if (keepsOwnLoot.test(idString)) return;
+    for (const [kind, ids] of FurnitureKinds) if (ids.test(idString)) return kind;
+    return hasLoot ? "storage" : undefined;
+}
+
+/** The table each kind of furniture rolls wherever it stands. */
+export const VillageFurnitureTables: Record<Exclude<VillageFurniture, "clothing" | "gunStorage" | "storage">, string> = {
+    fridge: "village_fridge",
+    kitchen: "village_kitchen",
+    toilet: "village_toilet",
+    drawer: "village_drawer",
+    bed: "village_bed",
+    bookshelf: "village_bookshelf",
+    office: "village_office",
+    couch: "village_couch",
+    rubbish: "village_scraps",
+    ammoCrate: "village_ammo_crate",
+    grenades: "village_grenades",
+    toolbox: "village_toolbox",
+    vending: "village_vending"
+};
+
+/**
+ * What the plain storage (boxes and crates) of each role holds: mostly the role's own table,
+ * seldom empty; the stores of the police station, the bunker and the garage hold one or two finds
+ * in each piece.
+ */
+export const VillageStorageTables: Record<VillageRole, string> = {
+    police: "village_police_storage",
+    bunker: "village_bunker_storage",
+    garage: "village_garage_storage",
+    clinic: "village_clinic",
+    store: "village_store",
+    church: "village_church",
+    school: "village_school_storage",
+    farm: "village_farm_storage",
+    house: "village_house_storage",
+    cabin: "village_cabin_storage",
+    camp: "village_camp_storage",
+    military: "village_military_storage",
+    yard: "village_yard_storage",
+    shack: "village_shack_storage"
+};
+
+/**
+ * Furniture that holds something else in a building of a role, because of what the building is:
+ * the clinic's drawers and shelves are its medicine cabinets.
+ */
+export const VillageRoleFurniture: Partial<Record<VillageRole, Partial<Record<VillageFurniture, string>>>> = {
+    clinic: { drawer: "village_clinic", bookshelf: "village_clinic" }
+};
+
+/**
+ * What a piece of furniture of a kind gives in a building of a role. The building supplies the
+ * gun list of its gun storage, the quality of its clothing and the table of its plain storage, and
+ * may give a kind of furniture a table of its own (`VillageRoleFurniture`).
+ */
+export function villageFurnitureLoot(modeName: ModeName, kind: VillageFurniture, role: VillageRole): LootItem[] {
+    const own = VillageRoleFurniture[role]?.[kind];
+    if (own !== undefined) return getLootFromTable(modeName, own);
+    switch (kind) {
+        case "gunStorage": return getLootFromTable(modeName, VillageGunTables[role]);
+        case "clothing": return getLootFromTable(modeName, VillageClothingTables[role]);
+        case "storage": return getLootFromTable(modeName, VillageStorageTables[role]);
+        default: return getLootFromTable(modeName, VillageFurnitureTables[kind]);
+    }
+}
+
+/** How many times a building whose every piece came up empty looks again (see `placeBuilding`). */
+const LOOK_AGAIN = 20;
 
 const streetOffset = (hitbox: RectangleHitbox): RectangleHitbox => hitbox.transform(CENTER) as RectangleHitbox;
 
@@ -970,18 +1111,12 @@ export interface VillagePlaced {
     readonly building: Building
     /** Every obstacle the building brought, sub-buildings included. */
     readonly obstacles: Obstacle[]
-    /** Containers re-rolled for this building, with the role they rolled for. */
-    readonly containers: Array<{ readonly obstacle: Obstacle, readonly role: VillageRole | "scraps" }>
+    /** Furniture given loot for this building, with its kind and the role it rolled for. */
+    readonly containers: Array<{ readonly obstacle: Obstacle, readonly kind: VillageFurniture, readonly role: VillageRole }>
     /** Loot lying on the floor, rolled for this building. */
     readonly groundLoot: Array<{ readonly loot: Loot, readonly role: VillageRole }>
 }
 export const VillageRecords = new WeakMap<GameMap, VillagePlaced[]>();
-
-/**
- * Loot containers of buildings outside the core that are left standing as furniture with nothing
- * in them (see `trimContainers`). Bots do not search them, as they hold no loot.
- */
-export const VillageEmptyFurniture = new WeakSet<Obstacle>();
 
 /** The loot of a place outside the core that does not belong to one of its buildings: crates in the open and finds on the ground. */
 export interface VillagePlaceLoot {
@@ -991,13 +1126,17 @@ export interface VillagePlaceLoot {
 }
 export const VillagePlaceRecords = new WeakMap<GameMap, VillagePlaceLoot[]>();
 
-/** Props in the open that hold loot and roll their place's role instead of their own table. */
+/**
+ * Props in the open that hold loot and are given it as furniture of their place's role: crates roll
+ * the role's table, an ammunition crate holds ammunition, a gun case a gun.
+ */
 const placeContainers = new Set(["regular_crate", "campsite_crate", "ammo_crate", "gun_case"]);
 
 /**
- * Places a building and gives its loot to its role: every container inside it (sub-buildings
- * included) and every floor spot is rolled again from the role's table. Obstacles and floor
- * loot are told apart from the rest of the map by taking a snapshot before placing.
+ * Places a building and gives it its loot: every piece of furniture inside it (sub-buildings
+ * included) is given loot by its kind and the building's role (`villageFurnitureLoot`), and every
+ * floor spot is rolled again from the role's table. Obstacles and floor loot are told apart from
+ * the rest of the map by taking a snapshot before placing.
  */
 function placeBuilding(map: GameMap, placement: VillageBuildingPlacement): VillagePlaced | undefined {
     const game = map.game;
@@ -1011,23 +1150,22 @@ function placeBuilding(map: GameMap, placement: VillageBuildingPlacement): Villa
     for (const object of pool.getCategory(ObjectCategory.Obstacle)) {
         if (!before.has(object)) placed.obstacles.push(object);
     }
-    if (placement.place !== undefined) trimContainers(placed);
     const { role } = placement;
     if (role === undefined) return placed;
 
     // The church's basement is the bunker
     const roleAt = (layer: number): VillageRole => (role === "church" && layer <= Layer.Basement ? "bunker" : role);
 
-    const floorSpots = new Map<string, { position: Vector, layer: Layer }>();
     for (const object of placed.obstacles) {
         const { definition } = object;
-        if (!definition.hasLoot || definition.idString.startsWith("gun_mount") || VillageEmptyFurniture.has(object)) continue;
-
-        const small = smallContainers.has(definition.idString);
-        const rolledFor = small ? "scraps" : roleAt(object.layer);
-        object.loot = getLootFromTable(game.modeName, small ? VillageScrapsTable : VillageRoleTables[roleAt(object.layer)]);
-        placed.containers.push({ obstacle: object, role: rolledFor });
+        const kind = villageFurnitureKind(definition.idString, definition.hasLoot === true);
+        if (kind === undefined) continue;
+        const rolledFor = roleAt(object.layer);
+        object.loot = villageFurnitureLoot(game.modeName, kind, rolledFor);
+        placed.containers.push({ obstacle: object, kind, role: rolledFor });
     }
+
+    const floorSpots = new Map<string, { position: Vector, layer: Layer }>();
     for (const loot of pool.getCategory(ObjectCategory.Loot)) {
         if (before.has(loot)) continue;
         floorSpots.set(`${loot.position.x},${loot.position.y},${loot.layer}`, { position: Vec.clone(loot.position), layer: loot.layer });
@@ -1041,41 +1179,15 @@ function placeBuilding(map: GameMap, placement: VillageBuildingPlacement): Villa
         }
     }
 
-    return placed;
-}
-
-/**
- * Which loot containers of a building outside the core are emptied first when it has more than
- * it may keep: bins, bags and plants, then boxes, then toilets, sinks, kitchen units and the like,
- * then drawers, then shelves; fridges, lockers and crates last.
- */
-const giveUpOrder = (idString: string): number => {
-    if (/^(potted_plant|trash_can|trash_bag|dumpster)$/.test(idString)) return 0;
-    if (idString === "box") return 1;
-    if (/^(toilet|used_toilet|sink|sink2|washing_machine|vending_machine|kitchen_unit_\d)$/.test(idString)) return 2;
-    if (idString.includes("drawer")) return 3;
-    if (idString.includes("bookshelf")) return 4;
-    return 5;
-};
-
-/**
- * Takes a building outside the core down to the number of loot containers it may keep
- * (`Tuning.village.outskirtsContainers`): the places are small and quick to clear, and the loot
- * on the map is balanced per participant. The others stay where they stand, so the rooms are
- * still furnished, but hold nothing. The same pieces are emptied every match.
- */
-function trimContainers(placed: VillagePlaced): void {
-    const { outskirtsContainers } = Tuning.village;
-    const { idString } = placed.placement;
-    const keep = isSmallVillageStructure(idString) ? outskirtsContainers.smallStructure : outskirtsContainers.building;
-    const containers = placed.obstacles
-        .filter(o => o.definition.hasLoot && !o.definition.idString.startsWith("gun_mount"))
-        .sort((a, b) => giveUpOrder(a.definition.idString) - giveUpOrder(b.definition.idString)
-            || a.position.x - b.position.x || a.position.y - b.position.y);
-    for (const obstacle of containers.slice(0, Math.max(0, containers.length - keep))) {
-        obstacle.loot = [];
-        VillageEmptyFurniture.add(obstacle);
+    // No building with furniture gives nothing: while every piece is empty, a piece picked at random
+    // is given its loot again, so what it gives still fits what it is
+    const empty = (): boolean => placed.groundLoot.length === 0 && placed.containers.every(({ obstacle }) => obstacle.loot.length === 0);
+    for (let i = 0; i < LOOK_AGAIN && placed.containers.length > 0 && empty(); i++) {
+        const { obstacle, kind, role: rolledFor } = pickRandomInArray(placed.containers);
+        obstacle.loot = villageFurnitureLoot(game.modeName, kind, rolledFor);
     }
+
+    return placed;
 }
 
 /** Radius of a circle around a hitbox's bounding box, plus a margin. */
@@ -1148,7 +1260,9 @@ function generateVillage(map: GameMap): void {
         const obstacle = map.generateObstacle(idString, position, { rotation, layer: Layer.Ground, scale: 1 });
         const record = place === undefined ? undefined : places.get(place);
         if (obstacle === undefined || record === undefined || !placeContainers.has(idString)) continue;
-        obstacle.loot = getLootFromTable(game.modeName, table ?? VillageRoleTables[record.place.role]);
+        obstacle.loot = table === undefined
+            ? villageFurnitureLoot(game.modeName, villageFurnitureKind(idString, true) ?? "storage", record.place.role)
+            : getLootFromTable(game.modeName, table);
         record.containers.push(obstacle);
     }
     for (const record of places.values()) {
