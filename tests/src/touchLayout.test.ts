@@ -8,7 +8,7 @@
 // pixels, or reaches into the circle around either stick's rest position. The rest of the
 // file checks phone rules of the compiled stylesheet.
 import { describe, expect, test } from "@jest/globals";
-import { readFileSync } from "node:fs";
+import { readdirSync, readFileSync } from "node:fs";
 import path from "node:path";
 import postcss from "postcss";
 import * as sass from "sass";
@@ -333,6 +333,170 @@ describe("end of a match on a phone", () => {
         const manager = readFileSync(path.join(clientDir, "src/scripts/managers/uiManager.ts"), "utf8");
         expect(manager).toMatch(/const tiles = document\.documentElement\.classList\.contains\("touch-device"\);/);
         expect(manager).toMatch(/<div class="game-over-screen">/);
+    });
+});
+
+// ---- The menu's scripts: what they wire up, read from their source ----
+// (the client has no DOM to run them in here; the browser checks run them for real)
+
+/** The body of the function that `start` finds in `source`: from the first `{` after the match to its partner */
+function bodyOf(source: string, start: RegExp): string {
+    const match = start.exec(source);
+    if (match === null) return "";
+    const open = source.indexOf("{", match.index + match[0].length - 1);
+    let depth = 0;
+    for (let i = open; i < source.length; i++) {
+        if (source[i] === "{") depth++;
+        else if (source[i] === "}" && --depth === 0) return source.slice(open + 1, i);
+    }
+    return "";
+}
+
+/** A length of the compiled stylesheet in px, for a phone at `vp`: calc, min, max, the insets and the viewport units */
+function lengthAt(value: string | undefined, vp: Viewport): number {
+    expect(value).toBeDefined();
+    const expression = (value ?? "")
+        .replace(/var\(--inset-(top|right|bottom|left)\)/g, (_, side: "top" | "right" | "bottom" | "left") => `${inset(vp, side)}px`)
+        .replace(/100d?vh/g, `${vp.height}px`)
+        .replace(/100vw/g, `${vp.width}px`)
+        .replace(/(\d+(?:\.\d+)?)px/g, "$1")
+        .replace(/calc\(/g, "(")
+        .replace(/\b(min|max)\(/g, "Math.$1(");
+    expect(expression.replace(/Math\.(min|max)/g, "")).toMatch(/^[\d\s+\-*/().,]+$/);
+    // the expression is checked above to hold only numbers, arithmetic and Math.min / Math.max
+    return Number(new Function(`return ${expression}`)());
+}
+
+describe("menu scripts: what they wire up", () => {
+    const ui = readFileSync(path.join(clientDir, "src/scripts/ui.ts"), "utf8");
+    const setUpUI = bodyOf(ui, /export async function setUpUI\(\)[^{]*/);
+    const touchMenu = bodyOf(ui, /function setUpTouchMenu\([^)]*\)[^{]*/);
+    const dim = bodyOf(ui, /function dimMenu\([^)]*\)[^{]*/);
+
+    test("setUpUI calls the phone menu and the lobby dialog set-up", () => {
+        expect(setUpUI).toMatch(/\n\s*setUpTouchMenu\(marqueeTexts\);/);
+        expect(setUpUI).toMatch(/\n\s*setUpLobbyDialog\(\);/);
+        // the lobby's close control is set up before its own handler, which may close the lobby at once
+        expect(setUpUI.indexOf("setUpLobbyDialog()")).toBeLessThan(setUpUI.indexOf("ui.closeCreateTeam.on(\"click\""));
+    });
+
+    test("the lobby dims the menu only through dimMenu, which uses a layer on touch devices", () => {
+        expect(bodyOf(setUpUI, /const showLobby = \(\): void =>/)).toMatch(/dimMenu\(true\)/);
+        expect(bodyOf(setUpUI, /const backToMenu = \([^)]*\): void =>/)).toMatch(/dimMenu\(false\)/);
+        expect(setUpUI).not.toMatch(/brightness\(/);
+        expect(dim).toMatch(/toggleClass\("lobby-open", on\)/);
+        expect(dim).toMatch(/lobbyFocus\(on\)/);
+    });
+
+    test("every button of the menu, the lobby and the end screen gets press feedback", () => {
+        const loop = /for \(const element of Array\.from\(document\.querySelectorAll<HTMLElement>\(\[([\s\S]*?)\]\.join\(", "\)\)\)\) bindPress\(element\);/.exec(touchMenu);
+        expect(loop).not.toBeNull();
+        for (const id of ["#btn-play-solo", "#btn-play-friends", "#btn-customize", "#close-create-team", "#btn-start-game", "#btn-play-again", "#btn-menu"]) {
+            expect(loop?.[1]).toContain(`"${id}"`);
+        }
+    });
+
+    test("Escape and a tap elsewhere close the panels; one thing under the top row at a time", () => {
+        expect(touchMenu).toMatch(/if \(event\.key === "Escape"\) openPanel\(undefined\);/);
+        const openPanel = bodyOf(touchMenu, /const openPanel = \([^)]*\): void =>/);
+        // opening the news or About closes the language list, and the language list closes them
+        expect(openPanel).toMatch(/if \(name !== undefined\) closeLanguages\(\);/);
+        expect(touchMenu).toMatch(/languageButton\?\.addEventListener\("click", \(\) => \{\s*if \(languageList\?\.classList\.contains\("active"\)\) openPanel\(undefined\);/);
+        // their clicks reach the page, which is what closes the language list
+        expect(touchMenu).not.toMatch(/(newsButton|aboutButton)\?\.addEventListener\("click", event => \{\s*event\.stopPropagation/);
+    });
+
+    test("the news panel is a dialog that takes the focus and gives it back", () => {
+        expect(touchMenu).toMatch(/newsPanel\?\.setAttribute\("role", "dialog"\)/);
+        expect(touchMenu).toMatch(/newsPanel\?\.setAttribute\("aria-modal", "true"\)/);
+        const openPanel = bodyOf(touchMenu, /const openPanel = \([^)]*\): void =>/);
+        expect(openPanel).toMatch(/newsClose\?\.focus\(\)/);
+        expect(openPanel).toMatch(/newsButton\?\.focus\(\)/);
+    });
+
+    test("the menu picture is in the markup for touch devices only, as a small JPEG", () => {
+        const html = readFileSync(path.join(clientDir, "index.html"), "utf8");
+        expect(html).toMatch(/<source media="\(any-pointer: coarse\)" srcset="\.\/img\/backgrounds\/menu-wide\.jpg"/);
+        expect(html).toMatch(/<img id="menu-backdrop-picture" alt=""/);
+        const picture = readFileSync(path.join(clientDir, "public/img/backgrounds/menu-wide.jpg"));
+        expect([picture[0], picture[1]]).toEqual([0xff, 0xd8]);
+        expect(picture.length).toBeLessThan(120_000);
+        expect(ui).not.toMatch(/menu-wide\.png|fetchPriority/);
+    });
+
+    test("the lobby is a named modal dialog with a close control the keys reach", () => {
+        const html = readFileSync(path.join(clientDir, "index.html"), "utf8");
+        expect(html).toMatch(/id="create-team-menu" style="display: none" role="dialog" aria-modal="true" aria-labelledby="create-team-title"/);
+        expect(html).toMatch(/<h3 id="create-team-title" translation="party_title">/);
+        expect(html).toMatch(/id="close-create-team" role="button" tabindex="0"/);
+        const lobby = bodyOf(ui, /function setUpLobbyDialog\(\)[^{]*/);
+        expect(lobby).toMatch(/setAttribute\("aria-label", translate\("menu_close"\)\)/);
+        expect(lobby).toMatch(/event\.key !== "Enter" && event\.key !== " "/);
+    });
+});
+
+describe("end of a match on a phone: the tiles", () => {
+    const manager = readFileSync(path.join(clientDir, "src/scripts/managers/uiManager.ts"), "utf8");
+
+    test("the tiles are what a touch device's card is made of", () => {
+        expect(manager).toMatch(/const card = tiles\s*\?\s*html`\s*<div class="game-over-screen go-card">/);
+        expect(manager).toMatch(/<div class="go-tiles">\s*\$\{tile\("go_kills", kills\)\}\$\{zombieTile\}/);
+    });
+
+    test("every label of the tiles is translated in every language", () => {
+        const keys = [...manager.matchAll(/\btile\("([a-z_]+)"/g)].map(m => m[1]);
+        expect(keys.length).toBeGreaterThanOrEqual(5);
+        const dir = path.join(clientDir, "src/translations");
+        // the zombie figure is new to this fork: English is its only text so far, in both looks
+        for (const file of readdirSync(dir).filter(name => name.endsWith(".hjson"))) {
+            const text = readFileSync(path.join(dir, file), "utf8");
+            for (const key of keys.filter(key => key !== "go_zombie_kills")) {
+                expect(`${file}: ${new RegExp(`^"?${key}"?\\s*:`, "m").test(text)}`).toBe(`${file}: true`);
+            }
+        }
+    });
+});
+
+describe("menu on a short phone: a message from the server", () => {
+    const shortPhones: [string, Viewport][] = [
+        ["iPhone Safari sideways, bars shown", { width: 874, height: 295, safe: { left: 59, right: 59 } }],
+        ["the same in a browser without notch insets", { width: 874, height: 295 }],
+        ["an Android phone with its browser bar", { width: 740, height: 304 }],
+        ["a small phone sideways", { width: 667, height: 320 }],
+        ["shortest phone browser", { width: 640, height: 270 }],
+        ["a wide short window", { width: 800, height: 330 }]
+    ];
+    const message = ["#splash-server-message", "html.touch-device #splash-modals #splash-server-message"];
+
+    test.each(shortPhones)("%s: in the left half, clear of the top row, the column and Loadout", (_name, vp) => {
+        expect(computed(message, "position", vp)).toBe("fixed");
+        const left = lengthAt(computed(message, "left", vp), vp);
+        const top = lengthAt(computed(message, "top", vp), vp);
+        const width = lengthAt(computed(message, "width", vp), vp);
+        const maxHeight = lengthAt(computed(message, "max-height", vp), vp);
+        const [insetLeft, insetRight, insetTop, insetBottom] = [inset(vp, "left"), inset(vp, "right"), inset(vp, "top"), inset(vp, "bottom")];
+
+        expect(left).toBe(insetLeft);
+        // under the top row (44 px), whatever the number of round buttons in it
+        expect(top).toBeGreaterThanOrEqual(insetTop + 44);
+        // the column: min(360px, 50%) of the width between the insets, against the right inset
+        const between = vp.width - insetLeft - insetRight;
+        const columnLeft = vp.width - insetRight - Math.min(360, between / 2);
+        expect(left + width).toBeLessThanOrEqual(columnLeft - 8);
+        expect(width).toBeGreaterThanOrEqual(200);
+        // Loadout (44 px) at the bottom of the left half, which ends 24 px above the bottom inset
+        expect(top + maxHeight).toBeLessThanOrEqual(vp.height - insetBottom - 24 - 44 - 8);
+        expect(computed(message, "overflow", vp)).toBe("hidden");
+        // the character gives the message its place, and Loadout goes to the bottom
+        expect(computed(["html.touch-device #splash-ui.has-message #splash-modals #splash-customize #skin-container"], "display", vp)).toBe("none");
+        expect(computed(["html.touch-device #splash-ui.has-message #splash-modals #splash-customize"], "justify-content", vp)).toBe("flex-end");
+    });
+});
+
+describe("party lobby on a phone: the member tags", () => {
+    test("the Loading and Reconnecting tags are never set below 12 px", () => {
+        const small = decls.filter(d => d.prop === "font-size" && d.selectors.some(s => s.includes("create-team-player-state")) && px(d.value, 99) < 12);
+        expect(small.map(d => `${d.selectors.join(", ")}: ${d.value}`)).toEqual([]);
     });
 });
 
