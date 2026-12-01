@@ -1259,24 +1259,31 @@ function setUpTouchSheets(settingsMenu: JQuery, customizeMenu: JQuery): void {
     }
 
     // Loadout: the chosen section names itself on the sheet, for the stylesheet
-    const markLoadoutSection = (): void => {
-        const active = customizeMenu.find("#customize-tab-bar .tab.active").attr("id") ?? "tab-skins";
+    // (a tab's own click handler, which moves `active`, runs after this one: the tapped tab is named)
+    const markLoadoutSection = (tapped?: string): void => {
+        const active = tapped ?? customizeMenu.find("#customize-tab-bar .tab.active").attr("id") ?? "tab-skins";
         customizeMenu.attr("data-section", active.replace(/^tab-/, ""));
-        // the chosen tile in view
+        // the chosen skin or badge in view (the emote list starts at its top, under the slots)
         const list = document.getElementById("customize-tabs");
-        const chosen = customizeMenu.find(`#${active}-content .selected`).not(".emote-display")[0];
+        const chosen = active === "tab-emotes" ? undefined : customizeMenu.find(`#${active}-content .selected`)[0];
         if (list !== null && chosen !== undefined) {
             const box = list.getBoundingClientRect();
             const tile = chosen.getBoundingClientRect();
             if (tile.top < box.top || tile.bottom > box.bottom) list.scrollTop += tile.top - box.top - 12;
+        } else if (list !== null && active === "tab-emotes") {
+            list.scrollTop = 0;
         }
         // the emote slots work as tap a slot, then an emote: start with the first slot chosen
         if (active === "tab-emotes" && customizeMenu.find("#emote-wheel-container .emote-display.selected").length === 0) {
             customizeMenu.find("#emote-wheel-container .emote-top").trigger("click");
         }
     };
-    customizeMenu.find("#customize-tab-bar .tab").on("click", markLoadoutSection);
-    $("#btn-customize").on("click", markLoadoutSection);
+    customizeMenu.find("#customize-tab-bar .tab").on("click", event => {
+        const tapped = event.currentTarget.id;
+        // after the tab's own handler has shown its content
+        window.setTimeout(() => markLoadoutSection(tapped), 0);
+    });
+    $("#btn-customize").on("click", () => markLoadoutSection());
     markLoadoutSection();
 
     // The character beside the tiles wears the chosen skin
