@@ -1179,7 +1179,9 @@ function showSheet(menu: JQuery): void {
     if (document.activeElement instanceof HTMLElement && !element.contains(document.activeElement)) {
         sheetOpener.set(element, document.activeElement);
     }
-    element.querySelector<HTMLElement>(".dialog-close-btn")?.focus({ preventScroll: true });
+    // The sheet itself takes the focus, not its close control: a control focused by the page
+    // draws a focus ring in WebKit although nobody pressed a key
+    element.focus({ preventScroll: true });
 }
 
 function hideSheet(menu: JQuery): void {
@@ -1291,7 +1293,7 @@ function setUpTouchSheets(settingsMenu: JQuery, customizeMenu: JQuery): void {
 
     // Both sheets: dialogs for assistive technology, with a close control that is a button
     for (const [menu, closeId] of [[settingsMenu, "close-settings"], [customizeMenu, "close-customize"]] as const) {
-        menu.attr({ "role": "dialog", "aria-modal": "true", "aria-labelledby": `${menu.attr("id")}-title` });
+        menu.attr({ "role": "dialog", "aria-modal": "true", "aria-labelledby": `${menu.attr("id")}-title`, "tabindex": "-1" });
         const close = document.getElementById(closeId);
         if (close === null) continue;
         close.setAttribute("role", "button");

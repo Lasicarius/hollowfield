@@ -117,8 +117,21 @@ html.touch-controls {
                     color: inherit;
                     background: palette.$grey_bg;
                 }
+
+                // reached with the Tab key: a ring in the sheet's own colours
+                &:focus-visible {
+                    outline: 2px solid palette.$orange;
+                    outline-offset: -2px;
+                }
             }
         }
+    }
+
+    // A sheet takes the focus when it opens, so the Tab key and a screen reader start inside
+    // it; the sheet draws no ring for that
+    #settings-menu:focus,
+    #customize-menu:focus {
+        outline: none;
     }
 
     @media (prefers-reduced-motion: reduce) {
