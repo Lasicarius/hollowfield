@@ -6,7 +6,7 @@ Paths are relative to the repository root. "u8", "u16", "u24", "u32" are unsigne
 
 ## Scope and versioning
 
-This document describes **`GameConstants.protocolVersion` = 1003** (`common/src/constants.ts`).
+This document describes **`GameConstants.protocolVersion` = 1004** (`common/src/constants.ts`).
 
 This fork numbers its protocol from 1001. Upstream Suroi was at 77 when we forked and counts upward one at a time, so the two ranges cannot meet: an upstream client and one of ours can never look compatible by coincidence. Our versions differ from upstream 77 in the Join packet (see "Join"), in the Update packet's player data (the `zombieKills` field), in what the Kill packet's encoder writes (since 1003, see "Changes by version") and in the `Skins`, `Melees`, `Loots` (built from them), `Emotes`, `Obstacles` and `Buildings` lists (see "Changes by version"). Every other packet is byte-for-byte upstream's.
 
@@ -31,6 +31,7 @@ The version travels as the first two bytes of the Join packet and in the JSON of
 | 1001 | The Join packet starts with the frozen prefix (version, platform, build id) and carries the anonymous player token. `survivor` and `zombie` appended to `Skins`. |
 | 1002 | `zombie_claws` appended to `Melees` (index 26). `Loots` concatenates the item lists with Melees third, so `zombie_claws` is `Loots` index 118 and every `Loots` entry from 118 up (all throwables, healing items, armours, backpacks, scopes, skins and perks) moved up by one. `Loots` has 290 entries. `Emotes` contains one emote per gun, melee and throwable (`common/src/definitions/emotes.ts`), so it gained `zombie_claws` at index 230 and the nine throwable emotes moved up by one (240 entries). Five wrecked vehicles appended at the end of `Obstacles` (indices 491 to 495) and `village_church`, `village_streets` and `village_fields` at the end of `Buildings` (228 to 230). No existing index in those two lists moved. Player data gained the optional `zombieKills` field (see "Player data"). The `zombie` skin gained `noDrop`, `noSwap`, `hideEquipment` and a new `SkinDefinition` field `zombie`. No serializer reads these, so they change behaviour, not layout. |
 | 1003 | The Kill packet encoder no longer writes the `kills` byte for credit state `01` (the credited player is the victim) without an attacker: before, it wrote a byte the decoder never read, and every packet after it in that message was misread (Hazard 1, as it was). The layout the decoder reads did not change, so a decoder written to this document reads both versions' streams; a 1002 server sent the stray byte to it. Only team modes have downed players, and party lobbies now send players into team games, so the case is reachable in normal play. Team ids, one byte on the wire, are now kept from 1 to 255 and reused, with 0 for no team (a zombie); that changes values, not the layout. No definition list changed. |
+| 1004 | Six obstacles appended to `Obstacles` (`wreck_tractor`, `wreck_bus`, `wreck_rotor`, `wreck_tail`, `water_tower`, `grave_cross`; indexes 496 to 501) and three buildings appended to `Buildings` (`village_house_slate`, `village_house_ochre`, `village_scorch`; indexes 231 to 233). No earlier index moved and no packet layout changed, but a client with the shorter lists cannot decode a map that uses the new entries (`readFromStream` throws for an index past the end), so the version moved. The five wrecked vehicles of 1002 kept their indexes; their definitions changed (they can be destroyed and leave a residue), which both sides must agree on. |
 
 Added at 1003 without a bump, because none of it is in the game's byte stream: the close codes 4005 and 4006 on the game socket, the `key` query parameter of `/play`, the lobby message `Loaded` (8), the optional lobby fields `waitMs`, `players[].loaded`, `players[].away` and `Started.key`, the lobby close code 4100, the route `GET /api/ping`, and the build comparison by time in `checkVersion`. An older page that sends no `key` is refused from a party's match. Both sides must therefore run a build with keys for parties to work: during a deploy, a page of the previous build is normally told to update first by the build check (`ENFORCE_CLIENT_BUILD` on, the default), so it never reaches `/play`; with that check off it can still play solo, but every join into its party's match is refused with 403, which it sees as a socket that never opened.
 
@@ -100,7 +101,7 @@ Without `teamID` the answer is a game of the server's matchmaking mode (`teamMod
 Success:
 
 ```json
-{ "success": true, "gameID": 0, "mode": "normal", "address": "wss://play.example.com/game/8001", "region": "eu", "protocolVersion": 1003, "clientBuildId": "a1b2c3d4-xyz", "enforceClientBuild": true }
+{ "success": true, "gameID": 0, "mode": "normal", "address": "wss://play.example.com/game/8001", "region": "eu", "protocolVersion": 1004, "clientBuildId": "a1b2c3d4-xyz", "enforceClientBuild": true }
 ```
 
 `clientBuildId` is absent when the server knows no client build, as in `/api/serverInfo`, and `enforceClientBuild` is then false. Both come from `versionInfo` (`server/src/utils/net.ts`).
@@ -380,14 +381,14 @@ World coordinates: x grows to the right and y grows downwards, so the Input flag
 
 ### Definition references
 
-`ObjectDefinitions.writeToStream` / `readFromStream` (`common/src/utils/objectDefinitions.ts`) write a definition as its index in its list: **u8 when the list has at most 255 entries, u16 when it has 256 or more** (`overLength = count > 255`). The decoder throws `RangeError` for an index past the end. Sizes at protocol versions 1002 and 1003 (1003 changed no list), measured with the real lists:
+`ObjectDefinitions.writeToStream` / `readFromStream` (`common/src/utils/objectDefinitions.ts`) write a definition as its index in its list: **u8 when the list has at most 255 entries, u16 when it has 256 or more** (`overLength = count > 255`). The decoder throws `RangeError` for an index past the end. Sizes at protocol version 1004, measured with the real lists (1003 changed no list; 1004 appended six entries to `Obstacles`, 496 before, and three to `Buildings`, 231 before, without moving an earlier index):
 
 | List | Entries | Index width | Used in |
 | --- | --- | --- | --- |
 | `Loots` | 290 | **2** | Join skin, Input DropItem/UseItem, Pickup, Debug, player active item and action item, loot objects, inventory weapons |
-| `Obstacles` | 496 | **2** | Map objects, obstacle objects, player disguise, Kill weapon (obstacle) |
+| `Obstacles` | 502 | **2** | Map objects, obstacle objects, player disguise, Kill weapon (obstacle) |
 | `Emotes` | 240 | 1 | Joined, Join, Input Emote, Update emotes |
-| `Buildings` | 231 | 1 | Map objects, building objects |
+| `Buildings` | 234 | 1 | Map objects, building objects |
 | `Bullets` | 93 | 1 | Update bullets |
 | `Skins` | 93 | 1 | player full data |
 | `Guns` | 78 | 1 | Kill weapon |
@@ -642,7 +643,7 @@ Always present in practice: `Player.secondUpdate` always sets `pingSeq` and `blo
 
 | Field | Encoding | Bytes | Cond. | Meaning |
 | --- | --- | --- | --- | --- |
-| presence bits | `ceil(itemKeysLength / 8)` u8 groups | 5 at versions 1002 and 1003 | | `itemKeysLength` = 33. Bit `k mod 8` of byte `k div 8` is set when item key `k` has a count above 0. Key order is `itemKeys` (`common/src/defaultInventory.ts`): HealingItems, Ammos, Scopes, Throwables, each in list order. At versions 1002 and 1003 that is keys 0 to 4 HealingItems (`Loots` indices 128 to 132), 5 to 18 Ammos (78 to 91), 19 to 23 Scopes (148 to 152) and 24 to 32 Throwables (119 to 127). The lists are the full `HealingItems`, `Ammos`, `Scopes` and `Throwables` definition lists, with nothing filtered out. Bits past the last key are 0. |
+| presence bits | `ceil(itemKeysLength / 8)` u8 groups | 5 at versions 1002 to 1004 | | `itemKeysLength` = 33. Bit `k mod 8` of byte `k div 8` is set when item key `k` has a count above 0. Key order is `itemKeys` (`common/src/defaultInventory.ts`): HealingItems, Ammos, Scopes, Throwables, each in list order. At versions 1002 and 1003 that is keys 0 to 4 HealingItems (`Loots` indices 128 to 132), 5 to 18 Ammos (78 to 91), 19 to 23 Scopes (148 to 152) and 24 to 32 Throwables (119 to 127). The lists are the full `HealingItems`, `Ammos`, `Scopes` and `Throwables` definition lists, with nothing filtered out. Bits past the last key are 0. |
 | counts | u16 each | 2 per set bit | | in key order |
 | scope | `Scopes` index | 1 | | active scope |
 

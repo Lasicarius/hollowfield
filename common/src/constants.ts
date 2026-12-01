@@ -21,7 +21,11 @@ export const GameConstants = {
     //   1003: the kill packet no longer writes a kills byte its decoder skips
     //         (a self-downed player who dies with no attacker); the server's
     //         byte stream changed, the layout the decoder reads did not
-    protocolVersion: 1003,
+    //   1004: wreck_tractor, wreck_bus, wreck_rotor, wreck_tail, water_tower and
+    //         grave_cross appended to Obstacles; village_house_slate,
+    //         village_house_ochre and village_scorch appended to Buildings (no
+    //         earlier index moved); the five wrecks of 1002 can be destroyed
+    protocolVersion: 1004,
     tps: 40,
     gridSize: 32,
     maxPosition: 1924,
