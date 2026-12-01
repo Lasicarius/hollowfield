@@ -98,6 +98,8 @@ Query: `protocol` (the client's `protocolVersion`), `build` (its build id), `pla
 
 Without `teamID` the answer is a game of the server's matchmaking mode (`teamMode`), never a party's game. With `teamID` it is the game that party's leader started, in whatever mode the server runs, for as long as that game takes joins; before the start, after it stops taking joins, or once an unstarted game nobody is in has been idle for 15 seconds and the lobby was handed it more than 15 seconds ago, the answer is `no_game_available` and the leader must start again. Asking for an unknown code counts against the address: after 20 unknown codes in a minute (and, while the budget over all addresses, a burst of 600 refilled at 10 a second, is spent, after one), any request with a `teamID` from that address gets `429 {"success": false, "reason": "rate_limited"}` until the minute is over. A code that exists never counts.
 
+Without `teamID`, a server configured with `maxGameRequests` (`{ "count", "duration" }`; the shipped config allows 5 in 10 seconds) answers `429 {"success": false, "reason": "rate_limited", ...}` to an address that has already sent `count` such requests in the current window (a fixed window), and does not look for a game for it. Addresses count as for every per-address limit: IPv4 whole, IPv6 by its /64. A request the version check refuses (`update_required`) is not counted, nor is a request whose address the server cannot tell (its configured address header is missing), nor any request with a `teamID`. The client waits and asks again, as for `no_game_available`, and does not move to another region for it.
+
 Success:
 
 ```json
@@ -114,7 +116,7 @@ Refusal:
 | --- | --- |
 | `update_required` | The stated `protocol` or `build` is not acceptable. `mismatch` is `"protocol"` or `"build"`, and `protocolVersion` and `clientBuildId` say what the server accepts. The client must show its update screen and must not open a socket. |
 | `no_game_available` | Every game slot is busy, or the party with that `teamID` has no game that takes joins. Try again later. |
-| `rate_limited` | HTTP 429: too many unknown lobby codes from this address (only with `teamID`). The body also carries `protocolVersion`, `clientBuildId` and `enforceClientBuild`. Try again in a minute. |
+| `rate_limited` | HTTP 429. With `teamID`: too many unknown lobby codes from this address; try again in a minute. Without `teamID`: too many plain requests from this address in the window (`maxGameRequests`); try again after a few seconds. The body also carries `protocolVersion`, `clientBuildId` and `enforceClientBuild`. |
 
 Both sides decide with the same function, `checkVersion` in `common/src/handshake.ts`: the protocol versions must be equal, and if `enforceClientBuild` is true the client's build must not be older than the server's (`isOlderBuild`). Build ids of the form `<commit>-<unix seconds>` (a lowercase hexadecimal commit of 7 or more characters, a dash, ten digits, `buildTime`; with the 32-character limit on a build id, `BUILD_ID_MAX_LENGTH`, the commit has at most 21 characters) are ordered by their time, so a client newer than the server is let in; any other id, or two ids with the same time, must be equal. The deploy scripts make ids of that form (an 8-character commit). A local build made without `BUILD_ID` gets `<8-character commit>-<seconds in base 36>` or `b-<base 36>` (`resolveBuildId` in `client/vite/plugins/build-info-plugin.ts`), which has no time this rule can read, so it is compared for equality only and a newer such client is not let in.
 
