@@ -12,7 +12,10 @@
     party only ever a squad game, also while a game of the other mode is being
     built and after a slot is reused), who may enter a party's game, lobby
     names that could become markup, an unstarted game nobody uses (also while
-    its party keeps asking for it), and a game worker that dies or hangs while its game is built.
+    its party keeps asking for it), an unstarted game an earlier party left (a
+    later party and the same party get into it, also one handed it just before
+    it turns idle, while the hand-out still holds nothing against plain Play),
+    and a game worker that dies or hangs while its game is built.
 
     Until squad games have bots, a squad game only starts with two parties, so
     the match checks here use two parties.
@@ -1671,6 +1674,186 @@ async function addressLimit(): Promise<void> {
     }
 }
 
+/**
+ * An unstarted game an earlier party left (or nobody connected to), handed to a
+ * party more than `partyHoldMs` (30 s) after that game's first party hand-out,
+ * so the hand-out keeps nothing busy. Three servers run side by side to keep the
+ * waits short; their checks are reported in order once all three are done.
+ */
+async function staleGames(): Promise<void> {
+    console.log("\nAn unstarted game an earlier party left");
+    type Result = [name: string, ok: boolean, detail: string];
+    const forgot = (server: TestServer, reason: string): string[] =>
+        server.output().split("\n").filter(line => line.includes("A party lobby forgot game") && line.includes(reason));
+
+    // A party that joins and leaves before the start, and one that never connects:
+    // later parties, and the same party again, still get into that game
+    const reuse = async(): Promise<Result[]> => {
+        const out: Result[] = [];
+        const server = await startServer("stale", 18460, {
+            map: "village", minTeamsToStart: 2, maxGames: 3, maxPlayersPerGame: 80, parties: { teamMode: "squad", maxSize: 4 }
+        });
+        try {
+            const A = await newLobby(server, { name: "a0" });
+            const a1 = await joinLobby(server, A.code, { name: "a1" });
+            const firstAt = Date.now();
+            const startedA = await startParty(A.leader);
+            const ga = await getGame(server, A.code);
+            const p0 = await joinedMode(ga.address ?? "", "a0", A.code, keyOf(A.leader));
+            const p1 = await joinedMode(ga.address ?? "", "a1", A.code, keyOf(a1));
+            await sleep(1500);
+            p0.player.leave();
+            p1.player.leave();
+            const C = await newLobby(server, { name: "c0" });
+            const startedC = await startParty(C.leader);
+            const gc = await getGame(server, C.code);
+            C.leader.socket.close(LOBBY_LEAVE_CODE);
+            out.push(["party A joins and leaves before the start; lobby C is sent to the same game and nobody connects",
+                startedA === "started" && ga.gameID === 1 && p0.teamMode === TeamMode.Squad && p1.teamMode === TeamMode.Squad
+                && startedC === "started" && gc.gameID === ga.gameID,
+                `${startedA} ${JSON.stringify(ga)} ${JSON.stringify(p0.player.joined)} ${JSON.stringify(p1.player.joined)} ${startedC} ${JSON.stringify(gc)}`]);
+
+            // Past the 30 s after the first hand-out and 15 s after the game emptied: the game is idle
+            await sleep(Math.max(0, firstAt + 32000 - Date.now()));
+            const B = await newLobby(server, { name: "b0" });
+            const b1 = await joinLobby(server, B.code, { name: "b1" });
+            const startedB = await startParty(B.leader);
+            const bAt = Date.now();
+            const gb = await getGame(server, B.code);
+            const gbMember = await getGame(server, B.code);
+            out.push(["S1: a new lobby is Started into the idle game, and its code gives that game to the leader and the member",
+                startedB === "started" && keyOf(b1) !== undefined && gb.success === true && gb.gameID === ga.gameID
+                && gbMember.success === true && gbMember.gameID === ga.gameID,
+                `${startedB} ${JSON.stringify(gb)} ${JSON.stringify(gbMember)}`]);
+
+            const startedA2 = await startParty(A.leader);
+            const ga2 = await getGame(server, A.code);
+            out.push(["S3: lobby A, whose game emptied, presses Start again and its code gives that game",
+                startedA2 === "started" && a1.count(CustomTeamMessages.Started) === 2 && ga2.success === true && ga2.gameID === ga.gameID,
+                `${startedA2} ${JSON.stringify(ga2)}`]);
+
+            await sleep(Math.max(0, bAt + 10000 - Date.now()));
+            const gbLater = await getGame(server, B.code);
+            out.push(["S4: 10 s after B's Start, with nobody connected, B's code still gives the game",
+                gbLater.success === true && gbLater.gameID === ga.gameID, JSON.stringify(gbLater)]);
+
+            const address = gb.address ?? ga.address ?? "";
+            const q0 = await joinedMode(address, "b0", B.code, keyOf(B.leader));
+            const q1 = await joinedMode(address, "b1", B.code, keyOf(b1));
+            const r0 = await joinedMode(address, "a0", A.code, keyOf(A.leader));
+            const r1 = await joinedMode(address, "a1", A.code, keyOf(a1));
+            await until(() => q0.player.maxAlive > 2, 10000);
+            out.push(["S2: B's members join that game with their keys as one squad team, and bots arrive",
+                q0.teamMode === TeamMode.Squad && q0.teamID !== undefined && q0.teamID === q1.teamID && q0.player.maxAlive > 2,
+                `${JSON.stringify(q0.player.joined)} / ${JSON.stringify(q1.player.joined)}, at most ${q0.player.maxAlive} alive`]);
+            out.push(["S3: A's members get back in with their new keys, as one team of their own",
+                r0.teamMode === TeamMode.Squad && r0.teamID !== undefined && r0.teamID === r1.teamID && r0.teamID !== q0.teamID,
+                `${JSON.stringify(r0.player.joined)} / ${JSON.stringify(r1.player.joined)}`]);
+            const lobbyCodes = [A.code, B.code, C.code];
+            out.push(["the server log names no lobby code when a lobby forgets its game",
+                !server.output().split("\n").some(line => line.includes("A party lobby forgot game") && lobbyCodes.some(c => line.includes(c))), ""]);
+            for (const p of [q0, q1, r0, r1]) p.player.leave();
+            for (const l of [A.leader, a1, B.leader, b1]) l.socket.close(LOBBY_LEAVE_CODE);
+        } finally {
+            await server.stop();
+        }
+        return out;
+    };
+
+    // Parties started against the same unstarted game at 0, 14, 28 and 42 s: the
+    // last one is handed it without a refresh, just before it turns idle
+    const nearIdle = async(): Promise<Result[]> => {
+        const out: Result[] = [];
+        const server = await startServer("stale-near", 18470, { parties: { teamMode: "squad", maxSize: 4 }, maxGames: 2 });
+        try {
+            const firstAt = Date.now();
+            const lobbies: Awaited<ReturnType<typeof newLobby>>[] = [];
+            const games: GameAnswer[] = [];
+            const starts: string[] = [];
+            for (const offset of [0, 14000, 28000, 42000]) {
+                await sleep(Math.max(0, firstAt + offset - Date.now()));
+                const lobby = await newLobby(server, { name: `p${lobbies.length}` });
+                lobbies.push(lobby);
+                starts.push(await startParty(lobby.leader));
+                games.push(await getGame(server, lobby.code));
+            }
+            const last = lobbies[3];
+            const lastAt = Date.now();
+            out.push(["four lobbies started at 0, 14, 28 and 42 s are all sent to the same game",
+                starts.every(s => s === "started") && games.every(g => g.success === true && g.gameID === 1),
+                `${starts.join(" ")} ${JSON.stringify(games)}`]);
+            const lookups: GameAnswer[] = [];
+            for (const after of [5000, 10000]) {
+                await sleep(Math.max(0, lastAt + after - Date.now()));
+                lookups.push(await getGame(server, last.code));
+            }
+            out.push(["the last of them, handed the game just before it turned idle, still gets it 5 and 10 s after its Start",
+                lookups.every(g => g.success === true && g.gameID === 1), JSON.stringify(lookups)]);
+
+            // S5: the grace ends 15 s after the hand-out if nobody connected
+            await sleep(Math.max(0, lastAt + 16500 - Date.now()));
+            const after = await getGame(server, last.code);
+            const again = await getGame(server, last.code);
+            out.push(["S5: 16.5 s after the hand-out with nobody in the game, its code gives no game",
+                after.success === false && after.reason === "no_game_available" && again.success === false, JSON.stringify(after)]);
+            const lines = forgot(server, "");
+            out.push(["the server log says once that the lobby forgot game 1 because nobody connected in time",
+                lines.length === 1 && lines[0].includes("game 1: nobody connected in time") && !lines[0].includes(last.code), lines.join(" | ")]);
+            const restarted = await startParty(last.leader);
+            const gAgain = await getGame(server, last.code);
+            out.push(["S5: that lobby's next Start gets a game again", restarted === "started" && gAgain.success === true,
+                `${restarted} ${JSON.stringify(gAgain)}`]);
+            for (const l of lobbies) l.leader.socket.close(LOBBY_LEAVE_CODE);
+        } finally {
+            await server.stop();
+        }
+        return out;
+    };
+
+    // S6: with no slot free, the stale game handed to a party is still not held:
+    // plain Play gets the slot rebuilt before anyone connects, and the party's claim ends
+    const contention = async(): Promise<Result[]> => {
+        const out: Result[] = [];
+        const server = await startServer("stale-full", 18466, { parties: { teamMode: "squad", maxSize: 4 }, maxGames: 2, maxPlayersPerGame: 2 });
+        try {
+            const A = await newLobby(server, { name: "a0" });
+            const firstAt = Date.now();
+            const startedA = await startParty(A.leader);
+            const ga = await getGame(server, A.code);
+            const p0 = await joinedMode(ga.address ?? "", "a0", A.code, keyOf(A.leader));
+            await sleep(1000);
+            p0.player.leave();
+            const s1 = await joinedMode((await getGame(server)).address ?? "", "solo1");
+            const s2 = await joinedMode((await getGame(server)).address ?? "", "solo2");
+            await sleep(Math.max(0, firstAt + 32000 - Date.now()));
+            const B = await newLobby(server, { name: "b0" });
+            const startedB = await startParty(B.leader);
+            const plain = await getGame(server);
+            const s3 = plain.address === undefined ? undefined : await joinedMode(plain.address, "solo3");
+            const gb = await getGame(server, B.code);
+            const gbAgain = await getGame(server, B.code);
+            out.push(["S6: with every slot taken, a lobby handed the stale game holds nothing: plain Play gets that slot rebuilt as solo",
+                startedA === "started" && ga.gameID === 1 && p0.teamMode === TeamMode.Squad
+                && s1.teamMode === TeamMode.Solo && s2.teamMode === TeamMode.Solo && startedB === "started"
+                && plain.success === true && plain.gameID === 1 && s3?.teamMode === TeamMode.Solo,
+                `${startedA} ${JSON.stringify(ga)} ${startedB} ${JSON.stringify(plain)} ${JSON.stringify(s3?.player.joined)}`]);
+            out.push(["S6: the lobby's code then gives no game", gb.success === false && gb.reason === "no_game_available"
+                && gbAgain.success === false, `${JSON.stringify(gb)} ${JSON.stringify(gbAgain)}`]);
+            const lines = forgot(server, "its slot was rebuilt");
+            out.push(["the server log says once that the lobby forgot game 1 because its slot was rebuilt",
+                lines.length === 1 && lines[0].includes("game 1:") && !lines[0].includes(B.code), lines.join(" | ")]);
+            for (const p of [s1, s2, s3]) p?.player.leave();
+            for (const l of [A.leader, B.leader]) l.socket.close(LOBBY_LEAVE_CODE);
+        } finally {
+            await server.stop();
+        }
+        return out;
+    };
+
+    const parts = await Promise.all([reuse(), nearIdle(), contention()]);
+    for (const [name, ok, detail] of parts.flat()) check(name, ok, detail);
+}
+
 async function main(): Promise<void> {
     const only = process.argv.slice(2);
     const runs: [string, () => Promise<void>][] = [
@@ -1683,6 +1866,7 @@ async function main(): Promise<void> {
         ["pinned", pinned],
         ["guards", guards],
         ["idle", idleSlots],
+        ["stale", staleGames],
         ["dead", deadWorkers],
         ["ready", readiness],
         ["kept", keptPlaces],
