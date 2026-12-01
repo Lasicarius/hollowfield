@@ -92,7 +92,8 @@ const WRECKS = ["wreck_car_1", "wreck_car_2", "wreck_car_burnt", "wreck_van", "w
 const STRENGTH: Record<(typeof WRECKS)[number], number> = {
     wreck_car_1: 350,
     wreck_car_2: 350,
-    wreck_car_burnt: 250,
+    // Above the strength up to which bots break loot containers, like every other wreck
+    wreck_car_burnt: 300,
     wreck_van: 450,
     wreck_helicopter: 900,
     wreck_tractor: 350,
@@ -113,6 +114,7 @@ async function main(): Promise<void> {
     const { Game } = await import("../../server/src/game");
     const { getLootFromTable } = await import("../../server/src/utils/lootHelpers");
     const { VillageRoleTables } = await import("../../server/src/data/villageMap");
+    const { Tuning } = await import("../../server/src/data/tuning");
 
     type GameT = InstanceType<typeof Game>;
     type Vector = ReturnType<typeof Vec>;
@@ -242,6 +244,9 @@ async function main(): Promise<void> {
             def.health === STRENGTH[id] && !def.indestructible && def.hasLoot === true && !def.reflectBullets && !def.noResidue
             && def.lootTable !== undefined,
             `health ${def.health}, indestructible ${def.indestructible}, reflectBullets ${def.reflectBullets}`);
+        // Bots break loot containers up to a strength; no wreck is one of them, so none is a special case
+        check(`${id}: stronger than the loot containers bots break open (${Tuning.bots.containerMaxHealth})`,
+            def.health > Tuning.bots.containerMaxHealth, `health ${def.health}`);
 
         // Bullets: a gun from 25 units away
         {

@@ -7785,7 +7785,7 @@ export const Obstacles = new ObjectDefinitions<ObstacleDefinition>(([
     ...([
         ["wreck_car_1", "Wrecked Car", 350, "village_wreck_car", RectangleHitbox.fromRect(25.4, 10.1)],
         ["wreck_car_2", "Wrecked Car", 350, "village_wreck_car", RectangleHitbox.fromRect(25.4, 10.1)],
-        ["wreck_car_burnt", "Burnt-out Car", 250, "village_wreck_car", RectangleHitbox.fromRect(25.4, 10.1)],
+        ["wreck_car_burnt", "Burnt-out Car", 300, "village_wreck_car", RectangleHitbox.fromRect(25.4, 10.1)],
         ["wreck_van", "Wrecked Van", 450, "village_wreck_van", RectangleHitbox.fromRect(29.4, 11.7)],
         ["wreck_helicopter", "Crashed Helicopter", 900, "village_wreck_helicopter", new GroupHitbox(
             RectangleHitbox.fromRect(22.2, 9.8, Vec(2.46, 0.19)), // fuselage
