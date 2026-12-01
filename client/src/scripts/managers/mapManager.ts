@@ -481,7 +481,7 @@ class MapManagerClass {
                     }
                 }
             );
-            text.alpha = 0.7;
+            text.alpha = MapManagerClass.PLACE_NAME_ALPHA;
             text.anchor.set(0.5);
             text.position = place.position;
 
@@ -735,8 +735,37 @@ class MapManagerClass {
         this.updatePosition();
         this.updateTransparency();
 
+        const nameScale = this._placeNameScale() / this.container.scale.x;
         for (const text of this.placesContainer.children) {
-            text.scale.set(1 / this.container.scale.x);
+            text.scale.set(nameScale);
+            text.alpha = MapManagerClass.PLACE_NAME_ALPHA;
+        }
+        this._fadePlaceNames();
+    }
+
+    private static readonly PLACE_NAME_ALPHA = 0.7;
+
+    /**
+     * How large the names of places are drawn, as a share of their full size. With touch
+     * controls the big map is as tall as a phone held sideways and the minimap is about a
+     * hundred pixels across: at full size the names run into each other on the one and
+     * cover the other.
+     */
+    private _placeNameScale(): number {
+        if (!InputManager.isMobile) return 1;
+        if (!this._expanded) return 0.62;
+        return Numeric.clamp(Numeric.min(window.innerWidth, window.innerHeight) / 580, 0.7, 1);
+    }
+
+    /**
+     * On a phone's small minimap the name of the place the player stands in would lie on the
+     * player's own marker: there a name fades out as the player comes near it.
+     */
+    private _fadePlaceNames(): void {
+        if (this._expanded || !InputManager.isMobile) return;
+        for (const text of this.placesContainer.children) {
+            const distance = Math.hypot(text.position.x - this._position.x, text.position.y - this._position.y);
+            text.alpha = MapManagerClass.PLACE_NAME_ALPHA * Numeric.clamp((distance - 25) / 25, 0, 1);
         }
     }
 
@@ -758,6 +787,7 @@ class MapManagerClass {
 
         this.container.position.set(0, 0);
         this._objectsContainer.position.copyFrom(Vec.scale(pos, -1));
+        this._fadePlaceNames();
     }
 
     private readonly _uiCache = Object.freeze({
