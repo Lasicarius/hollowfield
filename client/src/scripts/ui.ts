@@ -37,7 +37,7 @@ import { canRequestFullscreen, html, requestFullscreen } from "./utils/misc";
 import { motionWithoutPermission, setUpMobile } from "./utils/mobile";
 import { inShell, openOutside, post, shellShareAddress } from "./utils/nativeShell";
 import { bindPress, bindTap, dispatchHaptic, startHold, TouchHud } from "./utils/touchHud";
-import { addressParty, addressWithParty, deferred, inviteLink, inviteRegionAtStart, isPartyCode, LobbyAttempts, lobbyRefusal, MATCHMAKING_RETRY_DELAYS, matchmakingRetryDelay, partyCodeFromText, refusalOutcome, rememberAddressParty, rememberInviteRegion, type Deferred, type PartyCodeStore } from "./utils/partyLink";
+import { addressParty, addressWithParty, deferred, inviteLink, inviteRegionAtStart, isPartyCode, LobbyAttempts, lobbyRefusal, MATCHMAKING_RETRY_DELAYS, matchmakingRetryDelay, partyCodeFromText, plainPlayRefusal, refusalOutcome, rememberAddressParty, rememberInviteRegion, type Deferred, type PartyCodeStore } from "./utils/partyLink";
 import { bootstrapAddresses, chooseAutomatic, cleanRegionList, failoverRegions, isRegionId, measureRegion, readRemembered, rememberedText, resolveRegion, signalLevel, versionUse, type Candidate, type ChoiceSource, type PingResult, type PingTools, type RememberedChoice } from "./utils/regionChoice";
 import { spritesheetLoadPromise, spritesheetsLoaded } from "./utils/pixi";
 import { Boot } from "./utils/boot";
@@ -1763,8 +1763,12 @@ export async function setUpUI(): Promise<void> {
         });
         if (partyCode) query.set("teamID", partyCode);
 
+        /** Whether the region last asked by `askForGame` said at least once, in those tries, that it has no free match */
+        let fullSeen = false;
+
         /** Asks `target` for a game, waiting and asking again while every match there is full. */
         const askForGame = async(target: RegionInfo): Promise<GetGameResponse | undefined> => {
+            fullSeen = false;
             let answer: GetGameResponse | undefined;
             for (let attempt = 0; ; attempt++) {
                 answer = undefined;
@@ -1785,6 +1789,7 @@ export async function setUpUI(): Promise<void> {
                 // too often for a moment: wait a little and ask again. A party's match is not
                 // retried: it either takes the party or it is gone.
                 const noGame = answer?.success === false && answer.reason === "no_game_available";
+                if (noGame) fullSeen = true;
                 const limited = answer?.success === false && answer.reason === "rate_limited";
                 const delay = (noGame || limited) && partyCode === undefined ? matchmakingRetryDelay(attempt) : undefined;
                 if (delay === undefined) return answer;
@@ -1797,6 +1802,8 @@ export async function setUpUI(): Promise<void> {
         };
 
         let response = await askForGame(region);
+        // Read before any other region is asked
+        const homeFull = fullSeen;
 
         // Only this page's own server, or a party's region (a party cannot move), sends the
         // player to the update screen. Another region that refuses this build is passed
@@ -1808,14 +1815,15 @@ export async function setUpUI(): Promise<void> {
 
         // No free match, or the region refused: the next nearest region under the limit
         // is tried, and the player is told in one line. A party stays in its own region,
-        // and so does a player refused for asking too often from this address: that is
-        // about the address, not the region.
-        const rateLimited = response?.success === false && response.reason === "rate_limited";
+        // and so does a player whose region only refused this address for asking too
+        // often: that is about the address, not the region (`plainPlayRefusal`). A region
+        // that said it is full is left even if its last answer was such a refusal.
+        const refusal = plainPlayRefusal(response?.success === false ? response.reason : undefined, homeFull);
         let movedNotice: string | undefined;
-        if (!response?.success && partyCode === undefined && !rateLimited) {
+        if (!response?.success && partyCode === undefined && refusal.moveOn) {
             const tried = new Set([region.id]);
             const from = region;
-            const full = response?.success === false && response.reason === "no_game_available";
+            const full = homeFull;
             for (;;) {
                 const nextId = failoverRegions(
                     region.id,
@@ -1861,11 +1869,7 @@ export async function setUpUI(): Promise<void> {
                 partyJoinFailed();
                 return;
             }
-            backToMenu(
-                rateLimited
-                    ? "network_busy"
-                    : response?.success === false && response.reason === "no_game_available" ? "servers_busy" : "msg_err_finding"
-            );
+            backToMenu(refusal.message);
             return;
         }
 

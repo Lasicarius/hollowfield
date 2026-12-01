@@ -181,6 +181,30 @@ export function matchmakingRetryDelay(attempt: number): number | undefined {
     return Number.isInteger(attempt) && attempt >= 0 ? MATCHMAKING_RETRY_DELAYS[attempt] : undefined;
 }
 
+/** What plain Play does once its region's tries are over without a game. */
+export interface PlainPlayRefusal {
+    /** Whether the next nearest region is asked */
+    readonly moveOn: boolean
+    /** The message for the menu when no region gave a game */
+    readonly message: "servers_busy" | "network_busy" | "msg_err_finding"
+}
+
+/**
+ * Decides what plain Play does when its region gave no game. `reason` is the reason of
+ * the region's last answer (undefined when it did not answer) and `full` says whether
+ * the region answered at least once, in these tries, that it has no free match. A full
+ * region is left for the next nearest one whatever its last answer was, and the player
+ * is told that the matches are full. A region that only refused this address for asking
+ * too often is not left: that is about the address, not the region.
+ */
+export function plainPlayRefusal(reason: string | undefined, full: boolean): PlainPlayRefusal {
+    const limited = reason === "rate_limited";
+    return {
+        moveOn: full || !limited,
+        message: full ? "servers_busy" : limited ? "network_busy" : "msg_err_finding"
+    };
+}
+
 /** Why a party lobby could not be opened or joined. */
 export type LobbyRefusal = "full" | "gone" | "locked" | "off" | "busy" | "wait" | "unknown";
 

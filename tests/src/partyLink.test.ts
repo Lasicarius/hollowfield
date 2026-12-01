@@ -17,6 +17,7 @@ import {
     matchmakingRetryDelay,
     partyCodeFromHash,
     partyCodeFromText,
+    plainPlayRefusal,
     refusalOutcome,
     rememberAddressParty
 } from "../../client/src/scripts/utils/partyLink";
@@ -264,5 +265,24 @@ describe("a late answer about a refused lobby", () => {
         expect(refusalOutcome({ lobbyOpen: false, joining: false, inMatch: true })).toBe("none");
         expect(refusalOutcome({ lobbyOpen: false, joining: true, inMatch: true })).toBe("none");
         expect(refusalOutcome({ lobbyOpen: true, joining: false, inMatch: false })).toBe("none");
+    });
+});
+
+describe("plain Play when its region gave no game", () => {
+    test("a full region is left for the next one, and the player is told the matches are full", () => {
+        expect(plainPlayRefusal("no_game_available", true)).toEqual({ moveOn: true, message: "servers_busy" });
+    });
+
+    test("a region that only refused this address for asking too often is not left", () => {
+        expect(plainPlayRefusal("rate_limited", false)).toEqual({ moveOn: false, message: "network_busy" });
+    });
+
+    test("a region that said it is full is left even when its last answer was that refusal", () => {
+        expect(plainPlayRefusal("rate_limited", true)).toEqual({ moveOn: true, message: "servers_busy" });
+    });
+
+    test("a region that did not answer, or refused for another reason, is left with the plain error", () => {
+        expect(plainPlayRefusal(undefined, false)).toEqual({ moveOn: true, message: "msg_err_finding" });
+        expect(plainPlayRefusal("origin_not_allowed", false)).toEqual({ moveOn: true, message: "msg_err_finding" });
     });
 });
