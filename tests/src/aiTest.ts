@@ -686,6 +686,11 @@ async function child(): Promise<void> {
                     if (!openGround(nav, c.x, c.y, Layer.Ground) || brain.places.placeAt(c.x, c.y, Layer.Ground) !== undefined) continue;
                     const here = { x: c.x, y: c.y, layer: Layer.Ground };
                     if (zs.some(o => dist(o.player.position, c) < Tuning.zombies.sightRange + 8 && nav.hasLineOfSight({ x: o.player.position.x, y: o.player.position.y, layer: o.player.layer }, here))) continue;
+                    // The way out must be through a door, and short: some buildings (the barn)
+                    // also have openings without one, and a zombie in them need not open anything
+                    const from = { x: zp.position.x, y: zp.position.y, layer: zp.layer };
+                    const way = nav.findPath(from, here);
+                    if (way === undefined || way.doors.length === 0 || way.length > 80 || nav.findPath(from, here, { doors: false }) !== undefined) continue;
                     spot = c;
                 }
                 if (spot !== undefined) { chosen = z; break; }
