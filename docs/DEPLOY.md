@@ -304,7 +304,7 @@ A stale client is the failure this setup is built to avoid. The rules:
 | --- | --- | --- |
 | `scripts/`, `styles/`, `fonts/`, `assets/`, `img/atlases/`, `audio/atlases/` | `immutable`, one year | Every name contains a content hash, so a changed file has a new name. `assets/` is where the build puts any other file it hashes (an imported sound or image). |
 | `config.js`, `build.json` | `no-store` | They change without the client being rebuilt. |
-| Everything else: `index.html`, the other pages, the unhashed images under `img/` that the HUD shows, loose audio | `no-cache` (always revalidate) | `index.html` names the hashed files; if it is cached, nothing updates. The unhashed images are small and revalidation is cheap. |
+| Everything else: `index.html`, the other pages, the unhashed images under `img/` (those the HUD shows, and the menu's pictures under `img/backgrounds/`), loose audio | `no-cache` (always revalidate) | `index.html` names the hashed files; if it is cached, nothing updates. The unhashed images are small and revalidation is cheap. |
 
 Do not put a CDN or proxy in front that overrides these headers for `index.html`, `config.js` or `build.json`. `tests/src/cacheRulesCheck.ts` places every file of a build under these rules and fails when a file cached for a year has no hash in its name.
 
@@ -414,7 +414,7 @@ DEPLOY_REF=<commit> ART_OVERLAY_DIR=/path/to/private/overlay sh deploy/railway-u
 - Each match runs in its own process; nothing pins a process to a core. `maxGames` (or `MAX_GAMES`) is how many matches run at once; NGINX's pattern above allows up to 99. A slot is held for a whole match but takes new players only during the join window (about 25 seconds on the village), so the slots run out long before the hardware does if `maxGames` is low.
 - A busy village match costs about 0.1 to 0.2 of a CPU and about 130 to 230 MB for its process (measured on staging). The container on staging saw a limit of 8 vCPU and 8 GB; Railway's price page (https://railway.com/pricing) states the current limit per service for each plan, which is higher on the Hobby plan today. Check it there before relying on more than 8.
 - Each player costs about 1 to 6 kB/s down and 0.3 kB/s up in payload, plus framing.
-- Everything a player has to download before a first match is about 11 to 15 MB in the `normal` mode. `SPRITESHEET_MODES` keeps unused modes out of the build but does not shrink that; the audio atlas is the largest part.
+- Everything a player has to download before a first match is about 11 to 15 MB in the `normal` mode. `SPRITESHEET_MODES` keeps unused modes out of the build but does not shrink that; the audio atlas is the largest part. A phone or tablet also fetches the menu's picture, `img/backgrounds/menu-wide.jpg` (about 76 KB), while its loading screen shows.
 - Regions are separate deployments of this whole stack, each listing the others in `REGIONS` (see "Regions").
 
 **How many full matches one instance holds.** Measure it on staging, from one machine, with no rebuild. Tell anyone playing there first: every variable change restarts the service and ends their match.
