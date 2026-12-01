@@ -497,8 +497,17 @@ if (Cluster.isPrimary && require.main === module) {
     // whose address is unknown (the configured address header was missing) is
     // not counted: all of those would share one count and throttle every
     // player together. Refusals are logged as a count, at most once a minute.
-    const gameRequests = Config.maxGameRequests
-        ? new RateLimiter(Config.maxGameRequests.count, Config.maxGameRequests.duration)
+    // A count below 1 would refuse every plain Play, so such a setting is
+    // ignored with a warning, as is a window that is not above 0 ms.
+    const gameRequestLimit = Config.maxGameRequests;
+    const gameRequestLimitValid = gameRequestLimit !== undefined
+        && Number.isFinite(gameRequestLimit.count) && gameRequestLimit.count >= 1
+        && Number.isFinite(gameRequestLimit.duration) && gameRequestLimit.duration > 0;
+    if (gameRequestLimit !== undefined && !gameRequestLimitValid) {
+        ConfigProblems.push(`maxGameRequests ${JSON.stringify(gameRequestLimit).slice(0, 80)}: count must be at least 1 and duration above 0; plain Play requests are not limited`);
+    }
+    const gameRequests = gameRequestLimitValid
+        ? new RateLimiter(gameRequestLimit.count, gameRequestLimit.duration)
         : undefined;
     const gameRequestRefusals = { count: 0, loggedAt: 0 };
     const gameRequestRefused = (): void => {
