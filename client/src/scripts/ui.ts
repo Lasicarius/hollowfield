@@ -1148,18 +1148,24 @@ export async function finalizeUI(): Promise<void> {
 
 // --- Settings and loadout as sheets on phones and tablets -------------------------------------
 //
-// On a touch device (the same test that puts `touch-device` on <html>) the settings and the
-// loadout dialogs open over the whole screen as sheets (scss/pages/client/sheets-touch.scss):
-// a list of sections and the chosen section. The inputs stay where they are in the page, with
-// their ids and listeners; a settings section shows the rows marked for it with `data-sheet`.
-// On a desktop none of this runs and both dialogs open and close as before.
+// On a touch device that uses the touch controls (the test that puts `touch-controls` on
+// <html>) the settings and the loadout dialogs open over the whole screen as sheets
+// (scss/pages/client/sheets-touch.scss): a list of sections and the chosen section. The
+// inputs stay where they are in the page, with their ids and listeners; a settings section
+// shows the rows marked for it with `data-sheet`. On a desktop, and on a touch device whose
+// player turned the touch controls off to play with a keyboard and mouse, none of this runs
+// and both dialogs open and close as before (key bindings and crosshairs included).
 
-const touchSheets = isMobile.any;
+/** Set once by setUpTouchSheets, before any dialog can be opened. */
+let touchSheets = false;
 
 /** How long a sheet takes to slide in or out; the stylesheet's animations take as long. */
 const SHEET_MS = 250;
 
 const sheetClosing = new WeakMap<HTMLElement, number>();
+
+/** What had the focus when a sheet opened, to give it back when the sheet closes. */
+const sheetOpener = new WeakMap<HTMLElement, HTMLElement>();
 
 function showSheet(menu: JQuery): void {
     const element = menu[0];
@@ -1170,6 +1176,10 @@ function showSheet(menu: JQuery): void {
     }
     // the slide comes from the stylesheet each time the sheet goes from hidden to shown
     menu.stop(true, true).removeClass("sheet-closing").css("opacity", "").show();
+    if (document.activeElement instanceof HTMLElement && !element.contains(document.activeElement)) {
+        sheetOpener.set(element, document.activeElement);
+    }
+    element.querySelector<HTMLElement>(".dialog-close-btn")?.focus({ preventScroll: true });
 }
 
 function hideSheet(menu: JQuery): void {
@@ -1180,6 +1190,9 @@ function hideSheet(menu: JQuery): void {
         sheetClosing.delete(element);
         menu.hide().removeClass("sheet-closing");
     }, SHEET_MS));
+    const opener = sheetOpener.get(element);
+    sheetOpener.delete(element);
+    if (opener?.isConnected && opener.offsetParent !== null) opener.focus({ preventScroll: true });
 }
 
 /** Opens a dialog: a sheet on a touch device, the old fade elsewhere. */
@@ -1201,6 +1214,7 @@ function closeDialog(menu: JQuery): void {
  * is the row of section buttons, and the character beside it wears the chosen skin.
  */
 function setUpTouchSheets(settingsMenu: JQuery, customizeMenu: JQuery): void {
+    touchSheets = isMobile.any && InputManager.isMobile;
     if (!touchSheets) return;
 
     // WebKit shows :active (the pressed look) only on a page that listens for touches
@@ -1243,7 +1257,8 @@ function setUpTouchSheets(settingsMenu: JQuery, customizeMenu: JQuery): void {
     $("#btn-settings, #btn-settings-game").on("click", onOpen);
     chooseSection(section, false);
 
-    // The language, as the menu's globe sets it (the page reloads in the new language)
+    // The language, as the menu's globe sets it (the page reloads in the new language). Not
+    // offered during a match: the reload would end it (the stylesheet hides the row there)
     const languageSelect = document.getElementById("sheet-language-select");
     if (languageSelect instanceof HTMLSelectElement) {
         for (const [language, { name }] of Object.entries(TRANSLATIONS.translations)) {
@@ -1254,15 +1269,76 @@ function setUpTouchSheets(settingsMenu: JQuery, customizeMenu: JQuery): void {
         }
         languageSelect.value = GameConsole.getBuiltInCVar("cv_language");
         languageSelect.addEventListener("change", () => {
+            if (settingsMenu.hasClass("in-game")) {
+                languageSelect.value = GameConsole.getBuiltInCVar("cv_language");
+                return;
+            }
             GameConsole.setBuiltInCVar("cv_language", languageSelect.value);
         });
     }
+
+    // Sliders read out what their row shows (80%, not 0.8)
+    const sliderText = (slider: HTMLInputElement): void => {
+        const shown = slider.parentElement?.querySelector(".range-input-value")?.textContent?.trim();
+        if (shown) slider.setAttribute("aria-valuetext", shown);
+    };
+    const sliders = Array.from(document.querySelectorAll<HTMLInputElement>("#settings-tabs input[type=\"range\"]"));
+    for (const slider of sliders) {
+        // after the slider's own listener has written the value into the row
+        slider.addEventListener("input", () => window.setTimeout(() => sliderText(slider), 0));
+    }
+    $("#btn-settings, #btn-settings-game").on("click", () => sliders.forEach(sliderText));
+
+    // Both sheets: dialogs for assistive technology, with a close control that is a button
+    for (const [menu, closeId] of [[settingsMenu, "close-settings"], [customizeMenu, "close-customize"]] as const) {
+        menu.attr({ "role": "dialog", "aria-modal": "true", "aria-labelledby": `${menu.attr("id")}-title` });
+        const close = document.getElementById(closeId);
+        if (close === null) continue;
+        close.setAttribute("role", "button");
+        close.setAttribute("tabindex", "0");
+        close.setAttribute("aria-label", translate("sheet_close"));
+        close.addEventListener("keydown", event => {
+            if (event.key !== "Enter" && event.key !== " ") return;
+            event.preventDefault();
+            close.click();
+        });
+    }
+
+    // Escape closes a sheet on the menu (during a match the game's own Escape handling runs)
+    document.addEventListener("keydown", event => {
+        if (event.key !== "Escape" || UIManager.ui.canvas.hasClass("active")) return;
+        for (const menu of [settingsMenu, customizeMenu]) {
+            if (menu.is(":visible")) closeDialog(menu);
+        }
+    });
+
+    // The character beside the tiles wears the chosen skin; in the badges section the chosen
+    // badge shows there too, with its whole name (a tile has no room for a long one)
+    const preview = document.getElementById("loadout-sheet-skin");
+    const badgePreview = document.getElementById("loadout-sheet-badge");
+    const previewName = document.getElementById("loadout-sheet-skin-name");
+    const showChosen = (): void => {
+        const tile = document.getElementById(`skin-${GameConsole.getBuiltInCVar("cv_loadout_skin")}`);
+        const skin = tile?.querySelector(".skin");
+        preview?.replaceChildren(...(skin ? [skin.cloneNode(true)] : []));
+        const badge = document.getElementById(`badge-${GameConsole.getBuiltInCVar("cv_loadout_badge")}`);
+        const badgeImage = badge?.querySelector(".badges-list-item");
+        badgePreview?.replaceChildren(...(badgeImage ? [badgeImage.cloneNode(true)] : []));
+        const name = customizeMenu.attr("data-section") === "badges"
+            ? badge?.querySelector(".badge-name")?.textContent
+            : tile?.querySelector(".skin-name")?.textContent;
+        if (previewName !== null) previewName.textContent = name ?? "";
+    };
 
     // Loadout: the chosen section names itself on the sheet, for the stylesheet
     // (a tab's own click handler, which moves `active`, runs after this one: the tapped tab is named)
     const markLoadoutSection = (tapped?: string): void => {
         const active = tapped ?? customizeMenu.find("#customize-tab-bar .tab.active").attr("id") ?? "tab-skins";
         customizeMenu.attr("data-section", active.replace(/^tab-/, ""));
+        // a player who never chose a badge has "None": that tile is the chosen one
+        if (active === "tab-badges" && customizeMenu.find("#badges-list .selected").length === 0) {
+            document.getElementById(`badge-${GameConsole.getBuiltInCVar("cv_loadout_badge")}`)?.classList.add("selected");
+        }
         // the chosen skin or badge in view (the emote list starts at its top, under the slots)
         const list = document.getElementById("customize-tabs");
         const chosen = active === "tab-emotes" ? undefined : customizeMenu.find(`#${active}-content .selected`)[0];
@@ -1277,6 +1353,7 @@ function setUpTouchSheets(settingsMenu: JQuery, customizeMenu: JQuery): void {
         if (active === "tab-emotes" && customizeMenu.find("#emote-wheel-container .emote-display.selected").length === 0) {
             customizeMenu.find("#emote-wheel-container .emote-top").trigger("click");
         }
+        showChosen();
     };
     customizeMenu.find("#customize-tab-bar .tab").on("click", event => {
         const tapped = event.currentTarget.id;
@@ -1284,19 +1361,10 @@ function setUpTouchSheets(settingsMenu: JQuery, customizeMenu: JQuery): void {
         window.setTimeout(() => markLoadoutSection(tapped), 0);
     });
     $("#btn-customize").on("click", () => markLoadoutSection());
+    // after the list's own listener has moved its mark
+    GameConsole.variables.addChangeListener("cv_loadout_skin", () => window.setTimeout(showChosen, 0));
+    GameConsole.variables.addChangeListener("cv_loadout_badge", () => window.setTimeout(showChosen, 0));
     markLoadoutSection();
-
-    // The character beside the tiles wears the chosen skin
-    const preview = document.getElementById("loadout-sheet-skin");
-    const previewName = document.getElementById("loadout-sheet-skin-name");
-    const showChosenSkin = (): void => {
-        const tile = document.getElementById(`skin-${GameConsole.getBuiltInCVar("cv_loadout_skin")}`);
-        const skin = tile?.querySelector(".skin");
-        preview?.replaceChildren(...(skin ? [skin.cloneNode(true)] : []));
-        if (previewName !== null) previewName.textContent = tile?.querySelector(".skin-name")?.textContent ?? "";
-    };
-    GameConsole.variables.addChangeListener("cv_loadout_skin", showChosenSkin);
-    showChosenSkin();
 }
 
 // biome-ignore lint/suspicious/useAwait: there's a lot going on in this function

@@ -1325,7 +1325,7 @@
       <div class="dialog-header">
         <!-- Touch devices: back to the list of sections when the screen is upright -->
         <button type="button" class="sheet-back sheet-only" id="settings-sheet-back" aria-label="Back"><i class="fa-solid fa-chevron-left"></i></button>
-        <h3 translation="settings"></h3>
+        <h3 translation="settings" id="settings-menu-title"></h3>
         <span class="sheet-section-title sheet-only" id="settings-sheet-title"></span>
         <span class="dialog-close-btn fa-solid fa-xmark" id="close-settings"></span>
       </div>
@@ -1645,7 +1645,7 @@
               </label>
             </div>
             <!-- Touch devices: the language (on a desktop it is chosen from the menu's globe) -->
-            <div class="modal-item select-setting sheet-only" data-sheet="game">
+            <div class="modal-item select-setting sheet-only sheet-language-row" data-sheet="game">
               <label>
                 <span class="setting-title" translation="sheet_language"></span>
                 <select id="sheet-language-select"></select>
@@ -1846,7 +1846,7 @@
     <div class="modal dialog persistent-scrollbar" id="customize-menu" style="display: none">
       <!-- Header -->
       <div class="dialog-header">
-        <h3 translation="loadout"></h3>
+        <h3 translation="loadout" id="customize-menu-title"></h3>
         <span class="dialog-close-btn fa-solid fa-xmark" id="close-customize"></span>
       </div>
 
@@ -1855,6 +1855,7 @@
         <!-- Touch devices: the character large, wearing the chosen skin -->
         <div class="sheet-only" id="loadout-sheet-preview">
           <div id="loadout-sheet-skin"></div>
+          <div id="loadout-sheet-badge"></div>
           <span id="loadout-sheet-skin-name"></span>
         </div>
 

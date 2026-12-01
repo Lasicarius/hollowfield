@@ -2,7 +2,9 @@
 
 // Settings and loadout as sheets on phones and tablets.
 //
-// On a touch device (`html.touch-device`, set by scripts/utils/mobile.ts) the settings
+// On a touch device that uses the touch controls (`html.touch-controls`, set by
+// scripts/utils/mobile.ts; a player who turns them off to use a keyboard and mouse gets the
+// desktop dialogs, with key bindings and crosshairs) the settings
 // (#settings-menu) and the loadout (#customize-menu) open over the whole screen, inside the
 // safe area, with large rows and controls. Sideways a list of sections sits on the left and
 // the chosen section on the right; upright the list comes first and a section opens over it
@@ -24,15 +26,15 @@ $tile: 72px;       // a loadout choice
 $sheet-ms: 250ms;  // as SHEET_MS in ui.ts
 
 // Elements that exist only for the sheets
-html:not(.touch-device) .sheet-only,
-html:not(.touch-device) .sheet-hint {
+html:not(.touch-controls) .sheet-only,
+html:not(.touch-controls) .sheet-hint {
     display: none !important;
 }
 
 // The app's first screen holds only the game: the menu's footer row (build line, credits
 // and legal links) is not shown there; the same lines are in Settings > About
-html.ios-app #splash-version,
-html.ios-app #splash-partners {
+html.ios-app.touch-controls #splash-version,
+html.ios-app.touch-controls #splash-partners {
     display: none !important;
 }
 
@@ -58,7 +60,7 @@ html.ios-app #splash-partners {
 
 // ---- Both sheets: the frame ----
 
-html.touch-device {
+html.touch-controls {
     #settings-menu,
     #customize-menu {
         position: fixed;
@@ -133,7 +135,7 @@ html.touch-device {
 
 // ---- Settings ----
 
-html.touch-device #settings-menu {
+html.touch-controls #settings-menu {
     .sheet-back {
         display: none;
         align-items: center;
@@ -255,6 +257,11 @@ html.touch-device #settings-menu {
     #settings-tabs .modal-item:has(#render-quality-select),
     #settings-tabs .modal-item:has(#sheet-language-select) {
         order: -1;
+    }
+
+    // the language reloads the page: offered on the menu only, never during a match
+    &.in-game #settings-tabs .sheet-language-row {
+        display: none !important;
     }
 
     #settings-tabs .modal-item:has(#toggle-autopickup),
@@ -548,6 +555,40 @@ html.touch-device #settings-menu {
         }
     }
 
+    // A phone on its side in a browser (874 x 295): the list of sections runs the whole height
+    // beside the title row, so its five rows fit without scrolling
+    @media (orientation: landscape) and (max-height: 340px) {
+        & {
+            display: grid;
+            grid-template-columns: clamp(150px, 24vw, 220px) minmax(0, 1fr);
+            grid-template-rows: auto minmax(0, 1fr);
+            grid-template-areas:
+                "nav header"
+                "nav tabs";
+            column-gap: 12px;
+            padding: var(--inset-top) var(--inset-right) var(--inset-bottom) var(--inset-left);
+            box-sizing: border-box;
+        }
+
+        .dialog-header {
+            grid-area: header;
+            padding: 0 0 4px;
+        }
+
+        #settings-tabs-container {
+            display: contents;
+        }
+
+        .sheet-nav {
+            grid-area: nav;
+            width: auto;
+        }
+
+        #settings-tabs {
+            grid-area: tabs;
+        }
+    }
+
     // ---- Upright: the list, then a section over it ----
 
     @media (orientation: portrait) {
@@ -600,7 +641,7 @@ html.touch-device #settings-menu {
 
 // ---- Loadout ----
 
-html.touch-device #customize-menu {
+html.touch-controls #customize-menu {
     // the side column: the character, or the emote slots
     --sheet-side: clamp(248px, 30vw, 300px);
 
@@ -837,24 +878,44 @@ html.touch-device #customize-menu {
         }
 
         .badges-list-item {
-            width: 40px;
-            height: 40px;
-            font-size: 28px;
+            width: 48px;
+            height: 48px;
+            font-size: 32px;
 
             div {
-                width: 40px;
-                height: 40px;
+                width: 48px;
+                height: 48px;
             }
         }
 
+        // a tile has no room for a long name: the chosen badge's whole name shows beside
+        // the character; the tile without a picture keeps its word
         .badge-name {
-            max-width: 100%;
-            font-size: 10px;
-            line-height: 1.1;
-            white-space: nowrap;
-            overflow: hidden;
-            text-overflow: ellipsis;
+            display: none;
         }
+
+        #badge- .badge-name {
+            display: block;
+            font-size: 14px;
+            font-weight: bold;
+        }
+    }
+
+    #loadout-sheet-badge {
+        display: none;
+
+        .badges-list-item,
+        .badges-list-item div {
+            width: 48px;
+            height: 48px;
+            background-size: contain;
+            background-repeat: no-repeat;
+            background-position: center;
+        }
+    }
+
+    &[data-section="badges"] #loadout-sheet-badge {
+        display: block;
     }
 
     // ---- Emote slots: tiles too; tap a slot, then an emote ----
@@ -938,22 +999,44 @@ html.touch-device #customize-menu {
             font-size: 14px;
         }
 
+        // clearing a slot: only on the chosen slot, and only when it holds an emote. Tapping a
+        // chosen slot again does nothing else, so the clear control can take a 44px corner
         .fa-trash {
+            display: none;
+        }
+
+        &.selected:not([style*="background-image: none"]) .fa-trash {
             position: absolute;
             top: 0;
             right: 0;
+            z-index: 1;
             display: flex;
-            align-items: center;
-            justify-content: center;
-            width: 26px;
-            height: 26px;
+            align-items: flex-start;
+            justify-content: flex-end;
+            width: $tap;
+            height: $tap;
             margin: 0;
+            padding: 3px;
+            box-sizing: border-box;
+            background: none;
             font-size: 13px;
-            border-radius: 0 0 0 9px;
-            background: rgba(0, 0, 0, 0.35);
+
+            &::before {
+                display: block;
+                width: 24px;
+                height: 24px;
+                border-radius: 50%;
+                background: rgba(0, 0, 0, 0.6);
+                line-height: 24px;
+                text-align: center;
+            }
 
             &:hover {
                 transform: none;
+            }
+
+            &:active::before {
+                background: palette.$danger;
             }
         }
     }

@@ -97,8 +97,26 @@ describe("settings sheet markup", () => {
         for (const href of ["./credits/", "./privacy/", "./terms/", "%BRAND_REPO_URL%"]) expect(about).toContain(`href="${href}"`);
     });
 
+    test("the language, which reloads the page, is not offered during a match", () => {
+        expect(settings).toMatch(/<div class="[^"]*\bsheet-language-row\b[^"]*"[^>]*>\s*<label>\s*<span[^>]*><\/span>\s*<select id="sheet-language-select">/);
+        expect(sheetStyles).toMatch(/&\.in-game #settings-tabs \.sheet-language-row \{\s*display: none !important;/);
+    });
+
+    test("the hints promise only the haptics the game plays", () => {
+        const hint = /"sheet_hint_haptics": "([^"]+)"/.exec(readFileSync(join(client, "src/translations/en.hjson"), "utf8"))?.[1] ?? "";
+        expect(hint.length).toBeGreaterThan(0);
+        const played = new Set<string>();
+        for (const file of scriptFiles(join(client, "src/scripts"))) {
+            for (const match of readFileSync(file, "utf8").matchAll(/Haptics\.play\("(\w+)"/g)) played.add(match[1]);
+        }
+        // words of the hint that name a kind of feedback the game could play
+        for (const [word, kind] of [["tap", "tap"], ["kill", "kill"], ["select", "select"], ["hit", "hit"], ["hurt", "hurt"]]) {
+            if (new RegExp(`\\b${word}`, "i").test(hint)) expect({ word, played: played.has(kind) }).toEqual({ word, played: true });
+        }
+    });
+
     test("elements made for the sheets are hidden on a desktop", () => {
-        expect(sheetStyles).toMatch(/html:not\(\.touch-device\) \.sheet-only,\s*html:not\(\.touch-device\) \.sheet-hint \{\s*display: none !important;/);
+        expect(sheetStyles).toMatch(/html:not\(\.touch-controls\) \.sheet-only,\s*html:not\(\.touch-controls\) \.sheet-hint \{\s*display: none !important;/);
         expect(loadout).toContain('class="sheet-only" id="loadout-sheet-preview"');
     });
 });
@@ -112,21 +130,53 @@ describe("element ids the scripts look up", () => {
         expect(twice).toEqual([]);
     });
 
-    test("every id the settings and loadout code looks up exists", () => {
+    test("every id the client's scripts look up exists in the page", () => {
         const wanted = new Set<string>();
         for (const file of scriptFiles(join(client, "src/scripts"))) {
             const source = readFileSync(file, "utf8");
             for (const match of source.matchAll(/getElementById\("([\w-]+)"\)/g)) wanted.add(match[1]);
-            for (const match of source.matchAll(/\$(?:<[^>]+>)?\("#([\w-]+)"\)/g)) wanted.add(match[1]);
+            // $("#a"), $<T>("#a, #b"), addCheckboxListener("#a", …), addSliderListener("#a", …)
+            const lookups = /(?:\$|add(?:Checkbox|Slider)Listener)(?:<[^>]+>)?\(\s*["'`]((?:#[\w-]+(?:,\s*)?)+)["'`]/g;
+            for (const match of source.matchAll(lookups)) {
+                for (const id of match[1].split(/,\s*/)) wanted.add(id.slice(1));
+            }
         }
-        // only the ids of the two dialogs and what the sheets add: other parts of the page are
-        // filled in by script (region list, HUD pieces) and are not this test's concern
-        const dialogIds = new Set(Array.from((settings + loadout).matchAll(/\bid="([^"]+)"/g), match => match[1]));
-        const looked = [...wanted].filter(id => dialogIds.has(id) || id.startsWith("settings-sheet") || id.startsWith("loadout-sheet") || id === "sheet-language-select");
-        expect(looked.length).toBeGreaterThan(40);
-        for (const id of looked) expect({ id, exists: ids.has(id) }).toEqual({ id, exists: true });
+        // made by a script at run time, or looked up by old code that tolerates their absence
+        const notInMarkup = new Set(["app-invite-question", "joysticks-containers", "locked-info", "locked-tooltip"]);
+        expect(wanted.size).toBeGreaterThan(200);
+        const missing = [...wanted].filter(id => !ids.has(id) && !notInMarkup.has(id));
+        expect(missing).toEqual([]);
         for (const id of ["settings-sheet-nav", "settings-sheet-back", "settings-sheet-title", "settings-sheet-build", "sheet-language-select", "loadout-sheet-skin", "loadout-sheet-skin-name", "splash-version", "splash-partners", "splash-version-text"]) {
             expect({ id, exists: ids.has(id) }).toEqual({ id, exists: true });
+        }
+    });
+});
+
+describe("the scripts that drive the sheets", () => {
+    const ui = readFileSync(join(client, "src/scripts/ui.ts"), "utf8");
+    const mobile = readFileSync(join(client, "src/scripts/utils/mobile.ts"), "utf8");
+
+    test("setUpUI sets the sheets up", () => {
+        expect(ui).toContain("function setUpTouchSheets(");
+        expect(ui).toMatch(/\n {4}setUpTouchSheets\(settingsMenu, customizeMenu\);/);
+    });
+
+    test("the two dialogs open and close through the sheet-aware helpers", () => {
+        expect(ui).not.toMatch(/(?:settingsMenu|customizeMenu)\.fadeToggle\(/);
+        for (const opener of ["#btn-settings", "#btn-settings-game", "#btn-customize"]) {
+            const handler = between(ui, `$<HTMLButtonElement>("${opener}").on("click"`, "});");
+            expect({ opener, sheetAware: handler.includes("openDialog(") }).toEqual({ opener, sheetAware: true });
+        }
+        for (const closer of ["#close-settings", "#close-customize"]) {
+            const handler = between(ui, `$<HTMLButtonElement>("${closer}").on("click"`, ");\n");
+            expect({ closer, sheetAware: handler.includes("closeDialog(") }).toEqual({ closer, sheetAware: true });
+        }
+    });
+
+    test("inside the app the menu's footer row is not moved into the settings", () => {
+        const appPage = between(mobile, "function setUpAppPage(", "\n}\n");
+        for (const id of ["splash-version", "splash-partners", "tab-mobile-content", "app-about"]) {
+            expect({ id, used: appPage.includes(id) }).toEqual({ id, used: false });
         }
     });
 });
